@@ -176,9 +176,10 @@ class HandshakeTest(ServerCase):
 
 class ConnectTest(ServerCase):
     async def test_refused(self):
-        with socket.socket() as unused:
-            unused.bind(("127.0.0.1", 0))
-            self.assertEqual(await self.reply_to(request("127.0.0.1", unused.getsockname()[1])), 5)
+        # macOS says nothing at all for a port that is bound without listening, so this one is really closed.
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+        self.assertEqual(await self.reply_to(request("127.0.0.1", port)), 5)
 
     async def test_errors_become_reply_codes(self):
         cases = {errno.ENETUNREACH: 3, errno.ENETDOWN: 3, errno.EADDRNOTAVAIL: 3, errno.EHOSTUNREACH: 4,
@@ -278,7 +279,8 @@ class PeerTest(ServerCase):
             with mock.patch.object(hl, "interface_address", return_value=wifi):
                 self.server.refresh()
                 reader, _ = await self.client(HELLO)
-                self.assertEqual(await within(reader.read()), b"")
+                with contextlib.suppress(ConnectionResetError):  # macOS resets, because the greeting is left unread
+                    self.assertEqual(await within(reader.read()), b"")
 
     async def test_who_may_connect(self):
         allowed = self.server._from_wifi

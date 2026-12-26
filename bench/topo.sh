@@ -25,7 +25,8 @@ up() {
   down
   for ns in tab ios net; do
     ip netns add $ns
-    ip netns exec $ns sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0
+    # A machine with Docker makes routers of all new namespaces. Tablets and phones are none.
+    ip netns exec $ns sysctl -qw net.ipv4.ip_forward=0 net.ipv4.conf.{all,default}.rp_filter=0
     ip -n $ns link set lo up
   done
 
@@ -60,9 +61,6 @@ up() {
 
   if [ -e /proc/net/if_inet6 ]; then ipv6_only_carrier; fi
   meters
-  for pair in ios:en0 tab:ap0; do
-    ip netns exec "${pair%:*}" tcpdump -l -n -tt -v -i "${pair#*:}" 'not arp and not ip6 and not (tcp and portrange 7890-7899)' >"/tmp/stray-${pair%:*}.txt" 2>&1 9>&- &
-  done
 }
 
 # A carrier without IPv4, but with NAT64 and DNS64. The iPhone learns the prefix 2001:db8:6464::/96 from the

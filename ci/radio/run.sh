@@ -30,6 +30,7 @@ for pair in tab:ap0 ios:en0 by:wl0; do # 이름은 실제 기기에서 쓰는 �
   dev=$(ls "/sys/class/ieee80211/$phy/device/net" | head -1)
   ip netns add $n; iw phy "$phy" set netns name $n
   ip -n $n link set lo up; ip -n $n link set "$dev" name "${pair#*:}"
+  ip netns exec $n sysctl -qw net.ipv4.ip_forward=0 # Docker가 있는 컴퓨터는 새 공간까지 라우터로 만든다
 done
 BSSID=$(ip netns exec tab cat /sys/class/net/ap0/address)
 ip -n by link set wl0 up
