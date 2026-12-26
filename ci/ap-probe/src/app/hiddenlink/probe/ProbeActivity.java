@@ -6,6 +6,8 @@ import android.net.wifi.WifiManager;
 import android.net.wifi.WifiSsid;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import java.lang.reflect.InvocationTargetException;
@@ -18,7 +20,8 @@ import java.util.concurrent.Executor;
 
 /**
  * 서명·루트·Shizuku 권한이 없는 일반 앱이 이름을 숨긴 액세스 포인트를 켤 수 있는지 확인한다.
- * 인텐트 extra: route = system | public, band = 1(2.4 GHz) | 2(5 GHz), hidden = true | false.
+ * 인텐트 extra: route = system | public | tether | tether-local | stop, band = 1(2.4 GHz) | 2(5 GHz),
+ * hidden = true | false, delay = 밀리초.
  */
 public class ProbeActivity extends Activity {
     private static final String TAG = "HLPROBE";
@@ -27,6 +30,10 @@ public class ProbeActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        new Handler(Looper.getMainLooper()).postDelayed(this::probe, getIntent().getIntExtra("delay", 0));
+    }
+
+    private void probe() {
         String route = getIntent().getStringExtra("route");
         int band = getIntent().getIntExtra("band", 1);
         boolean hidden = getIntent().getBooleanExtra("hidden", true);
@@ -35,7 +42,15 @@ public class ProbeActivity extends Activity {
         Log.i(TAG, "BEGIN sdk=" + Build.VERSION.SDK_INT + " method=" + method + " band=" + band
                 + " hidden=" + hidden);
         try {
+            if (route.equals("stop")) {
+                TetherRoute.stop(this);
+                return;
+            }
             SoftApConfiguration config = buildConfig(band, hidden);
+            if (route.startsWith("tether")) {
+                TetherRoute.start(this, config, route.equals("tether-local"));
+                return;
+            }
             Log.i(TAG, "BUILT hidden=" + config.isHiddenSsid() + " " + config);
             Method start = WifiManager.class.getMethod(method, SoftApConfiguration.class,
                     Executor.class, WifiManager.LocalOnlyHotspotCallback.class);
