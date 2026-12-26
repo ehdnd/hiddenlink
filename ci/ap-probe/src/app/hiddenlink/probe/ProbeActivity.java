@@ -20,17 +20,24 @@ import java.util.concurrent.Executor;
 
 /**
  * 서명·루트·Shizuku 권한이 없는 일반 앱이 이름을 숨긴 액세스 포인트를 켤 수 있는지 확인한다.
- * 인텐트 extra: route = system | public | tether | tether-local | stop, band = 1(2.4 GHz) | 2(5 GHz),
+ * 인텐트 extra: route = system | public | tether, band = 1(2.4 GHz) | 2(5 GHz),
  * hidden = true | false, delay = 밀리초.
  */
 public class ProbeActivity extends Activity {
     private static final String TAG = "HLPROBE";
-    private WifiManager.LocalOnlyHotspotReservation reservation;
+    private static final int CLEANUP_MS = 2_000;
+    private static WifiManager.LocalOnlyHotspotReservation reservation; // 앱을 다시 띄우지 않고 이어서 시험한다.
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        new Handler(Looper.getMainLooper()).postDelayed(this::probe, getIntent().getIntExtra("delay", 0));
+        int delay = getIntent().getIntExtra("delay", 0);
+        if (reservation != null) {
+            reservation.close();
+            reservation = null;
+            delay = Math.max(delay, CLEANUP_MS);
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(this::probe, delay);
     }
 
     private void probe() {
@@ -42,13 +49,9 @@ public class ProbeActivity extends Activity {
         Log.i(TAG, "BEGIN sdk=" + Build.VERSION.SDK_INT + " method=" + method + " band=" + band
                 + " hidden=" + hidden);
         try {
-            if (route.equals("stop")) {
-                TetherRoute.stop(this);
-                return;
-            }
             SoftApConfiguration config = buildConfig(band, hidden);
-            if (route.startsWith("tether")) {
-                TetherRoute.start(this, config, route.equals("tether-local"));
+            if (route.equals("tether")) {
+                TetherRoute.start(this, config);
                 return;
             }
             Log.i(TAG, "BUILT hidden=" + config.isHiddenSsid() + " " + config);
