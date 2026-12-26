@@ -1,17 +1,17 @@
-name: 탭 앱 권한 시험
+name: 탭 앱 끝에서 끝까지
 on:
   push:
-    branches: [try-permission]
+    branches: [try-link]
 permissions:
   contents: read
 concurrency:
-  group: permission
+  group: link
   cancel-in-progress: true
 jobs:
   tablet:
     name: API ${{ matrix.api }} ${{ matrix.image }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

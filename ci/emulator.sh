@@ -12,7 +12,7 @@ sudo chmod 666 /dev/kvm
 "$BIN/sdkmanager" --install "$IMAGE" emulator platform-tools >/dev/null
 echo no | "$BIN/avdmanager" create avd -n hl -k "$IMAGE" --force >/dev/null
 if [ -n "${EMULATOR_TABLET:-}" ]; then # 갤럭시 탭처럼 넓은 화면
-  printf 'hw.lcd.%s\n' width=1280 height=800 density=160 >>"$ANDROID_AVD_HOME/hl.avd/config.ini"
+  printf '%s\n' hw.lcd.width=1280 hw.lcd.height=800 hw.lcd.density=160 hw.keyboard=yes >>"$ANDROID_AVD_HOME/hl.avd/config.ini"
 fi
 nohup "$ANDROID_HOME/emulator/emulator" -avd hl -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -memory 3072 -cores 4 ${EMULATOR_LOCALE:+-change-locale "$EMULATOR_LOCALE"} >"$LOG" 2>&1 &

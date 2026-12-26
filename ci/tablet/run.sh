@@ -1,60 +1,112 @@
 #!/usr/bin/env bash
-# 켜져 있는 에뮬레이터에서 탭 앱을 화면대로 눌러 가며 시험한다. 사용법: run.sh <apk> <화면 저장 폴더>
+# 켜져 있는 에뮬레이터에서 탭 앱을 화면대로 눌러 가며 시험한다. 아이폰 자리는 이 컴퓨터에서 도는 hiddenlink.py가 맡는다.
+# 사용법: run.sh <apk> <화면 저장 폴더>
 set -uo pipefail
-APK=$1 SHOTS=$2; mkdir -p "$SHOTS"; cd "$(dirname "$0")"
-PKG=app.hiddenlink.tab; UI="python3 ../ui.py"
+APK=$1 SHOTS=$2; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
+PKG=app.hiddenlink.tab; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 # 정식 빌드의 에뮬레이터는 언어를 바꿀 수 없어 시스템 화면이 영어로 나온다.
-ALLOW='^(허용|Allow)$' WIRELESS='^(무선 디버깅|Wireless debugging)$' PAIR='^(페어링 코드로 기기 페어링|Pair device with pairing code)$'
+ALLOW='^(허용|Allow)$' OK='^(확인|OK)$'
+WIRELESS='^(무선 디버깅|Wireless debugging)$' PAIR='^(페어링 코드로 기기 페어링|Pair device with pairing code)$'
 FAILED=0; N=0
+
 step() { echo "--- $*"; }
 shot() { # 화면을 파일로 남기고 로그에도 찍는다
   N=$((N + 1)); local file; file="$(printf %02d $N)-$1.png"
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
-check() { if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot "failed"; $UI text . | head -40; fi; }
-tap() { $UI tap "$@"; }
-open_app() { # 시작 아이콘을 누른 것
-  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.MainActivity | tail -4
+check() {
+  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; fi
 }
-borrowed() { adb shell dumpsys activity processes | grep -q "ActiveInstrumentation.*$PKG"; }
+tap() { $UI tap "$@"; }
+see() { $UI find "$@" >/dev/null; }
 wait_for() { for _ in $(seq "$1"); do "${@:2}" && return; sleep 1; done; return 1; }
+not() { ! "$@"; }
+open_app() { # 시작 아이콘을 누른 것
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.MainActivity | grep -E 'LaunchState|Error'
+}
 on_wifi() { adb shell cmd wifi status | grep -q 'connected to'; }
-app_log() { adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E; adb logcat -b crash -d | tail -30; }
+borrowed() { adb shell dumpsys activity processes | grep -q "ActiveInstrumentation.*$PKG"; }
+hotspot() { adb shell dumpsys wifi | grep -q 'Dump of SoftApManager id='; }
+hidden() { adb shell dumpsys wifi | grep -E 'HiddenSsid = true|mHiddenSsid=true' >/dev/null; }
+vpn() { adb shell ip -o link | grep -q ' tun0:'; }
+debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
+fetch() { [ "$(adb shell curl -sS -m 20 -o /dev/null -w '%{http_code}' "$1" | tr -d '\r')" = "$2" ]; }
+reached_phone() { grep -q "$1" "$PHONE_LOG"; }
+
+get_permission() {
+  step '숨김 Wi-Fi 권한: 개발자 옵션'
+  check '개발자 옵션을 켜라고 안내함' see '^개발자 옵션을 켜 주세요$' 10; shot permission-developer
+  adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
+  adb shell input keyevent HOME; open_app; sleep 1; shot permission-pairing
+  check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 6; sleep 3; shot developer-options
+  step '숨김 Wi-Fi 권한: 무선 디버깅'
+  tap "$WIRELESS" 10; sleep 2; shot wireless-off
+  tap '^(무선 디버깅 사용|Use wireless debugging)$' 5; sleep 2; shot allow
+  tap '(항상 허용|Always allow on this network)' 3; tap "$ALLOW" 6; sleep 2; shot wireless-on
+  check '페어링 코드 창 열기' tap "$PAIR" 10; sleep 3; shot code
+  local code; code=$($UI text . | grep -m1 -o -E '^[0-9]{6}$'); echo "페어링 코드 $code"
+  step '숨김 Wi-Fi 권한: 알림에 코드 입력'
+  adb shell cmd statusbar expand-notifications; sleep 2; shot notification
+  check '알림의 코드 입력 버튼' tap '^코드 입력$' 8; sleep 1
+  adb shell input text "${code:-0}"; sleep 1; shot typed; adb shell input keyevent 66
+  check '권한을 빌림' wait_for 25 borrowed
+  check '무선 디버깅은 사용자가 켠 그대로 둠' not debugging_off
+  adb shell cmd statusbar collapse; sleep 1; shot borrowed
+}
 
 echo "$(adb shell getprop ro.build.fingerprint) debuggable=$(adb shell getprop ro.debuggable) $(adb shell getprop persist.sys.locale)"
 adb install -r "$APK" >/dev/null || exit 1
 adb shell svc wifi enable; check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
+python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
+
+step '아이폰 주소를 이 컴퓨터로 정하기'
+open_app; sleep 2; shot start
+tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
+adb shell input text 10.0.2.2; sleep 1; shot settings; tap '^저장$' 10; sleep 1
 
 step '연결 시작'
-open_app; sleep 2; shot start
 tap '^연결 시작$' 10; sleep 2; shot runtime-permission
 tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2
+[ "$SDK" -lt 36 ] || get_permission
+step 'VPN 허락'
+shot vpn; tap "$OK" 8
+check '숨김 Wi-Fi가 켜짐' see '켜짐, 이름 숨김 확인됨' 20
+check '시스템도 숨김으로 기록함' hidden
+
+step '연결 코드'
+check '코드를 물음' see '^아이폰의 연결 코드$' 25; adb shell input text 123456; sleep 1; shot link-code
+tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
+
+step '탭의 인터넷'
+check 'VPN이 열림' vpn
+check '웹 요청' fetch http://1.1.1.1/ 301
+check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
+check '이름으로 된 웹 요청' fetch http://connectivitycheck.gstatic.com/generate_204 204
+adb shell curl -sS -m 40 -o /dev/null -w '내려받기 %{size_download}바이트, %{speed_download}바이트/초\\n' http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz
+check '한 시간 쓰는 대신 화면을 떠났다가 와도 연결되어 있음' eval 'adb shell input keyevent HOME; sleep 3; open_app; see "^연결되었습니다$" 10'
+
+step '연결 끊기'
+tap '^연결 끊기$' 10
+check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
+check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
 
 if [ "$SDK" -ge 36 ]; then
-  step '개발자 옵션'
-  shot permission-developer; $UI text . | head -30
-  adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
-  adb shell input keyevent HOME; open_app; sleep 1; shot permission-pairing
-  check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 6; sleep 3; shot developer-options
-  step '설정에서 무선 디버깅'
-  tap "$WIRELESS" 10; sleep 2; shot wireless-off; $UI text . | head -24
-  tap '^(무선 디버깅 사용|Use wireless debugging)$' 5; sleep 2; shot allow; $UI text . | head -24
-  tap '(항상 허용|Always allow on this network)' 3; tap "$ALLOW" 6; sleep 2; shot wireless-on; $UI text . | head -24
-  check '페어링 코드 창 열기' tap "$PAIR" 10; sleep 3; shot code
-  CODE=$($UI text . | grep -m1 -o -E '^[0-9]{6}$'); echo "code=$CODE"
-  step '알림에 코드 입력'
-  adb shell cmd statusbar expand-notifications; sleep 2; shot notification; $UI text . | head -30
-  check '알림의 코드 입력 버튼' tap '^코드 입력$' 8; sleep 1
-  adb shell input text "${CODE:-0}"; sleep 1; shot typed; adb shell input keyevent 66
-  check '권한을 빌림' wait_for 25 borrowed; sleep 2; shot borrowed
-  adb shell dumpsys package $PKG | grep -E 'WRITE_SECURE_SETTINGS: granted' | head -2
+  step '탭을 다시 켬'
+  adb shell settings put global adb_wifi_enabled 0; adb reboot; sleep 5; adb wait-for-device
+  check '부팅' wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
+  check '권한을 혼자 다시 빌림' wait_for 150 borrowed; shot rebooted
+  check '켰던 무선 디버깅을 도로 끔' wait_for 10 debugging_off
+  adb shell input keyevent 82; open_app; sleep 2
+  tap '^연결 시작$' 10; tap "$OK" 4
+  check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; shot reconnected
+  check '여전히 숨김' hidden
 fi
 
-step 'VPN 허락'
-adb shell cmd statusbar collapse; sleep 1; shot vpn; $UI text . | head -20
-tap '^(확인|OK)$' 8; sleep 4; shot running; $UI text . | head -30
-check 'VPN 허락 뒤 숨김 Wi-Fi가 켜짐' $UI find '켜짐, 이름 숨김 확인됨|연결 프로그램이 멈췄습니다' 15
-adb shell dumpsys wifi | grep -E -i 'hiddenSsid|mSsid|SoftApConfig' | head -6 | cut -c1-200
-app_log | tail -60 | cut -c1-240
+step '앱의 기록'
+adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
+adb logcat -b crash -d | tail -30
+tail -n 30 "$PHONE_LOG" | tr '\r' '\n' | tail -30
 exit $FAILED
