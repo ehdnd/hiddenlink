@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.database.ContentObserver;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -23,6 +24,13 @@ import android.widget.TextView;
 public final class PermissionActivity extends Activity {
     private static final String TAG = "HiddenLink";
 
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ContentObserver developerWatch = new ContentObserver(main) {
+        @Override
+        public void onChange(boolean selfChange) {
+            render();
+        }
+    };
     private TextView headline;
     private TextView guide;
     private Button action;
@@ -58,13 +66,24 @@ public final class PermissionActivity extends Activity {
     protected void onStart() {
         super.onStart();
         PermissionService.setListener(stage -> render());
+        getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED), false, developerWatch);
         watchWifi();
         render();
+    }
+
+    /** 분할 화면이면 설정에 다녀와도 onStart는 불리지 않는다. */
+    @Override
+    public void onTopResumedActivityChanged(boolean isTop) {
+        if (isTop) {
+            render();
+        }
     }
 
     @Override
     protected void onStop() {
         PermissionService.setListener(null);
+        getContentResolver().unregisterContentObserver(developerWatch);
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiWatch);
         super.onStop();
     }
@@ -93,8 +112,7 @@ public final class PermissionActivity extends Activity {
             }
         };
         getSystemService(ConnectivityManager.class).registerNetworkCallback(new NetworkRequest.Builder()
-                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch,
-                new Handler(Looper.getMainLooper()));
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch, main);
     }
 
     private void render() {

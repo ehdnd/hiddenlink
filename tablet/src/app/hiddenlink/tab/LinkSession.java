@@ -3,6 +3,7 @@ package app.hiddenlink.tab;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -21,11 +22,14 @@ import java.util.List;
 final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final String TAG = "HiddenLink";
     private static final int MTU = 8500;
+    private static final String VPN_ADDRESS = "172.19.0.1";
+    private static final long VPN_REGISTRATION_MS = 200;
     private static final long POLL_MS = 2_000;
     private static final long POLL_WITHOUT_WIFI_MS = 500;
     private static final long CODE_CHECK_MS = 6_000;
 
     private final LinkService service;
+    private final ConnectivityManager connectivity;
     private final Handler link;
     private final RestartBudget wifiRestarts = new RestartBudget();
     private final RestartBudget engineRestarts = new RestartBudget();
@@ -39,10 +43,12 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private SpeedMeter speedMeter;
     private PhoneState reportedPhone = PhoneState.IDLE;
     private boolean everConnected; // 한 번 연결된 뒤에는 아이폰을 다시 찾는 동안에도 VPN을 유지한다
+    private Network declaredVpn; // declareVpn이 이미 알린 네트워크
     private final Runnable showReportedPhone = () -> show(status.withPhone(reportedPhone));
 
     LinkSession(LinkService service, Handler link, LinkSettings settings) {
         this.service = service;
+        this.connectivity = service.getSystemService(ConnectivityManager.class);
         this.link = link;
         this.settings = settings;
     }
@@ -139,7 +145,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
     private void pollNetworks() {
         try {
-            List<Net> nets = TabNetworks.find(service.getSystemService(ConnectivityManager.class));
+            List<Net> nets = TabNetworks.find(connectivity);
             if (!nets.equals(status.nets())) {
                 show(status.withNets(nets));
                 if (engineReady) {
@@ -148,6 +154,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             }
         } catch (SocketException e) {
             Log.w(TAG, "네트워크 인터페이스를 읽지 못함", e);
+        }
+        if (status.vpn()) {
+            declareVpn();
         }
         showSpeed();
         later(this::pollNetworks, status.nets().isEmpty() ? POLL_WITHOUT_WIFI_MS : POLL_MS);
@@ -228,7 +237,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         try {
             tun = service.new Builder()
                     .setSession(service.getString(R.string.app_name))
-                    .addAddress("172.19.0.1", 30)
+                    .addAddress(VPN_ADDRESS, 30)
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer(EngineProtocol.DNS_ADDRESS)
                     .setMtu(MTU)
@@ -245,6 +254,21 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
         engine.sendTun(tun, MTU);
         show(status.withVpn(true));
+        declaredVpn = null;
+        later(this::declareVpn, VPN_REGISTRATION_MS);
+    }
+
+    /**
+     * VPN 자신을 VPN이 쓰는 바깥 네트워크로 알린다. 인터넷이 되는지를 옛 방식(getActiveNetworkInfo)으로
+     * 묻는 앱에 시스템은 VPN이 아니라 그 바깥 네트워크로 답하는데, 이 탭에는 다른 네트워크가 없어서
+     * 알리지 않으면 그런 앱은 인터넷이 끊긴 줄 안다.
+     */
+    private void declareVpn() {
+        Network vpn = TabNetworks.findVpn(connectivity, VPN_ADDRESS);
+        if (vpn != null && !vpn.equals(declaredVpn)
+                && service.setUnderlyingNetworks(new Network[] {vpn})) {
+            declaredVpn = vpn;
+        }
     }
 
     // 상태

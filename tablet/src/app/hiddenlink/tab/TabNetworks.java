@@ -1,6 +1,7 @@
 package app.hiddenlink.tab;
 
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -16,7 +17,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** 지금 탭이 만들어 둔 Wi-Fi(또는 테더링)를 찾는다. */
+/** 탭이 만들어 둔 Wi-Fi(또는 테더링)와 이 앱의 VPN을 찾는다. */
+@SuppressWarnings("deprecation") // getAllNetworks를 대신하는 콜백으로는 지금 있는 네트워크를 한 번에 볼 수 없다.
 final class TabNetworks {
     private static final String TAG = "HiddenLink";
 
@@ -46,7 +48,22 @@ final class TabNetworks {
         }
     }
 
-    @SuppressWarnings("deprecation") // 콜백 방식으로는 이미 연결된 모든 네트워크를 한 번에 볼 수 없다.
+    /** 탭 쪽 주소가 {@code address}인 VPN. 방금 열어서 아직 시스템에 등록되지 않았으면 null이다. */
+    static Network findVpn(ConnectivityManager connectivity, String address) {
+        for (Network network : connectivity.getAllNetworks()) {
+            LinkProperties link = connectivity.getLinkProperties(network);
+            if (link == null) {
+                continue; // 목록을 읽는 사이에 사라졌다.
+            }
+            for (LinkAddress own : link.getLinkAddresses()) {
+                if (address.equals(own.getAddress().getHostAddress())) {
+                    return network;
+                }
+            }
+        }
+        return null;
+    }
+
     private static Set<String> upstreamInterfaces(ConnectivityManager connectivity) {
         Set<String> names = new HashSet<>();
         for (Network network : connectivity.getAllNetworks()) {
