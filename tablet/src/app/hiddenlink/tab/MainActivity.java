@@ -130,7 +130,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (missing.isEmpty()) {
-            askSystemPermission();
+            askVpnConsent();
         } else {
             requestPermissions(missing.toArray(new String[0]), REQUEST_PERMISSIONS);
         }
@@ -144,16 +144,7 @@ public final class MainActivity extends Activity {
         if (needsNearbyPermission()) {
             StatusHub.publish(LinkStatus.stoppedBy(Problem.WIFI_NEEDS_PERMISSION));
         } else {
-            askSystemPermission(); // 알림 권한은 없어도 연결된다.
-        }
-    }
-
-    private void askSystemPermission() {
-        if (usesBuiltInWifi() && SystemPermission.isMissing(this)) {
-            startActivityForResult(new Intent(this, PermissionActivity.class),
-                    REQUEST_SYSTEM_PERMISSION);
-        } else {
-            askVpnConsent();
+            askVpnConsent(); // 알림 권한은 없어도 연결된다.
         }
     }
 
@@ -161,7 +152,7 @@ public final class MainActivity extends Activity {
         try {
             Intent consent = VpnService.prepare(this);
             if (consent == null) {
-                LinkService.start(this);
+                askSystemPermission();
             } else {
                 startActivityForResult(consent, REQUEST_VPN);
             }
@@ -171,17 +162,27 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** VPN 다음에 묻는다. 이 권한을 빌리고 나면 시스템이 VPN을 허락받는 창을 띄우지 않는다. */
+    private void askSystemPermission() {
+        if (usesBuiltInWifi() && SystemPermission.isMissing(this)) {
+            startActivityForResult(new Intent(this, PermissionActivity.class),
+                    REQUEST_SYSTEM_PERMISSION);
+        } else {
+            LinkService.start(this);
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request == REQUEST_VPN) {
             if (result == RESULT_OK) {
-                LinkService.start(this);
+                askSystemPermission();
             } else {
                 StatusHub.publish(LinkStatus.stoppedBy(Problem.VPN_NEEDS_CONSENT));
             }
         } else if (request == REQUEST_SYSTEM_PERMISSION) {
             if (result == RESULT_OK) {
-                askVpnConsent();
+                askVpnConsent(); // 설정에 다녀오는 사이 다른 VPN 앱이 켜졌을 수 있다.
             } else {
                 StatusHub.publish(LinkStatus.stoppedBy(Problem.WIFI_NEEDS_SYSTEM_PERMISSION));
             }

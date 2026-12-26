@@ -25,11 +25,16 @@ not() { ! "$@"; }
 open_app() { # 시작 아이콘을 누른 것
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.MainActivity | grep -E 'LaunchState|Error'
 }
-on_wifi() { adb shell cmd wifi status | grep -q 'connected to'; }
-borrowed() { adb shell dumpsys activity processes | grep -q "ActiveInstrumentation.*$PKG"; }
-hotspot() { adb shell dumpsys wifi | grep -q 'Dump of SoftApManager id='; }
-hidden() { adb shell dumpsys wifi | grep -E 'HiddenSsid = true|mHiddenSsid=true' >/dev/null; }
-vpn() { adb shell ip -o link | grep -q ' tun0:'; }
+on_wifi() { adb shell cmd wifi status | grep 'connected to' >/dev/null; }
+borrowed() { adb shell dumpsys activity processes | grep "ActiveInstrumentation.*$PKG" >/dev/null; }
+hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 Graveyard 아래에 있다
+  adb shell dumpsys wifi >"$SHOTS/wifi.txt"
+  sed -n '/^Dump of ActiveModeWarden/,/Graveyard/p' "$SHOTS/wifi.txt" | sed -n '/Dump of SoftApManager/,/^$/p'
+}
+hotspot() { hotspots | grep 'Dump of SoftApManager' >/dev/null; }
+hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid ?= ?(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
+vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
+no_other_internet() { adb shell dumpsys connectivity | grep 'Active default network: none' >/dev/null; }
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
 type_text() { # 한 글자씩. 한꺼번에 넣으면 한글 키보드가 순서를 바꾼다
   local i; for ((i = 0; i < ${#1}; i++)); do adb shell input text "${1:i:1}"; done; sleep 1
@@ -67,25 +72,28 @@ adb install -r "$APK" >/dev/null || exit 1
 adb shell svc wifi enable; check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
 python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
+link_phone() { adb reverse tcp:7890 tcp:7890 >/dev/null; } # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있다
+link_phone
 
 step '아이폰 주소를 이 컴퓨터로 정하기'
 open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
-type_text 10.0.2.2; shot settings
-check '주소가 그대로 들어감' see '^10\.0\.2\.2$' 3; tap '^저장$' 10; sleep 1
+type_text 127.0.0.1; shot settings
+check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; tap '^저장$' 10; sleep 1
 
 step '연결 시작'
 tap '^연결 시작$' 10; sleep 2; shot runtime-permission
 tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2
-[ "$SDK" -lt 36 ] || get_permission
 step 'VPN 허락'
-shot vpn; tap "$OK" 8
-check '숨김 Wi-Fi가 켜짐' see '켜짐, 이름 숨김 확인됨' 20
-check '시스템도 숨김으로 기록함' hidden
+shot vpn; check '시스템이 VPN을 허락받음' tap "$OK" 8; sleep 2
+[ "$SDK" -lt 36 ] || get_permission
+check '숨김 Wi-Fi가 켜짐' wait_for 20 hotspot
+check '시스템이 이름을 숨긴 것으로 기록함' hidden
 
 step '연결 코드'
 check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456; shot link-code
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
+check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
 step '탭의 인터넷'
 check 'VPN이 열림' vpn
@@ -93,12 +101,19 @@ check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+step '탭에 다른 인터넷이 하나도 없을 때'
+adb shell svc data disable
+check '남은 것은 VPN뿐' wait_for 15 no_other_internet
+check '웹 요청' fetch 1.1.1.1 / 301
+check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 check '한 시간 쓰는 대신 화면을 떠났다가 와도 연결되어 있음' eval 'adb shell input keyevent HOME; sleep 3; open_app; see "^연결되었습니다$" 10'
 
 step '연결 끊기'
 tap '^연결 끊기$' 10
 check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
+grep -n -E 'Dump of|Current wifi mode|NumActiveModeManagers|Graveyard|Stopped SoftAp' "$SHOTS/wifi.txt" | head -40
+check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
 
 if [ "$SDK" -ge 36 ]; then
@@ -107,8 +122,8 @@ if [ "$SDK" -ge 36 ]; then
   check '부팅' wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
   check '권한을 혼자 다시 빌림' wait_for 150 borrowed; shot rebooted
   check '켰던 무선 디버깅을 도로 끔' wait_for 10 debugging_off
-  adb shell input keyevent 82; open_app; sleep 2
-  tap '^연결 시작$' 10; tap "$OK" 4
+  link_phone; adb shell input keyevent 82; open_app; sleep 2
+  tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; shot reconnected
   check '여전히 숨김' hidden
 fi

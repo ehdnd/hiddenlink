@@ -32,7 +32,7 @@ final class Engine {
 
     private static final String TAG = "HiddenLink";
     private static final long CONNECT_TIMEOUT_MS = 10_000;
-    private static final long QUIT_TIMEOUT_MS = 2_000;
+    private static final long EXIT_TIMEOUT_MS = 2_000;
 
     private final Handler link;
     private final Listener listener;
@@ -82,15 +82,18 @@ final class Engine {
             return;
         }
         send(EngineProtocol.quit());
-        new Thread(() -> {
-            try {
-                if (!process.waitFor(QUIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                    process.destroyForcibly();
-                }
-            } catch (InterruptedException e) {
+        new Thread(this::awaitExit, "engine-quit").start();
+    }
+
+    /** 스스로 끝나기를 기다린다. 바로 죽이면 왜 끝났는지 적은 마지막 출력을 잃을 수 있다. */
+    private void awaitExit() {
+        try {
+            if (!process.waitFor(EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly();
             }
-        }, "engine-quit").start();
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+        }
     }
 
     /** 메시지 하나를 쓰기 한 번으로 보낸다. 디스크립터는 그 쓰기의 첫 바이트에 붙는다. */
@@ -108,7 +111,7 @@ final class Engine {
         } catch (IOException | ErrnoException e) {
             Log.w(TAG, "엔진 제어 연결이 끊김", e);
         }
-        process.destroyForcibly(); // 제어 연결이 없는 엔진은 남겨 두지 않는다.
+        awaitExit(); // 제어 연결이 없는 엔진은 남겨 두지 않는다.
     }
 
     /** 같은 앱(같은 UID)의 접속 하나만 받고 더는 받지 않는다. */
@@ -142,7 +145,7 @@ final class Engine {
                 Log.w(TAG, "엔진 출력: " + line);
             }
         } catch (IOException e) {
-            Log.w(TAG, "엔진 출력을 읽지 못함", e);
+            Log.w(TAG, "엔진 출력이 닫힘: " + e.getMessage()); // 강제로 끝내면 읽던 출력이 닫힌다.
         }
         try {
             Log.i(TAG, "엔진 종료: " + process.waitFor());

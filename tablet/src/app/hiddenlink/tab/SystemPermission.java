@@ -7,6 +7,12 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 숨김 Wi-Fi에 필요한 시스템 권한을 adb 셸에게서 빌린다.
@@ -16,6 +22,7 @@ import android.os.Bundle;
  * 빌린 권한은 프로세스가 끝날 때까지 남는다. adb는 꺼도 되고, 탭을 다시 켜면 다시 빌려야 한다.
  */
 public final class SystemPermission extends Instrumentation {
+    private static final String TAG = "HiddenLink";
     private static final String NAME = "android.permission.NETWORK_SETTINGS";
 
     static boolean isMissing(Context context) {
@@ -42,8 +49,20 @@ public final class SystemPermission extends Instrumentation {
     @Override
     public void onStart() {
         super.onStart();
-        getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY).adoptShellPermissionIdentity(NAME);
+        UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY);
+        allowVpnFor(shell);
+        shell.adoptShellPermissionIdentity(NAME);
         PermissionService.onBorrowed(getTargetContext());
         // finish()를 부르면 권한이 돌아가므로 부르지 않는다.
+    }
+
+    /** 셸의 권한을 빌린 앱이 VPN을 열면, 시스템은 사용자가 이 앱이 아니라 셸에 VPN을 허용했는지를 본다. */
+    private static void allowVpnFor(UiAutomation shell) {
+        try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(
+                shell.executeShellCommand("appops set com.android.shell ACTIVATE_VPN allow"))) {
+            Log.i(TAG, "셸에 VPN을 허용함 " + new String(output.readAllBytes(), StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "셸에 VPN을 허용하지 못함", e);
+        }
     }
 }

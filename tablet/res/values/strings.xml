@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">히든링크</string>
+    <!-- 시스템의 VPN 허락 창에 나오는 이름. 그 창은 네 글자 이상인 한글 이름을 깨뜨린다. -->
+    <string name="vpn_name">HiddenLink</string>
 
     <!-- 버튼 -->
     <string name="start">연결 시작</string>

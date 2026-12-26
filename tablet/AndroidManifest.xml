@@ -75,6 +75,7 @@
             android:name=".LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice"
+            android:label="@string/vpn_name"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />

@@ -84,7 +84,7 @@ final class AdbCommand {
                 default -> Result.FAILED;
             };
         } catch (IOException | InterruptedException e) {
-            Log.w(TAG, action + "의 결과를 읽지 못함", e);
+            Log.i(TAG, action + " 중단: " + e.getMessage()); // cancel()은 읽던 출력을 닫는다.
             return Result.FAILED;
         }
     }
