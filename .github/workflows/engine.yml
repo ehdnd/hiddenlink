@@ -31,4 +31,7 @@ jobs:
       - uses: actions/setup-go@v6
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: cd engine && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/engine" .
+      - run: sudo apt-get install -y -qq tcpdump >/dev/null; cat /etc/nsswitch.conf; python3 -V; uname -r; iptables -V
       - run: sudo bench/run.sh "$RUNNER_TEMP/engine"
+      - if: always()
+        run: head -80 /tmp/stray-ios.txt /tmp/stray-tab.txt

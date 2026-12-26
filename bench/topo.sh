@@ -60,6 +60,9 @@ up() {
 
   if [ -e /proc/net/if_inet6 ]; then ipv6_only_carrier; fi
   meters
+  for pair in ios:en0 tab:ap0; do
+    ip netns exec "${pair%:*}" tcpdump -l -n -tt -v -i "${pair#*:}" 'not arp and not ip6 and not (tcp and portrange 7890-7899)' >"/tmp/stray-${pair%:*}.txt" 2>&1 9>&- &
+  done
 }
 
 # A carrier without IPv4, but with NAT64 and DNS64. The iPhone learns the prefix 2001:db8:6464::/96 from the
