@@ -23,7 +23,7 @@ for i in $(seq 180); do
   [ "$i" = 180 ] && { echo "부팅 시간 초과:"; tail -40 "$LOG"; exit 1; }
   sleep 2
 done
-if [ -n "${EMULATOR_LOCALE:-}" ]; then # 언어를 바꾸느라 시스템이 한 번 다시 시작한다. 다 끝날 때까지 기다린다.
+if [ -n "${EMULATOR_LOCALE:-}" ] && [ "$("$ADB" shell getprop ro.debuggable | tr -d '\r')" = 1 ]; then # 언어를 바꾸느라 시스템이 한 번 다시 시작한다. 다 끝날 때까지 기다린다.
   ready=0
   for _ in $(seq 60); do
     if [ "$("$ADB" shell getprop persist.sys.locale | tr -d '\r')" = "$EMULATOR_LOCALE" ] &&
