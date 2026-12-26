@@ -29,7 +29,7 @@ final class HiddenAp {
 
         void onWifiFailed(Problem problem);
 
-        /** 켜져 있던 Wi-Fi를 시스템이 껐다. */
+        /** 켜져 있던 Wi-Fi를 시스템이 껐다. 다른 Wi-Fi를 켜기 전에 {@link #close}를 불러야 한다. */
         void onWifiStopped();
     }
 
@@ -43,7 +43,11 @@ final class HiddenAp {
     private final LinkSettings settings;
     private final Deque<Integer> bandsToTry;
     private int busyRetriesLeft = BUSY_RETRIES;
-    private WifiManager.LocalOnlyHotspotReservation reservation; // 참조를 놓으면 시스템이 Wi-Fi를 끈다.
+    /**
+     * 닫지 않은 채 참조를 놓으면 나중에 가비지 컬렉터가 닫는데, 그때 켜져 있는 Wi-Fi가 꺼진다.
+     * 이미 멈춘 Wi-Fi의 것도 마찬가지라서 새로 켜기 전에 꼭 닫는다.
+     */
+    private WifiManager.LocalOnlyHotspotReservation reservation;
     private boolean closed;
 
     HiddenAp(WifiManager wifi, Handler link, LinkSettings settings, Listener listener) {
@@ -174,7 +178,6 @@ final class HiddenAp {
 
         @Override
         public void onStopped() {
-            reservation = null;
             if (!closed) {
                 listener.onWifiStopped();
             }

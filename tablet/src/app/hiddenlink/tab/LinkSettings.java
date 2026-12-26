@@ -38,7 +38,7 @@ record LinkSettings(String ssid, String password, WifiMode wifiMode, Band band, 
         return new LinkSettings(ssid, password, wifiMode, band, port, phoneAddress, dns, newCode);
     }
 
-    /** 켜져 있는 Wi-Fi를 그대로 두고 바꿀 수 있는 설정만 다른가. 다른 핫스팟은 이 앱이 껐다 켤 일이 없다. */
+    /** 이 설정으로 켜 둔 Wi-Fi를 다시 켜지 않고 {@code other}로 바꿀 수 있는가. */
     boolean usesSameWifi(LinkSettings other) {
         return wifiMode == other.wifiMode && (wifiMode == WifiMode.EXTERNAL
                 || ssid.equals(other.ssid) && password.equals(other.password)

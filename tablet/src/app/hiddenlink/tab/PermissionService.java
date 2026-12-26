@@ -138,8 +138,7 @@ public final class PermissionService extends Service {
                 publish(Stage.BORROWED);
             }
             if (userIsElsewhere) {
-                context.startActivity(context.getPackageManager()
-                        .getLaunchIntentForPackage(context.getPackageName()));
+                context.startActivity(MainActivity.opening(context));
             }
         });
     }
@@ -328,7 +327,7 @@ public final class PermissionService extends Service {
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
                 .setContentIntent(PendingIntent.getActivity(this, 0,
-                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                        MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE))
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOnlyAlertOnce(!now.asksForCode())
                 .setShowWhen(false);

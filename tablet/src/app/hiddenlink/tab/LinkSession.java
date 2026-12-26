@@ -39,6 +39,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private SpeedMeter speedMeter;
     private PhoneState reportedPhone = PhoneState.IDLE;
     private boolean everConnected; // 한 번 연결된 뒤에는 아이폰을 다시 찾는 동안에도 VPN을 유지한다
+    private final Runnable showReportedPhone = () -> show(status.withPhone(reportedPhone));
 
     LinkSession(LinkService service, Handler link, LinkSettings settings) {
         this.service = service;
@@ -89,8 +90,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
         if (codeWasWrong) {
             show(status.withPhone(reportedPhone.checkingCode()));
-            // 엔진은 상태가 바뀔 때만 알린다. 새 코드도 틀렸다면 소식이 없으므로 이전 상태로 되돌린다.
-            later(() -> show(status.withPhone(reportedPhone)), CODE_CHECK_MS);
+            link.removeCallbacks(showReportedPhone);
+            later(showReportedPhone, CODE_CHECK_MS); // 그때까지 답이 없으면 그만 기다린다.
         }
     }
 
@@ -204,8 +205,10 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                 openVpn();
             }
         } else if (event instanceof EngineProtocol.Event.State state) {
-            reportedPhone = state.phone();
-            show(status.withPhone(reportedPhone));
+            if (!state.hint().isEmpty()) {
+                Log.i(TAG, "엔진 상태: " + state.hint());
+            }
+            showPhone(state.phone());
             if (reportedPhone.kind() == PhoneState.Kind.UP && !status.vpn()) {
                 everConnected = true;
                 openVpn();
@@ -245,6 +248,16 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     }
 
     // 상태
+
+    private void showPhone(PhoneState reported) {
+        reportedPhone = reported;
+        // 새 코드를 받은 엔진은 처음부터 다시 찾는다. 그동안에는 '확인하는 중'을 그대로 보여 준다.
+        boolean stillChecking = status.phone().kind() == PhoneState.Kind.CHECKING_CODE
+                && reported.kind() == PhoneState.Kind.SEARCHING;
+        if (!stillChecking) {
+            show(status.withPhone(reported));
+        }
+    }
 
     private void showSpeed() {
         show(status.withSpeed(speedMeter.current(SystemClock.elapsedRealtime())));

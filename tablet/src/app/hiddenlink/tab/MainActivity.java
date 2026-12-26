@@ -3,6 +3,7 @@ package app.hiddenlink.tab;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -39,6 +40,11 @@ public final class MainActivity extends Activity {
     private boolean codePostponed; // 지금 묻는 코드를 사용자가 이미 넣었거나 '나중에'로 미뤘다
     private String typedCode = "";
     private long lastTapMs = -TAP_INTERVAL_MS;
+
+    /** 시작 아이콘을 누른 것과 같다. 보고 있던 화면이 그대로 앞으로 나온다. */
+    static Intent opening(Context context) {
+        return context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+    }
 
     @Override
     protected void onCreate(Bundle state) {

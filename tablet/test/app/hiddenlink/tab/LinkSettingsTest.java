@@ -43,4 +43,13 @@ public class LinkSettingsTest {
         assertFalse(DEFAULTS.usesSameWifi(new LinkSettings(DEFAULTS.ssid(), DEFAULTS.password(),
                 DEFAULTS.wifiMode(), LinkSettings.Band.GHZ_2, 7890, "", DEFAULTS.dns(), "")));
     }
+
+    @Test
+    public void nameAndPasswordDoNotMatterForAnotherHotspot() {
+        LinkSettings external =
+                LinkSettings.defaults(LinkSettings.WifiMode.EXTERNAL, new Random(1));
+        assertTrue(external.usesSameWifi(new LinkSettings("other", "other password",
+                LinkSettings.WifiMode.EXTERNAL, LinkSettings.Band.GHZ_2, 7890, "",
+                external.dns(), "")));
+    }
 }

@@ -145,7 +145,7 @@ public final class LinkService extends VpnService {
         Advice advice = Advice.of(status);
         String guide = getString(advice.guide());
         PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+                MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 0,
                 command(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)

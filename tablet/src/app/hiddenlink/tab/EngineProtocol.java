@@ -18,7 +18,8 @@ final class EngineProtocol {
         record Hello() implements Event {
         }
 
-        record State(PhoneState phone) implements Event {
+        /** @param hint 왜 안 되는지 엔진이 짐작한 이유. 없으면 비어 있다. */
+        record State(PhoneState phone, String hint) implements Event {
         }
 
         record Stats(long up, long down) implements Event {
@@ -89,7 +90,9 @@ final class EngineProtocol {
         }
         String address = json.optString("addr").replaceFirst(":\\d+$", "");
         String udp = json.optString("udp");
-        return new Event.State(new PhoneState(kind, address, udp.equals("uot") || udp.equals("assoc")));
+        return new Event.State(
+                new PhoneState(kind, address, udp.equals("uot") || udp.equals("assoc")),
+                json.optString("msg"));
     }
 
     private static JSONObject object(Object... keysAndValues) {

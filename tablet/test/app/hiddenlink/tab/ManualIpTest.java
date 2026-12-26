@@ -33,7 +33,6 @@ public class ManualIpTest {
         assertEquals("192.168.49.1", forTablet("192.168.49.2", 30).address());
         // 200이 그 네트워크 자체의 주소라서 쓸 수 없는 경우
         assertEquals("192.168.49.206", forTablet("192.168.49.201", 29).address());
-        // 200이 브로드캐스트 주소가 되는 경우는 접두사 30 이하에서는 없다.
         assertEquals("192.168.49.200", forTablet("192.168.49.193", 28).address());
     }
 }

@@ -86,6 +86,16 @@ public class LinkStatusTest {
     }
 
     @Test
+    public void phoneIsFoundAsSoonAsItAnswers() {
+        for (PhoneState.Kind kind : PhoneState.Kind.values()) {
+            boolean answers = kind != PhoneState.Kind.IDLE && kind != PhoneState.Kind.SEARCHING;
+            assertEquals(kind.name(), answers, found(kind, false).phoneFound());
+        }
+        assertFalse(found(PhoneState.Kind.SEARCHING, true).phoneFound());
+        assertFalse(LinkStatus.STOPPED.phoneFound());
+    }
+
+    @Test
     public void externalHotspotCanDisappear() {
         LinkStatus external = found(PhoneState.Kind.UP, true).withWifi(Wifi.EXTERNAL);
         assertEquals(Headline.CONNECTED, external.headline());

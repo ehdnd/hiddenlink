@@ -14,6 +14,9 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
 }
 check() { if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot "failed"; $UI text . | head -40; fi; }
 tap() { $UI tap "$@"; }
+open_app() { # 시작 아이콘을 누른 것
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.MainActivity | tail -4
+}
 borrowed() { adb shell dumpsys activity processes | grep -q "ActiveInstrumentation.*$PKG"; }
 wait_for() { for _ in $(seq "$1"); do "${@:2}" && return; sleep 1; done; return 1; }
 on_wifi() { adb shell cmd wifi status | grep -q 'connected to'; }
@@ -24,7 +27,7 @@ adb install -r "$APK" >/dev/null || exit 1
 adb shell svc wifi enable; check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
 
 step '연결 시작'
-adb shell am start -W -n $PKG/.MainActivity; sleep 2; shot start
+open_app; sleep 2; shot start
 tap '^연결 시작$' 10; sleep 2; shot runtime-permission
 tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2
 
@@ -32,7 +35,7 @@ if [ "$SDK" -ge 36 ]; then
   step '개발자 옵션'
   shot permission-developer; $UI text . | head -30
   adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
-  adb shell input keyevent HOME; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 1; shot permission-pairing
+  adb shell input keyevent HOME; open_app; sleep 1; shot permission-pairing
   check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 6; sleep 3; shot developer-options
   step '설정에서 무선 디버깅'
   tap "$WIRELESS" 10; sleep 2; shot wireless-off; $UI text . | head -24
