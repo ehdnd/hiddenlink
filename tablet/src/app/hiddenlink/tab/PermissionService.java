@@ -22,6 +22,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -72,12 +73,13 @@ public final class PermissionService extends Service {
     private static final String ACTION_ALONE = "app.hiddenlink.tab.ALONE";
     private static final String ACTION_CANCEL = "app.hiddenlink.tab.CANCEL_PERMISSION";
     private static final String KEY_CODE = "code";
-    private static final String CHANNEL = "permission";
+    private static final String CHANNEL_PAIRING = "pairing";
+    private static final String CHANNEL_ALONE = "alone";
     private static final int NOTIFICATION_ID = 2;
     private static final String WIRELESS_DEBUGGING = "adb_wifi_enabled"; // Settings.Global에 있는 숨은 이름
-    private static final long WIFI_TIMEOUT_MS = 10 * 60_000;
     /** 이 네트워크에서 무선 디버깅을 허용할지 시스템이 사용자에게 물을 수 있으므로 넉넉히 기다린다. */
     private static final long CONNECT_TIMEOUT_MS = 60_000;
+    private static final long RETRY_MS = 1_000;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     // 아래 셋은 메인 스레드에서만 쓴다.
@@ -88,6 +90,9 @@ public final class PermissionService extends Service {
     private AdbCommand adb;
     private OwnAdb search;
     private int pairingPort;
+    private int connectPort;
+    private final Runnable retry = this::borrow;
+    private boolean pairing; // 사용자가 설정 앱에서 페어링하고 있다. 아니면 혼자서 빌리는 중이다.
     private ConnectivityManager.NetworkCallback wifiWait;
     private boolean turnedOn; // 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다
 
@@ -122,20 +127,20 @@ public final class PermissionService extends Service {
         }
     }
 
-    /**
-     * {@link SystemPermission}이 권한을 빌린 직후에 부른다. 설정 앱에 가 있던 사용자를 다시 데려온다.
-     * PC에서 명령을 실행했으면 이 서비스도 화면도 없다.
-     */
+    /** {@link SystemPermission}이 권한을 빌린 직후에 부른다. PC에서 명령을 실행했으면 이 서비스는 없다. */
     static void onBorrowed(Context context) {
         MAIN.post(() -> {
+            // 설정 앱이나 PC 앞에 있는 사용자를 이 앱으로 데려온다. 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
+            boolean userIsElsewhere = running == null || running.pairing;
             if (running != null) {
                 running.finish(Stage.BORROWED);
             } else {
                 publish(Stage.BORROWED);
             }
-            // 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
-            context.startActivity(context.getPackageManager()
-                    .getLaunchIntentForPackage(context.getPackageName()));
+            if (userIsElsewhere) {
+                context.startActivity(context.getPackageManager()
+                        .getLaunchIntentForPackage(context.getPackageName()));
+            }
         });
     }
 
@@ -155,10 +160,12 @@ public final class PermissionService extends Service {
         super.onCreate();
         running = this;
         adb = new AdbCommand(this);
-        NotificationChannel channel = new NotificationChannel(CHANNEL,
-                getString(R.string.permission_channel), NotificationManager.IMPORTANCE_HIGH);
-        channel.setSound(null, null);
-        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        NotificationChannel pairingChannel = new NotificationChannel(CHANNEL_PAIRING,
+                getString(R.string.permission_channel_pairing), NotificationManager.IMPORTANCE_HIGH);
+        pairingChannel.setSound(null, null);
+        getSystemService(NotificationManager.class).createNotificationChannels(List.of(pairingChannel,
+                new NotificationChannel(CHANNEL_ALONE, getString(R.string.permission_channel_alone),
+                        NotificationManager.IMPORTANCE_LOW)));
     }
 
     @Override
@@ -192,6 +199,7 @@ public final class PermissionService extends Service {
     // 처음: 페어링
 
     private void waitForCodeWindow() {
+        pairing = true;
         show(Stage.CODE_WINDOW_NEEDED);
         searchFor(OwnAdb.PAIRING, port -> {
             pairingPort = port;
@@ -216,7 +224,6 @@ public final class PermissionService extends Service {
 
     private void waitForWifi() {
         show(Stage.WIFI_NEEDED);
-        MAIN.postDelayed(() -> finish(Stage.FAILED), this, WIFI_TIMEOUT_MS);
         wifiWait = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
@@ -247,14 +254,23 @@ public final class PermissionService extends Service {
 
     private void connect() {
         show(Stage.WORKING);
-        MAIN.removeCallbacksAndMessages(this);
         MAIN.postDelayed(() -> finish(Stage.FAILED), this, CONNECT_TIMEOUT_MS);
         searchFor(OwnAdb.CONNECT, port -> {
-            stopSearching();
-            adb.shell(port, borrowCommand(), result -> {
-                // 권한을 빌리면 onBorrowed가 먼저 불리므로 여기까지 왔으면 빌리지 못한 것이다.
-                finish(result == AdbCommand.Result.NOT_ACCEPTED ? Stage.FORGOTTEN : Stage.FAILED);
-            });
+            connectPort = port;
+            borrow();
+        });
+    }
+
+    /** 성공하면 {@link #onBorrowed}가 불리고 셸 명령은 끝나지 않는다. 명령이 끝났으면 빌리지 못한 것이다. */
+    private void borrow() {
+        MAIN.removeCallbacks(retry, this);
+        adb.shell(connectPort, borrowCommand(), result -> {
+            if (result == AdbCommand.Result.NOT_ACCEPTED && !pairing) {
+                finish(Stage.FORGOTTEN);
+            } else {
+                // 이미 닫힌 예전 포트였거나, 방금 페어링한 키를 무선 디버깅이 아직 저장하지 않았다.
+                MAIN.postDelayed(retry, this, RETRY_MS);
+            }
         });
     }
 
@@ -306,7 +322,7 @@ public final class PermissionService extends Service {
 
     private Notification notification(Stage now) {
         String guide = getString(now.guide);
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+        Notification.Builder builder = new Notification.Builder(this, pairing ? CHANNEL_PAIRING : CHANNEL_ALONE)
                 .setSmallIcon(R.drawable.ic_link)
                 .setContentTitle(getString(now.title))
                 .setContentText(guide)

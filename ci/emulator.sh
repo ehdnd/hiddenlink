@@ -23,6 +23,20 @@ for i in $(seq 180); do
   [ "$i" = 180 ] && { echo "부팅 시간 초과:"; tail -40 "$LOG"; exit 1; }
   sleep 2
 done
+if [ -n "${EMULATOR_LOCALE:-}" ]; then # 언어를 바꾸느라 시스템이 한 번 다시 시작한다. 다 끝날 때까지 기다린다.
+  ready=0
+  for _ in $(seq 60); do
+    if [ "$("$ADB" shell getprop persist.sys.locale | tr -d '\r')" = "$EMULATOR_LOCALE" ] &&
+      "$ADB" shell pm path android >/dev/null 2>&1 && "$ADB" shell dumpsys window | grep -q 'mCurrentFocus=Window'; then
+      ready=$((ready + 1))
+    else
+      ready=0
+    fi
+    [ "$ready" -ge 6 ] && break
+    sleep 1
+  done
+  echo "언어 $("$ADB" shell getprop persist.sys.locale), 준비 $ready"
+fi
 "$ADB" shell settings put global window_animation_scale 0
 "$ADB" shell input keyevent 82
 echo "booted API $API after $((i * 2)) s"

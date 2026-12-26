@@ -29,6 +29,3 @@ jobs:
       - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
         env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
       - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/tablet/build/hiddenlink.apk" "$PWD/shots"
-      - if: always()
-        uses: actions/upload-artifact@v5
-        with: { name: "shots-${{ matrix.api }}", path: shots }

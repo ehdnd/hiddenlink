@@ -28,9 +28,10 @@ final class OwnAdb implements NsdManager.DiscoveryListener {
     private final Executor executor;
     private final IntConsumer onPort;
     private final Set<NsdManager.ServiceInfoCallback> watching = new HashSet<>();
+    private int lastPort;
     private boolean closed;
 
-    /** @param onPort 포트를 찾거나 바뀔 때마다 executor에서 불린다. */
+    /** @param onPort 포트를 찾거나 바뀔 때마다 executor에서 불린다. 이미 닫힌 예전 포트가 먼저 올 수도 있다. */
     OwnAdb(Context context, String type, Executor executor, IntConsumer onPort) {
         this.nsd = context.getSystemService(NsdManager.class);
         this.executor = executor;
@@ -57,8 +58,9 @@ final class OwnAdb implements NsdManager.DiscoveryListener {
         NsdManager.ServiceInfoCallback callback = new NsdManager.ServiceInfoCallback() {
             @Override
             public void onServiceUpdated(NsdServiceInfo info) {
-                if (!closed && isThisDevice(info.getHostAddresses())) {
-                    onPort.accept(info.getPort());
+                if (!closed && info.getPort() != lastPort && isThisDevice(info.getHostAddresses())) {
+                    lastPort = info.getPort();
+                    onPort.accept(lastPort);
                 }
             }
 

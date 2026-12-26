@@ -6,20 +6,23 @@ PKG=app.hiddenlink.tab; UI="python3 ../ui.py"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 FAILED=0; N=0
 step() { echo "--- $*"; }
-shot() { N=$((N + 1)); adb exec-out screencap -p >"$SHOTS/$(printf %02d $N)-$1.png"; }
+shot() { # 화면을 파일로 남기고 로그에도 찍는다
+  N=$((N + 1)); local file; file="$(printf %02d $N)-$1.png"
+  adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
+}
 check() { if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot "failed"; $UI text . | head -40; fi; }
 tap() { $UI tap "$@"; }
 borrowed() { adb shell dumpsys activity processes | grep -q "ActiveInstrumentation.*$PKG"; }
 wait_for() { for _ in $(seq "$1"); do "${@:2}" && return; sleep 1; done; return 1; }
 on_wifi() { adb shell cmd wifi status | grep -q 'connected to'; }
-app_log() { adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E; }
+app_log() { adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E; adb logcat -b crash -d | tail -30; }
 
 echo "$(adb shell getprop ro.build.fingerprint) debuggable=$(adb shell getprop ro.debuggable) $(adb shell getprop persist.sys.locale)"
 adb install -r "$APK" >/dev/null || exit 1
 adb shell svc wifi enable; check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
 
 step '연결 시작'
-adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 1; shot start
+adb shell am start -W -n $PKG/.MainActivity; sleep 2; shot start
 tap '^연결 시작$' 10; sleep 2; shot runtime-permission
 tap '^허용$' 6; sleep 1; tap '^허용$' 4; sleep 2
 
@@ -48,5 +51,5 @@ adb shell cmd statusbar collapse; sleep 1; shot vpn; $UI text . | head -20
 tap '^확인$' 8; sleep 4; shot running; $UI text . | head -30
 check 'VPN 허락 뒤 숨김 Wi-Fi가 켜짐' $UI find '켜짐, 이름 숨김 확인됨|연결 프로그램이 멈췄습니다' 15
 adb shell dumpsys wifi | grep -E -i 'hiddenSsid|mSsid|SoftApConfig' | head -6 | cut -c1-200
-app_log | tail -40 | cut -c1-240
+app_log | tail -60 | cut -c1-240
 exit $FAILED
