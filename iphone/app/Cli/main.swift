@@ -1,0 +1,35 @@
+import Foundation
+
+// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. Wi-Fi가 아닌 연결도 받는다.
+
+let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
+guard options.rejected.isEmpty else {
+    let usage = """
+        잘못된 인자: \(options.rejected.joined(separator: " "))
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any]
+
+        """
+    FileHandle.standardError.write(Data(usage.utf8))
+    exit(2)
+}
+
+var configuration = ServerConfiguration(code: options.code ?? PairingCode.generate())
+configuration.port = options.port ?? configuration.port
+configuration.wifiOnly = false
+configuration.cellularOnly = !options.anyEgress
+
+setvbuf(stdout, nil, _IOLBF, 0)
+print("code \(configuration.code)")
+
+let server = SocksServer(configuration: configuration)
+server.onStatus = { status in
+    if status.listener == .open {
+        print("listening \(status.port)", terminator: " ")
+    } else {
+        print("not listening: \(status.listener)", terminator: " ")
+    }
+    print("address=\(status.wifiAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet)",
+          "connections=\(status.connections) up=\(status.up) down=\(status.down)")
+}
+server.start()
+dispatchMain()

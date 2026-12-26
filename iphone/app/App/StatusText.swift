@@ -1,0 +1,79 @@
+import Foundation
+
+/// 서버 상태를 화면에 쓸 말로 옮긴다. 문제가 있으면 사용자가 다음에 할 일을 말한다.
+struct StatusSummary: Equatable {
+    enum Mood {
+        case off, waiting, problem, good
+    }
+
+    var mood: Mood
+    var title: String
+    var advice: String
+}
+
+extension ServerStatus {
+    var summary: StatusSummary {
+        switch listener {
+        case .stopped:
+            return StatusSummary(mood: .off, title: "꺼져 있습니다",
+                                 advice: "켜면 탭이 이 iPhone의 셀룰러 데이터로 인터넷을 씁니다.")
+        case .noWifi:
+            return StatusSummary(mood: .problem, title: "탭의 Wi-Fi에 연결되어 있지 않습니다",
+                                 advice: "탭 앱에 나온 QR 코드를 iPhone 카메라로 찍어 연결해 주세요.")
+        case .noAddress:
+            return StatusSummary(mood: .problem, title: "Wi-Fi 주소를 받지 못했습니다",
+                                 advice: "Wi-Fi를 껐다 켜 주세요. 그래도 안 되면 탭 앱에서 ‘Wi-Fi에는 연결됐는데 찾지 못하나요?’를 누르고 안내를 따라 주세요.")
+        case .opening:
+            return StatusSummary(mood: .waiting, title: "준비하고 있습니다",
+                                 advice: "잠시만 기다려 주세요.")
+        case .failed(.EADDRINUSE):
+            return StatusSummary(mood: .problem, title: "다른 앱이 같은 포트를 쓰고 있습니다",
+                                 advice: "a-Shell에서 히든링크를 실행해 두었다면 종료해 주세요. 자동으로 다시 시도합니다.")
+        case .failed:
+            return StatusSummary(mood: .problem, title: "탭의 연결을 받을 수 없습니다",
+                                 advice: "iPhone의 Wi-Fi를 껐다 켜 주세요. 자동으로 다시 시도합니다.")
+        case .open:
+            return openSummary
+        }
+    }
+
+    private var openSummary: StatusSummary {
+        switch (cellular, tablet) {
+        case (.denied, _):
+            return StatusSummary(mood: .problem, title: "이 앱의 셀룰러 사용이 꺼져 있습니다",
+                                 advice: "아래 ‘설정 열기’를 눌러 ‘셀룰러 데이터’를 켜 주세요.")
+        case (.unavailable, _):
+            return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
+                                 advice: "에어플레인 모드를 끄고 설정 > 셀룰러에서 ‘셀룰러 데이터’를 켜 주세요.")
+        case (.available, .absent):
+            return StatusSummary(mood: .waiting, title: "탭을 기다리고 있습니다",
+                                 advice: "탭 앱에서 ‘연결 시작’을 눌러 주세요. 그래도 연결되지 않으면 iPhone이 탭의 Wi-Fi에 연결되어 있는지 확인해 주세요.")
+        case (.available, .wrongCode):
+            return StatusSummary(mood: .problem, title: "탭에 입력한 코드가 다릅니다",
+                                 advice: "아래 여섯 자리 숫자를 탭 앱에 다시 입력해 주세요.")
+        case (.available, .connected):
+            return StatusSummary(mood: .good, title: "탭이 연결되었습니다",
+                                 advice: "화면을 꺼도 계속 작동합니다. 앱을 위로 밀어 종료하지는 말아 주세요.")
+        }
+    }
+
+    var wifiText: String {
+        wifiAddress ?? "연결 안 됨"
+    }
+
+    var cellularText: String {
+        switch cellular {
+        case .available: return "사용 가능"
+        case .unavailable: return "없음"
+        case .denied: return "이 앱에서 꺼져 있음"
+        }
+    }
+
+    var connectionsText: String {
+        "\(connections)개"
+    }
+
+    var speedText: String {
+        "받기 \(Traffic.text(bytes: downPerSecond))/초, 보내기 \(Traffic.text(bytes: upPerSecond))/초"
+    }
+}
