@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ["35", "36", "37.0"]
+        api: ["36", "37.0"]
     steps:
       - uses: actions/checkout@v5
       - run: ci/emulator.sh ${{ matrix.api }}

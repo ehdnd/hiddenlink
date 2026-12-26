@@ -9,14 +9,13 @@ mkdir s f; (cd s && unzip -q ../service-wifi.jar 'classes*.dex'); (cd f && unzip
 for d in s/*.dex; do dexdump -d "$d" >>s.txt 2>/dev/null & done; wait
 for d in f/*.dex; do dexdump -d "$d" >>f.txt 2>/dev/null; done
 show() { # file regex
-  awk -v re="$2" '/^[0-9a-f]+: +\|\[[0-9a-f]+\] /{on = ($0 ~ re)} on && /\|/ {sub(/^[^|]*\|/, ""); print} /^      catches/ {on=0}' "$1"
+  awk -v re="$2" '/^[0-9a-f]+: +[|][[][0-9a-f]+[]] /{on = ($0 ~ re)} on && /[|]/ {sub(/^[^|]*[|]/, ""); print} /^      catches/ {on=0}' "$1"
 }
+echo "##### callers"
+awk '/^[0-9a-f]+: +[|][[][0-9a-f]+[]] /{m=$3} /generateLocalOnlyHotspotConfig:|LohsSoftApTracker;.startForFirst|getRequestorWsPriority:/ && /invoke/ {print m, "=>", $0}' s.txt | cut -c1-330
 echo "##### service"
-show s.txt 'WifiServiceImpl\.startLocalOnlyHotspot:'
-show s.txt 'WifiServiceImpl\$LohsSoftApTracker\.(start|startForFirstRequestLocked|startLocked|canStart[A-Za-z]*):'
-show s.txt 'WifiApConfigStore\.generateLocalOnlyHotspotConfig:'
-show s.txt 'LocalOnlyHotspotRequestInfo\.<init>:'
-echo "##### other callers"
-grep -o -E 'invoke-[a-z/]+ .*(generateLocalOnlyHotspotConfig|setHiddenSsid|publicBandsForLohs)[^/]*' s.txt | sort | uniq -c
-echo "##### framework"
-show f.txt 'WifiManager\.startLocalOnlyHotspot(Internal|WithConfiguration)?:'
+show s.txt 'LohsSoftApTracker[.]start'
+show s.txt 'WorkSourceHelper[.](getRequestorWsPriority|hasAnyPrivileged[A-Za-z]*)'
+show s.txt 'WifiServiceImpl[$]LohsSoftApTracker[.](start|canStart|isCustom|lambda)[A-Za-z$0-9]*:'
+echo "##### hidden"
+awk '/^[0-9a-f]+: +[|][[][0-9a-f]+[]] /{m=$3} /setHiddenSsid:/ && /invoke/ {print m}' s.txt
