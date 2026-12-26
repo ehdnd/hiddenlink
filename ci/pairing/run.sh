@@ -14,9 +14,10 @@ echo "adb_wifi_enabled=$(adb shell settings get global adb_wifi_enabled) tls_por
 adb shell am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
 sleep 3; echo "--- 개발자 옵션"; $UI text . | head -40
 $UI tap '^Wireless debugging$' 3; sleep 2; echo "--- 무선 디버깅"; $UI text .
-$UI tap 'Pair device with pairing code' 5; sleep 2; echo "--- 코드 창"; S=$($UI text .); echo "$S"
+CONNECT=$($UI text . | grep -m1 -o -E '^[0-9.]+:[0-9]+$' | cut -d: -f2)
+$UI tap 'Pair device with pairing code' 8; sleep 2; echo "--- 코드 창"; S=$($UI text .); echo "$S"
 CODE=$(grep -m1 -o -E '^[0-9]{6}$' <<<"$S"); PORT=$(grep -o -E '[0-9.]+:[0-9]+$' <<<"$S" | tail -1 | cut -d: -f2)
-CONNECT=$(adb shell getprop service.adb.tls.port | tr -d '\r'); echo "code=$CODE pair=$PORT connect=$CONNECT"
+echo "code=$CODE pair=$PORT connect=$CONNECT"
 adb forward tcp:$PORT tcp:$PORT; adb forward tcp:$CONNECT tcp:$CONNECT
 echo "--- 페어링 전 접속"; /tmp/adbtry shell 127.0.0.1:$CONNECT id $K
 echo "--- 틀린 코드"; /tmp/adbtry pair 127.0.0.1:$PORT 000000 $K

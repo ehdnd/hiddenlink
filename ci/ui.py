@@ -20,6 +20,8 @@ def nodes():
 
 
 def find(pattern, seconds):
+    """보이지 않으면 조금씩 내려 가며 찾는다."""
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
     deadline = time.monotonic() + seconds
     while True:
         for label, box in nodes():
@@ -27,7 +29,9 @@ def find(pattern, seconds):
                 return label, box
         if time.monotonic() > deadline:
             return None
-        time.sleep(0.5)
+        middle = str(width // 2)
+        adb("shell", "input", "swipe", middle, str(height * 7 // 10), middle, str(height * 4 // 10), "300")
+        time.sleep(0.7)
 
 
 def main():
