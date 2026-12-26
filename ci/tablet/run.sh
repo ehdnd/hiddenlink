@@ -32,7 +32,7 @@ hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 
   sed -n '/^Dump of ActiveModeWarden/,/Graveyard/p' "$SHOTS/wifi.txt" | sed -n '/Dump of SoftApManager/,/^$/p'
 }
 hotspot() { hotspots | grep 'Dump of SoftApManager' >/dev/null; }
-hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid ?= ?(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
+hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid[ =:]+(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
 vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
 no_other_internet() { adb shell dumpsys connectivity | grep 'Active default network: none' >/dev/null; }
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
@@ -112,7 +112,7 @@ step '연결 끊기'
 tap '^연결 끊기$' 10
 check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
-grep -n -E 'Dump of|Current wifi mode|NumActiveModeManagers|Graveyard|Stopped SoftAp' "$SHOTS/wifi.txt" | head -40
+grep -n -i -E 'Dump of|Current wifi mode|NumActiveModeManagers|Graveyard|Stopped SoftAp|hiddenSsid' "$SHOTS/wifi.txt" | cut -c1-160 | head -50
 check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
 
