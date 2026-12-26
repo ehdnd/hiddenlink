@@ -48,7 +48,7 @@ public class ProbeActivity extends Activity {
         }
     }
 
-    private static SoftApConfiguration buildConfig(int band, boolean hidden)
+    static SoftApConfiguration buildConfig(int band, boolean hidden)
             throws ReflectiveOperationException {
         Class<?> type = Class.forName("android.net.wifi.SoftApConfiguration$Builder");
         Object builder = type.getConstructor().newInstance();

@@ -29,4 +29,23 @@ try off system 1 true
 try on system 1 true
 try off public 1 true
 try off system 1 false
+
+# 루트가 아닌 adb 셸(uid 2000)로 같은 일을 시켜 본다. 확인용 파일 읽기에만 에뮬레이터의 su를 쓴다.
+adb unroot >/dev/null 2>&1; sleep 2; adb wait-for-device
+APK=$(adb shell pm path $PKG | tr -d '\r' | sed 's/^package://')
+adb shell am force-stop $PKG; adb shell svc wifi disable
+shell_try() { # lohs|tether band
+  sleep 3; adb shell "su 0 sh -c 'rm -f /data/vendor/wifi/hostapd/hostapd*.conf'"; adb logcat -c
+  adb shell "CLASSPATH=$APK app_process / $PKG.ShellHelper $1 $2" >build/shell.txt 2>&1 &
+  local job=$! out ap
+  sleep 6
+  ap=$(adb shell "su 0 sh -c 'cat /data/vendor/wifi/hostapd/hostapd*.conf'" 2>/dev/null | grep -o -E '^(interface|ignore_broadcast_ssid|channel|ssid2)=.*' | sort -u | tr '\r\n' '  ')
+  out=$(grep -E '^(STARTED|FAILED|REFUSED|TETHER|Exception)' build/shell.txt | tr -d '\r' | head -2 | tr '\n' ';')
+  SUMMARY+=("API $SDK | adb 셸 $(grep -o 'uid=[0-9]*' build/shell.txt | head -1) | $1 | 밴드 $2 | 숨김 true | $out | $ap| $(adb shell ip -4 -o addr show | awk '$2 ~ /wlan|ap|softap/ {print $2, $4}' | tr '\n' ' ')")
+  echo "=== shell $1 band=$2 -> $out"; head -30 build/shell.txt | cut -c1-300
+  adb logcat -d -v brief | grep -E '^./(WifiService|SoftAp|WifiActiveModeWarden|Tethering|WifiPermissions)' | grep -E 'ssid|Hidden|lohs|LOHS|softap|SoftAp|denied|reject|rror' | cut -c1-260 | head -14
+  wait $job
+}
+shell_try lohs 1
+shell_try tether 1
 echo; echo "=== 요약"; printf '%s\n' "${SUMMARY[@]}"
