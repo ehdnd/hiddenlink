@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fitsSystemWindows: 상태 표시줄, 내비게이션 바, 화면 구멍, 키보드가 가리는 만큼 안쪽으로 들어온다. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:fitsSystemWindows="true"
+    android:importantForAutofill="noExcludeDescendants">
+
+    <include
+        android:id="@+id/page_main"
+        layout="@layout/page_main" />
+
+    <include
+        android:id="@+id/page_settings"
+        layout="@layout/page_settings"
+        android:visibility="gone" />
+</FrameLayout>

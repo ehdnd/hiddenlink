@@ -1,0 +1,115 @@
+package app.hiddenlink.tab;
+
+import java.util.List;
+
+/**
+ * 화면과 알림이 보는 전체 상태. 바뀔 때마다 새 객체를 만든다.
+ *
+ * @param nets    탭이 만든 Wi-Fi. 비어 있으면 아직 켜지지 않은 것이다.
+ * @param vpn     탭의 모든 앱이 이 연결로 나가고 있는가
+ * @param problem 연결이 멈춘 이유. 사용자가 멈췄거나 잘 돌고 있으면 null.
+ */
+record LinkStatus(Wifi wifi, List<Net> nets, PhoneState phone, boolean vpn,
+                  SpeedMeter.Speed speed, Problem problem) {
+
+    enum Wifi {
+        OFF, STARTING,
+        /** 이 앱이 켰고, 이름이 숨겨진 것을 확인했다. */
+        HIDDEN,
+        /** 탭 설정이나 다른 앱에서 켠 핫스팟을 쓴다. */
+        EXTERNAL
+    }
+
+    /** 전체 상태를 한마디로 줄인 것. */
+    enum Headline {
+        STOPPED, FAILED, WIFI_STARTING, HOTSPOT_OFF, SEARCHING, CODE_NEEDED, CHECKING_CODE,
+        NO_CELLULAR, CONNECTING, CONNECTED, LOST
+    }
+
+    /** 단계 카드 하나의 표시 상태. */
+    enum Step { OFF, WORKING, DONE, NEEDS_USER }
+
+    static final LinkStatus STOPPED = stoppedBy(null);
+
+    static LinkStatus stoppedBy(Problem problem) {
+        return new LinkStatus(Wifi.OFF, List.of(), PhoneState.IDLE, false, SpeedMeter.Speed.ZERO,
+                problem);
+    }
+
+    LinkStatus withWifi(Wifi newWifi) {
+        return new LinkStatus(newWifi, nets, phone, vpn, speed, problem);
+    }
+
+    LinkStatus withNets(List<Net> newNets) {
+        return new LinkStatus(wifi, newNets, phone, vpn, speed, problem);
+    }
+
+    LinkStatus withPhone(PhoneState newPhone) {
+        return new LinkStatus(wifi, nets, newPhone, vpn, speed, problem);
+    }
+
+    LinkStatus withVpn(boolean newVpn) {
+        return new LinkStatus(wifi, nets, phone, newVpn, speed, problem);
+    }
+
+    LinkStatus withSpeed(SpeedMeter.Speed newSpeed) {
+        return new LinkStatus(wifi, nets, phone, vpn, newSpeed, problem);
+    }
+
+    boolean running() {
+        return wifi != Wifi.OFF;
+    }
+
+    /** 아이폰의 히든링크와 이야기가 되고 있는가. 코드가 아직 맞지 않아도 찾은 것이다. */
+    boolean phoneFound() {
+        return switch (headline()) {
+            case CODE_NEEDED, CHECKING_CODE, NO_CELLULAR, CONNECTING, CONNECTED -> true;
+            default -> false;
+        };
+    }
+
+    Headline headline() {
+        if (!running()) {
+            return problem == null ? Headline.STOPPED : Headline.FAILED;
+        }
+        if (wifi == Wifi.STARTING) {
+            return Headline.WIFI_STARTING;
+        }
+        if (nets.isEmpty()) {
+            return wifi == Wifi.EXTERNAL ? Headline.HOTSPOT_OFF : Headline.WIFI_STARTING;
+        }
+        return switch (phone.kind()) {
+            case IDLE, SEARCHING -> vpn ? Headline.LOST : Headline.SEARCHING;
+            case AUTH_FAILED -> Headline.CODE_NEEDED;
+            case CHECKING_CODE -> Headline.CHECKING_CODE;
+            case NO_INTERNET -> Headline.NO_CELLULAR;
+            case UP -> vpn ? Headline.CONNECTED : Headline.CONNECTING;
+        };
+    }
+
+    Step wifiStep() {
+        return switch (headline()) {
+            case STOPPED, FAILED -> Step.OFF;
+            case WIFI_STARTING -> Step.WORKING;
+            case HOTSPOT_OFF -> Step.NEEDS_USER;
+            default -> Step.DONE;
+        };
+    }
+
+    Step phoneStep() {
+        return switch (headline()) {
+            case STOPPED, FAILED, WIFI_STARTING, HOTSPOT_OFF -> Step.OFF;
+            case SEARCHING, CHECKING_CODE, LOST -> Step.WORKING;
+            case CODE_NEEDED, NO_CELLULAR -> Step.NEEDS_USER;
+            case CONNECTING, CONNECTED -> Step.DONE;
+        };
+    }
+
+    Step internetStep() {
+        return switch (headline()) {
+            case CONNECTING -> Step.WORKING;
+            case CONNECTED -> Step.DONE;
+            default -> Step.OFF;
+        };
+    }
+}
