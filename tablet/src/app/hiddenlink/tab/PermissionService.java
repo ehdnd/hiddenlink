@@ -326,18 +326,21 @@ public final class PermissionService extends Service {
                 .setContentTitle(getString(now.title))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
-                .setContentIntent(PendingIntent.getActivity(this, 0,
-                        MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE))
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOnlyAlertOnce(!now.asksForCode())
                 .setShowWhen(false);
         if (now.asksForCode()) {
+            // 알림을 눌러 앱이 열리면 설정의 코드 창이 닫힌다. 그래서 누를 곳은 입력 버튼뿐이고, 맨 위에 펼쳐지게 색을 넣는다.
+            builder.setColorized(true).setColor(getColor(R.color.accent));
             builder.addAction(new Notification.Action.Builder(null, getString(R.string.permission_type_code),
                     PendingIntent.getForegroundService(this, 0, command(this, ACTION_CODE),
                             PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                     .addRemoteInput(new RemoteInput.Builder(KEY_CODE)
                             .setLabel(getString(R.string.permission_code_hint)).build())
                     .build());
+        } else {
+            builder.setContentIntent(PendingIntent.getActivity(this, 0,
+                    MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE));
         }
         return builder.addAction(new Notification.Action.Builder(null, getString(R.string.cancel),
                 PendingIntent.getService(this, 0, command(this, ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE))

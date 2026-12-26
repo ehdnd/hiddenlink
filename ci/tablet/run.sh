@@ -31,7 +31,13 @@ hotspot() { adb shell dumpsys wifi | grep -q 'Dump of SoftApManager id='; }
 hidden() { adb shell dumpsys wifi | grep -E 'HiddenSsid = true|mHiddenSsid=true' >/dev/null; }
 vpn() { adb shell ip -o link | grep -q ' tun0:'; }
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
-fetch() { [ "$(adb shell curl -sS -m 20 -o /dev/null -w '%{http_code}' "$1" | tr -d '\r')" = "$2" ]; }
+type_text() { # 한 글자씩. 한꺼번에 넣으면 한글 키보드가 순서를 바꾼다
+  local i; for ((i = 0; i < ${#1}; i++)); do adb shell input text "${1:i:1}"; done; sleep 1
+}
+http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어 nc로 한다
+  adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
+}
+fetch() { http "$1" "$2" | head -1 | grep " $3 "; }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
 
 get_permission() {
@@ -48,8 +54,9 @@ get_permission() {
   local code; code=$($UI text . | grep -m1 -o -E '^[0-9]{6}$'); echo "페어링 코드 $code"
   step '숨김 Wi-Fi 권한: 알림에 코드 입력'
   adb shell cmd statusbar expand-notifications; sleep 2; shot notification
-  check '알림의 코드 입력 버튼' tap '^코드 입력$' 8; sleep 1
-  adb shell input text "${code:-0}"; sleep 1; shot typed; adb shell input keyevent 66
+  $UI expand '^페어링 코드를 입력하세요$'; sleep 1
+  check '알림의 코드 입력 버튼' tap '^코드 입력$' 0; sleep 1
+  type_text "${code:-0}"; shot typed; adb shell input keyevent 66
   check '권한을 빌림' wait_for 25 borrowed
   check '무선 디버깅은 사용자가 켠 그대로 둠' not debugging_off
   adb shell cmd statusbar collapse; sleep 1; shot borrowed
@@ -64,7 +71,8 @@ trap 'kill $(jobs -p) 2>/dev/null' EXIT
 step '아이폰 주소를 이 컴퓨터로 정하기'
 open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
-adb shell input text 10.0.2.2; sleep 1; shot settings; tap '^저장$' 10; sleep 1
+type_text 10.0.2.2; shot settings
+check '주소가 그대로 들어감' see '^10\.0\.2\.2$' 3; tap '^저장$' 10; sleep 1
 
 step '연결 시작'
 tap '^연결 시작$' 10; sleep 2; shot runtime-permission
@@ -76,15 +84,15 @@ check '숨김 Wi-Fi가 켜짐' see '켜짐, 이름 숨김 확인됨' 20
 check '시스템도 숨김으로 기록함' hidden
 
 step '연결 코드'
-check '코드를 물음' see '^아이폰의 연결 코드$' 25; adb shell input text 123456; sleep 1; shot link-code
+check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456; shot link-code
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 
 step '탭의 인터넷'
 check 'VPN이 열림' vpn
-check '웹 요청' fetch http://1.1.1.1/ 301
+check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
-check '이름으로 된 웹 요청' fetch http://connectivitycheck.gstatic.com/generate_204 204
-adb shell curl -sS -m 40 -o /dev/null -w '내려받기 %{size_download}바이트, %{speed_download}바이트/초\\n' http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz
+check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
+echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
 check '한 시간 쓰는 대신 화면을 떠났다가 와도 연결되어 있음' eval 'adb shell input keyevent HOME; sleep 3; open_app; see "^연결되었습니다$" 10'
 
 step '연결 끊기'

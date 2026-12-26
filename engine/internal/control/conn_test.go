@@ -109,6 +109,19 @@ func TestLines(t *testing.T) {
 	}
 }
 
+func TestClosedWithoutReading(t *testing.T) {
+	c, app := pair(t)
+	send(t, app, "last words\n", 0)
+	if err := c.Write("nobody reads this"); err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
+	expectLine(t, c, "last words")
+	if _, err := c.ReadLine(); err != io.EOF {
+		t.Fatalf("error after close: %v", err)
+	}
+}
+
 func TestLineTooLong(t *testing.T) {
 	c, app := pair(t)
 	go app.Write([]byte(strings.Repeat("x", 2*maxLine)))

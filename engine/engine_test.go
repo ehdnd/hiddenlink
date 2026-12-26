@@ -168,7 +168,6 @@ func (a *app) expectExit() {
 	if status := a.engine.ProcessState.ExitCode(); status != 0 || a.errors.Len() > 0 {
 		a.Errorf("exit status %d\n%s", status, &a.errors)
 	}
-	a.conn.CloseRead()
 	for range a.states { // until everything has been read
 	}
 }

@@ -160,7 +160,7 @@
     <string name="permission_developer_off">꺼짐</string>
     <string name="permission_pairing_off">페어링 필요</string>
     <string name="permission_pairing_on">접속하는 중</string>
-    <string name="permission_pairing_steps">① ‘무선 디버깅’을 켜고, 그 글자를 눌러 들어갑니다.\n② ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 코드 창은 그대로 두고, 위에 뜨는 히든링크 알림에 숫자 6자리를 입력합니다.</string>
+    <string name="permission_pairing_steps">① ‘무선 디버깅’을 켜고, 그 글자를 눌러 들어갑니다.\n② ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 코드 창은 그대로 두고, 위에 뜨는 히든링크 알림의 ‘코드 입력’에 숫자 6자리를 넣습니다. 버튼이 안 보이면 알림을 아래로 펼치세요.</string>
     <string name="permission_open_wifi">Wi-Fi 설정 열기</string>
     <string name="permission_open_about">태블릿 정보 열기</string>
     <string name="permission_open_debugging">무선 디버깅 열기</string>
@@ -174,7 +174,7 @@
     <string name="permission_code_window_needed">페어링 코드를 기다리는 중입니다</string>
     <string name="permission_code_window_needed_guide">무선 디버깅 화면에서 ‘페어링 코드로 기기 페어링’을 누르세요.</string>
     <string name="permission_code_needed">페어링 코드를 입력하세요</string>
-    <string name="permission_code_needed_guide">코드 창은 닫지 말고, 거기 나온 숫자 6자리를 이 알림에 입력하세요.</string>
+    <string name="permission_code_needed_guide">코드 창은 닫지 마세요. 이 알림을 펼쳐 ‘코드 입력’을 누르고 숫자 6자리를 넣으세요.</string>
     <string name="permission_code_wrong">코드가 맞지 않습니다</string>
     <string name="permission_type_code">코드 입력</string>
     <string name="permission_code_hint">숫자 6자리</string>

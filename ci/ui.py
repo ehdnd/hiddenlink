@@ -1,4 +1,8 @@
-"""에뮬레이터 화면에서 글자를 찾아 누르거나 읽는다. 사용법: ui.py tap|find|text <정규식> [기다릴 초]"""
+"""에뮬레이터 화면에서 글자를 찾아 누르거나 읽는다.
+
+사용법: ui.py tap|find|text <정규식> [기다릴 초]
+       ui.py expand <알림에 있는 글자의 정규식>
+"""
 import html
 import re
 import subprocess
@@ -34,12 +38,25 @@ def find(pattern, seconds):
         time.sleep(0.7)
 
 
+def expand(pattern):
+    """접힌 알림이면 그 옆의 화살표를 누른다."""
+    labels = list(nodes())
+    rows = [box[1] for label, box in labels if re.search(pattern, label)]
+    arrows = [box for label, box in labels if re.fullmatch("펼치기|Expand", label)]
+    if rows and arrows:
+        left, top, right, bottom = min(arrows, key=lambda box: abs(box[1] - rows[0]))
+        if abs(top - rows[0]) < 60:
+            adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
 def main():
     action, pattern = sys.argv[1:3]
     if action == "text":
         for label, _ in nodes():
             print(label)
         return
+    if action == "expand":
+        return expand(pattern)
     found = find(pattern, float(sys.argv[3]) if len(sys.argv) > 3 else 8)
     if not found:
         sys.exit(f"화면에 없음: {pattern}")

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"slices"
 
@@ -55,9 +56,9 @@ func New(sock *net.UnixConn) *Conn {
 	return &Conn{sock: sock, oob: make([]byte, unix.CmsgSpace(4*maxFDs))}
 }
 
-// ReadLine returns the next line without its newline. The slice is valid until
-// the next call. Descriptors that came with an earlier line and were not taken
-// are closed.
+// ReadLine returns the next line without its newline, or io.EOF when the other
+// side has closed the connection. The slice is valid until the next call.
+// Descriptors that came with an earlier line and were not taken are closed.
 func (c *Conn) ReadLine() ([]byte, error) {
 	c.dropTaken()
 	searched := 0
@@ -119,6 +120,10 @@ func (c *Conn) fill() error {
 	c.buf = slices.Grow(c.buf, readSize)
 	have := len(c.buf)
 	n, oobn, _, _, err := c.sock.ReadMsgUnix(c.buf[have:have+readSize], c.oob)
+	// A reset means that the other side was closed before it had read everything.
+	if errors.Is(err, io.EOF) || errors.Is(err, unix.ECONNRESET) {
+		return io.EOF
+	}
 	if err != nil {
 		return err
 	}
