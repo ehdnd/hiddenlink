@@ -1,0 +1,20 @@
+name: 무선 계층 시험
+
+on:
+  push:
+    paths: ["ci/radio/**", ".github/workflows/radio.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  radio:
+    name: 숨긴 이름이 남에게 보이는가
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: 가상 Wi-Fi 도구 설치
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq hostapd wpasupplicant iw tcpdump rfkill >/dev/null
+      - name: 탭·아이폰·구경꾼 시험
+        run: sudo ci/radio/run.sh
