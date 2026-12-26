@@ -1,0 +1,24 @@
+name: 무선 디버깅 시험
+on:
+  push:
+    branches: [try-pairing]
+permissions:
+  contents: read
+jobs:
+  pairing:
+    name: API ${{ matrix.api }} ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: "36", image: google_apis }
+          - { api: "36", image: google_apis_playstore }
+          - { api: "37.0", image: google_apis }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: ci/pairing/go.mod, cache: false }
+      - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
+      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/pairing/run.sh
