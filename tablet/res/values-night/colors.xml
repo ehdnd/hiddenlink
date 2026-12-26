@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0F1417</color>
+    <color name="card">#1A2125</color>
+    <color name="text">#E6ECEF</color>
+    <color name="text_secondary">#A2AFB6</color>
+    <color name="outline">#37444B</color>
+    <color name="accent">#5CC8D0</color>
+    <color name="on_accent">#06272A</color>
+    <color name="accent_soft">#123C41</color>
+    <color name="attention">#FFB59B</color>
+    <color name="attention_soft">#4A2416</color>
+    <color name="press">#335CC8D0</color>
+</resources>

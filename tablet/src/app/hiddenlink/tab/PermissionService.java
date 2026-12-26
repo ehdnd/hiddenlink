@@ -1,0 +1,331 @@
+package app.hiddenlink.tab;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.RemoteInput;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.Settings;
+
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+
+/**
+ * 이 탭의 무선 디버깅에 접속해 {@link SystemPermission}을 빌려 온다. Android 16 이상에서만 쓴다.
+ *
+ * 처음에는 사용자가 설정 앱에서 페어링 코드 창을 열고, 거기 나온 코드를 이 서비스의 알림에 적는다. 다른 앱으로
+ * 넘어가면 코드 창이 닫혀 버려서 알림으로 받는다. 한 번 페어링하면 그 뒤로는 혼자서 빌릴 수 있다.
+ */
+public final class PermissionService extends Service {
+    /** 어디까지 왔는가. */
+    enum Stage {
+        IDLE(R.string.permission_idle, R.string.permission_idle_guide),
+        CODE_WINDOW_NEEDED(R.string.permission_code_window_needed,
+                R.string.permission_code_window_needed_guide),
+        CODE_NEEDED(R.string.permission_code_needed, R.string.permission_code_needed_guide),
+        CODE_WRONG(R.string.permission_code_wrong, R.string.permission_code_needed_guide),
+        /** 무선 디버깅은 Wi-Fi에 연결되어 있어야 켜진다. */
+        WIFI_NEEDED(R.string.permission_wifi_needed, R.string.permission_wifi_needed_guide),
+        WORKING(R.string.permission_working, R.string.permission_working_guide),
+        BORROWED(R.string.permission_borrowed, R.string.permission_borrowed_guide),
+        /** 무선 디버깅이 이 앱을 잊었다. 코드로 다시 페어링해야 한다. */
+        FORGOTTEN(R.string.permission_forgotten, R.string.permission_forgotten_guide),
+        FAILED(R.string.permission_failed, R.string.permission_failed_guide);
+
+        final int title;
+        final int guide;
+
+        Stage(int title, int guide) {
+            this.title = title;
+            this.guide = guide;
+        }
+
+        boolean asksForCode() {
+            return this == CODE_NEEDED || this == CODE_WRONG;
+        }
+
+        boolean isOver() {
+            return switch (this) {
+                case IDLE, BORROWED, FORGOTTEN, FAILED -> true;
+                case CODE_WINDOW_NEEDED, CODE_NEEDED, CODE_WRONG, WIFI_NEEDED, WORKING -> false;
+            };
+        }
+    }
+
+    private static final String ACTION_PAIR = "app.hiddenlink.tab.PAIR";
+    private static final String ACTION_CODE = "app.hiddenlink.tab.CODE";
+    private static final String ACTION_ALONE = "app.hiddenlink.tab.ALONE";
+    private static final String ACTION_CANCEL = "app.hiddenlink.tab.CANCEL_PERMISSION";
+    private static final String KEY_CODE = "code";
+    private static final String CHANNEL = "permission";
+    private static final int NOTIFICATION_ID = 2;
+    private static final String WIRELESS_DEBUGGING = "adb_wifi_enabled"; // Settings.Global에 있는 숨은 이름
+    private static final long WIFI_TIMEOUT_MS = 10 * 60_000;
+    /** 이 네트워크에서 무선 디버깅을 허용할지 시스템이 사용자에게 물을 수 있으므로 넉넉히 기다린다. */
+    private static final long CONNECT_TIMEOUT_MS = 60_000;
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    // 아래 셋은 메인 스레드에서만 쓴다.
+    private static Stage stage = Stage.IDLE;
+    private static Consumer<Stage> listener;
+    private static PermissionService running;
+
+    private AdbCommand adb;
+    private OwnAdb search;
+    private int pairingPort;
+    private ConnectivityManager.NetworkCallback wifiWait;
+    private boolean turnedOn; // 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다
+
+    static Stage stage() {
+        return stage;
+    }
+
+    /** 바뀔 때마다 부른다. 그만 받으려면 null을 준다. */
+    static void setListener(Consumer<Stage> newListener) {
+        listener = newListener;
+    }
+
+    /** 사용자가 페어링 코드를 적으면 권한을 빌린다. */
+    static void startPairing(Context context) {
+        context.startForegroundService(command(context, ACTION_PAIR));
+    }
+
+    /** 전에 페어링한 적이 있어서 사용자 없이 권한을 다시 빌릴 수 있는가. */
+    static boolean canBorrowAlone(Context context) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && new AdbCommand(context).hasKey()
+                && context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static void startAlone(Context context) {
+        context.startForegroundService(command(context, ACTION_ALONE));
+    }
+
+    static void cancel(Context context) {
+        if (running != null) {
+            context.startService(command(context, ACTION_CANCEL));
+        }
+    }
+
+    /**
+     * {@link SystemPermission}이 권한을 빌린 직후에 부른다. 설정 앱에 가 있던 사용자를 다시 데려온다.
+     * PC에서 명령을 실행했으면 이 서비스도 화면도 없다.
+     */
+    static void onBorrowed(Context context) {
+        MAIN.post(() -> {
+            if (running != null) {
+                running.finish(Stage.BORROWED);
+            } else {
+                publish(Stage.BORROWED);
+            }
+            // 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
+            context.startActivity(context.getPackageManager()
+                    .getLaunchIntentForPackage(context.getPackageName()));
+        });
+    }
+
+    private static void publish(Stage next) {
+        stage = next;
+        if (listener != null) {
+            listener.accept(next);
+        }
+    }
+
+    private static Intent command(Context context, String action) {
+        return new Intent(context, PermissionService.class).setAction(action);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        running = this;
+        adb = new AdbCommand(this);
+        NotificationChannel channel = new NotificationChannel(CHANNEL,
+                getString(R.string.permission_channel), NotificationManager.IMPORTANCE_HIGH);
+        channel.setSound(null, null);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        switch (intent.getAction()) {
+            case ACTION_PAIR -> waitForCodeWindow();
+            case ACTION_CODE -> pair(typedCode(intent));
+            case ACTION_ALONE -> waitForWifi();
+            default -> finish(Stage.IDLE);
+        }
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        cleanUp();
+        running = null;
+        super.onDestroy();
+    }
+
+    private static String typedCode(Intent intent) {
+        Bundle typed = RemoteInput.getResultsFromIntent(intent);
+        return typed == null ? "" : typed.getCharSequence(KEY_CODE, "").toString().strip();
+    }
+
+    // 처음: 페어링
+
+    private void waitForCodeWindow() {
+        show(Stage.CODE_WINDOW_NEEDED);
+        searchFor(OwnAdb.PAIRING, port -> {
+            pairingPort = port;
+            if (stage == Stage.CODE_WINDOW_NEEDED) {
+                show(Stage.CODE_NEEDED);
+            }
+        });
+    }
+
+    private void pair(String code) {
+        show(Stage.WORKING);
+        adb.pair(pairingPort, code, result -> {
+            switch (result) {
+                case OK -> connect();
+                case NOT_ACCEPTED -> show(Stage.CODE_WRONG);
+                case FAILED -> waitForCodeWindow(); // 코드 창이 닫혔다.
+            }
+        });
+    }
+
+    // 그다음부터: 혼자서
+
+    private void waitForWifi() {
+        show(Stage.WIFI_NEEDED);
+        MAIN.postDelayed(() -> finish(Stage.FAILED), this, WIFI_TIMEOUT_MS);
+        wifiWait = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                stopWaitingForWifi();
+                turnOnWirelessDebugging();
+            }
+        };
+        getSystemService(ConnectivityManager.class).registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWait, MAIN);
+    }
+
+    private void stopWaitingForWifi() {
+        if (wifiWait != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiWait);
+            wifiWait = null;
+        }
+    }
+
+    private void turnOnWirelessDebugging() {
+        if (Settings.Global.getInt(getContentResolver(), WIRELESS_DEBUGGING, 0) == 0) {
+            Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 1);
+            turnedOn = true;
+        }
+        connect();
+    }
+
+    // 접속해서 빌리기
+
+    private void connect() {
+        show(Stage.WORKING);
+        MAIN.removeCallbacksAndMessages(this);
+        MAIN.postDelayed(() -> finish(Stage.FAILED), this, CONNECT_TIMEOUT_MS);
+        searchFor(OwnAdb.CONNECT, port -> {
+            stopSearching();
+            adb.shell(port, borrowCommand(), result -> {
+                // 권한을 빌리면 onBorrowed가 먼저 불리므로 여기까지 왔으면 빌리지 못한 것이다.
+                finish(result == AdbCommand.Result.NOT_ACCEPTED ? Stage.FORGOTTEN : Stage.FAILED);
+            });
+        });
+    }
+
+    /** 다음에 혼자서 무선 디버깅을 켤 수 있는 권한도 함께 받는다. */
+    private String borrowCommand() {
+        return "pm grant " + getPackageName() + " " + Manifest.permission.WRITE_SECURE_SETTINGS + "; "
+                + SystemPermission.shellCommand(this, true);
+    }
+
+    private void searchFor(String type, IntConsumer onPort) {
+        stopSearching();
+        search = new OwnAdb(this, type, getMainExecutor(), onPort);
+    }
+
+    private void stopSearching() {
+        if (search != null) {
+            search.close();
+            search = null;
+        }
+    }
+
+    // 끝내기
+
+    private void finish(Stage last) {
+        cleanUp();
+        publish(last);
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+
+    private void cleanUp() {
+        MAIN.removeCallbacksAndMessages(this);
+        stopWaitingForWifi();
+        stopSearching();
+        adb.cancel();
+        if (turnedOn) {
+            Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 0);
+            turnedOn = false;
+        }
+    }
+
+    // 알림
+
+    private void show(Stage next) {
+        publish(next);
+        startForeground(NOTIFICATION_ID, notification(next),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+    }
+
+    private Notification notification(Stage now) {
+        String guide = getString(now.guide);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(now.title))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(PendingIntent.getActivity(this, 0,
+                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .setOnlyAlertOnce(!now.asksForCode())
+                .setShowWhen(false);
+        if (now.asksForCode()) {
+            builder.addAction(new Notification.Action.Builder(null, getString(R.string.permission_type_code),
+                    PendingIntent.getForegroundService(this, 0, command(this, ACTION_CODE),
+                            PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                    .addRemoteInput(new RemoteInput.Builder(KEY_CODE)
+                            .setLabel(getString(R.string.permission_code_hint)).build())
+                    .build());
+        }
+        return builder.addAction(new Notification.Action.Builder(null, getString(R.string.cancel),
+                PendingIntent.getService(this, 0, command(this, ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE))
+                .build()).build();
+    }
+}

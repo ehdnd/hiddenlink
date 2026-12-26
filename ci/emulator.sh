@@ -11,8 +11,11 @@ sudo chmod 666 /dev/kvm
 (yes 2>/dev/null || true) | "$BIN/sdkmanager" --licenses >/dev/null 2>&1 || true
 "$BIN/sdkmanager" --install "$IMAGE" emulator platform-tools >/dev/null
 echo no | "$BIN/avdmanager" create avd -n hl -k "$IMAGE" --force >/dev/null
+if [ -n "${EMULATOR_TABLET:-}" ]; then # 갤럭시 탭처럼 넓은 화면
+  printf 'hw.lcd.%s\n' width=1280 height=800 density=160 >>"$ANDROID_AVD_HOME/hl.avd/config.ini"
+fi
 nohup "$ANDROID_HOME/emulator/emulator" -avd hl -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -memory 3072 -cores 4 >"$LOG" 2>&1 &
+  -gpu swiftshader_indirect -memory 3072 -cores 4 ${EMULATOR_LOCALE:+-change-locale "$EMULATOR_LOCALE"} >"$LOG" 2>&1 &
 PID=$!
 for i in $(seq 180); do
   kill -0 $PID 2>/dev/null || { echo "에뮬레이터가 종료됨:"; tail -40 "$LOG"; exit 1; }
