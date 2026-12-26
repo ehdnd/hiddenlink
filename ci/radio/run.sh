@@ -49,11 +49,12 @@ CONF
 }
 # 구경꾼의 Wi-Fi 목록: 찾은 AP마다 "BSSID|이름". 이름을 숨긴 AP는 이름 칸이 빈다.
 scan() {
-  ip netns exec by iw dev wl0 scan flush 2>/dev/null |
-    awk 'function out() { if (b != "") print b "|" s }
-         /^BSS /     { out(); b = substr($2, 1, 17); s = "" }
-         /^\tSSID:/  { s = $0; sub(/^\tSSID: ?/, "", s); gsub(/\\x00/, "", s) }
-         END         { out() }'
+  local raw
+  raw=$(ip netns exec by iw dev wl0 scan flush 2>&1) || { echo "검색 실패: $raw"; return; }
+  awk 'function out() { if (b != "") print b "|" s }
+       /^BSS /     { out(); b = substr($2, 1, 17); s = "" }
+       /^\tSSID:/  { s = $0; sub(/^\tSSID: ?/, "", s); gsub(/\\x00/, "", s) }
+       END         { out() }' <<<"$raw"
 }
 join() { # scan_ssid(0|1)
   cat >"$WORK/sta.conf" <<CONF
@@ -89,14 +90,22 @@ ip -n ios addr add 192.168.49.50/24 dev wl0
 check "$(ip netns exec ios ping -c 3 -i 0.2 -W 1 192.168.49.1 >/dev/null 2>&1 && echo ok)" ok "탭과 통신된다"
 
 say "== 4. 접속해 있는 동안의 노출"
-BLANK=0; for _ in 1 2 3 4 5; do [ "$(scan)" = "$BSSID|" ] && BLANK=$((BLANK + 1)); sleep 0.5; done
-check "$BLANK" 5 "접속 중 5번 검색해도 매번 이름 칸이 비어 있다"
+# 검색 한 번이 AP를 놓치는 일은 흔하다. 그래서 "못 찾음"과 "이름 없이 찾음"을 따로 센다.
+BLANK=0 NAMED=0 OTHER=0
+for i in $(seq 20); do
+  LIST=$(scan); say "  검색 $i: ${LIST:-못 찾음}"
+  case "$LIST" in "$BSSID|") BLANK=$((BLANK + 1)) ;; *"$SSID"*) NAMED=$((NAMED + 1)) ;; *) OTHER=$((OTHER + 1)) ;; esac
+  sleep 0.3
+done
+say "이름 없이 찾음 $BLANK, 이름이 보임 $NAMED, 못 찾거나 실패 $OTHER"
+check "$NAMED" 0 "접속 중 20번 검색해도 이름이 한 번도 안 보인다"
+check "$([ "$BLANK" -ge 5 ] && echo ok)" ok "그중 5번 이상은 전파를 실제로 찾았다(헛시험이 아니다)"
 
 say "== 5. 한계: 전파를 감청하면"
 kill "$(cat "$WORK/dump.pid")"; rm "$WORK/dump.pid"; sleep 1
 tcpdump -r "$WORK/air.pcap" -e 2>/dev/null >"$WORK/air.txt" || true
-BEACONS=$(grep -c 'Beacon (' "$WORK/air.txt" || true); NAMED=$(grep -c "Beacon ($SSID)" "$WORK/air.txt" || true)
-say "수집한 비콘: $BEACONS, 그중 이름이 담긴 비콘: $NAMED"
+BEACONS=$(grep -c 'Beacon (' "$WORK/air.txt" || true); LEAKED=$(grep -c "Beacon ($SSID)" "$WORK/air.txt" || true)
+say "수집한 비콘: $BEACONS, 그중 이름이 담긴 비콘: $LEAKED"
 say "이름이 담긴 검색·접속 프레임: $(grep -E 'Probe (Request|Response)|Assoc Request' "$WORK/air.txt" | grep -c "($SSID)" || true)"
-check "$([ "$BEACONS" -gt 20 ] && echo "$NAMED")" 0 "상시 방송(비콘)에는 이름이 없다"
+check "$([ "$BEACONS" -gt 20 ] && echo "$LEAKED")" 0 "상시 방송(비콘)에는 이름이 없다"
 exit $FAILED
