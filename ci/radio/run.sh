@@ -62,6 +62,8 @@ scan() {
        /^\tSSID:/  { s = $0; sub(/^\tSSID: ?/, "", s); gsub(/\\x00/, "", s) }
        END         { out() }' <<<"$raw"
 }
+# 검색 한 번이 AP를 놓치는 일은 흔하다. 무엇이든 찾을 때까지 다시 검색한다.
+scan_until_found() { for _ in $(seq 20); do LIST=$(scan); [ -n "$LIST" ] && break; sleep 0.3; done; say "구경꾼의 목록: $LIST"; }
 join() { # scan_ssid(0|1)
   cat >"$WORK/sta.conf" <<CONF
 ctrl_interface=$WORK/ctrl
@@ -80,13 +82,13 @@ CONF
 leave() { kill "$(cat "$WORK/sta.pid")" 2>/dev/null; rm -f "$WORK/sta.pid"; sleep 1; }
 
 say "== 1. 비교 기준: 이름을 숨기지 않은 AP"
-start_ap 0; LIST=$(scan); say "구경꾼의 목록: $LIST"
+start_ap 0; scan_until_found
 check "$LIST" "$BSSID|$SSID" "숨기지 않으면 구경꾼에게 이름이 보인다"
 
 say "== 2. 이름을 숨긴 AP"
 start_ap 1
 ip link set hwsim0 up; tcpdump -i hwsim0 -w "$WORK/air.pcap" -U >/dev/null 2>&1 & echo $! >"$WORK/dump.pid"
-LIST=$(scan); say "구경꾼의 목록: $LIST"
+scan_until_found
 check "$LIST" "$BSSID|" "전파는 잡히지만 이름 칸이 비어 있다"
 
 say "== 3. 아이폰 접속"
@@ -117,7 +119,7 @@ check "$(grep -q ':80' "$WORK/phone.log" && echo ok)" ok "그 요청이 아이�
 
 say "== 5. 인터넷을 쓰는 동안의 노출"
 BEFORE=$(grep -c '^받음' "$WORK/tablet.log" || true)
-# 검색 한 번이 AP를 놓치는 일은 흔하다. 그래서 "못 찾음"과 "이름 없이 찾음"을 따로 센다.
+# 여기서는 한 번씩만 검색하므로 "못 찾음"과 "이름 없이 찾음"을 따로 센다.
 BLANK=0 NAMED=0 OTHER=0
 for i in $(seq 20); do
   LIST=$(scan); say "  검색 $i: ${LIST:-못 찾음}"
