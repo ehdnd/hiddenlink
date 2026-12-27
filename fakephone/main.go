@@ -185,7 +185,7 @@ func answer(own net.IP) []byte {
 	return b
 }
 
-// file pours 24 Mbit/s for ten seconds into a port where nobody listens, as if AirDrop were sending something.
+// file pours 24 Mbit/s for sixteen seconds into a port where nobody listens, as if AirDrop were sending something.
 func file() {
 	u, err := net.Dial("udp6", tablet.Load().(string)+"9")
 	if err != nil {
@@ -194,7 +194,7 @@ func file() {
 	defer u.Close()
 	fmt.Println("phone: sends a file")
 	data := make([]byte, 1200)
-	for start, sent := time.Now(), 0; time.Since(start) < 10*time.Second; time.Sleep(time.Millisecond) {
+	for start, sent := time.Now(), 0; time.Since(start) < 16*time.Second; time.Sleep(time.Millisecond) {
 		for ; sent < int(time.Since(start).Seconds()*3e6); sent += len(data) {
 			u.Write(data)
 		}

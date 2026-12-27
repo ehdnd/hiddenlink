@@ -306,7 +306,7 @@ final class WindowTest {
         long begun = 0;
         boolean compared = false;
         while (begun == 0 ? since(asked) < FILE_WAIT_SECONDS : since(begun) < FILE_SECONDS && file.quietSeconds() < QUIET_SECONDS) {
-            adoptIfAny(link.next(1_000));
+            adoptIfAny(link.next(250));
             String name = link.newest();
             if (name == null) {
                 continue;
