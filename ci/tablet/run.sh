@@ -36,8 +36,14 @@ hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid[ =:]+(true|
 vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
 no_other_internet() { adb shell dumpsys connectivity | grep 'Active default network: none' >/dev/null; }
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
-type_text() { # 한 글자씩. 한꺼번에 넣으면 한글 키보드가 순서를 바꾼다
-  local i; for ((i = 0; i < ${#1}; i++)); do adb shell input text "${1:i:1}"; done; sleep 1
+type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 빠뜨리거나 한글 키보드가 순서를 바꿀 때가 있다
+  local i
+  for _ in 1 2 3; do
+    for ((i = 0; i < ${#1}; i++)); do adb shell input text "${1:i:1}"; done; sleep 1
+    see "^${1//./\\.}$" 0 && return
+    echo "입력이 $1과 달라 다시 입력"
+    adb shell input keyevent KEYCODE_MOVE_END; adb shell input keyevent $(printf 'KEYCODE_DEL %.0s' {1..20})
+  done
 }
 http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어 nc로 한다
   adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
@@ -61,15 +67,22 @@ get_permission() {
   adb shell cmd statusbar expand-notifications; sleep 2; shot notification
   $UI expand '^페어링 코드를 입력하세요$'; sleep 1
   check '알림의 코드 입력 버튼' tap '^코드 입력$' 0; sleep 1
+  type_text 000000; adb shell input keyevent 66
+  check '틀린 코드라고 알림' wait_for 10 see '^코드가 맞지 않습니다$' 0; shot wrong-code
+  $UI expand '^코드가 맞지 않습니다$'; sleep 1
+  check '코드를 다시 입력할 수 있음' tap '^코드 입력$' 0; sleep 1
   type_text "${code:-0}"; shot typed; adb shell input keyevent 66
   check '권한을 빌림' wait_for 25 borrowed
   check '무선 디버깅은 사용자가 켠 그대로 둠' not debugging_off
+  check '페어링이 7일 뒤에 지워지지 않게 함' [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]
   adb shell cmd statusbar collapse; sleep 1; shot borrowed
 }
 
 echo "$(adb shell getprop ro.build.fingerprint) debuggable=$(adb shell getprop ro.debuggable) $(adb shell getprop persist.sys.locale)"
 adb install -r "$APK" >/dev/null || exit 1
-adb shell svc wifi enable; check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
+adb shell svc wifi enable
+wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저절로 붙지 않는 판(15)이 있다
+check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
 python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 link_phone() { adb reverse tcp:7890 tcp:7890 >/dev/null; } # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있다
@@ -107,6 +120,14 @@ check '남은 것은 VPN뿐' wait_for 15 no_other_internet
 check '웹 요청' fetch 1.1.1.1 / 301
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 check '화면을 떠났다가 와도 연결되어 있음' eval 'adb shell input keyevent HOME; sleep 3; open_app; see "^연결되었습니다$" 10'
+
+if adb shell su 0 true 2>/dev/null; then # 정식 빌드의 에뮬레이터에는 su가 없다
+  step '엔진이 갑자기 죽었을 때'
+  adb shell 'su 0 kill -9 $(pidof libhlengine.so)'
+  check 'VPN은 열린 채로 있음' vpn
+  check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
+  check '다시 연결되었다고 나옴' see '^연결되었습니다$' 10
+fi
 
 step '연결 끊기'
 tap '^연결 끊기$' 10

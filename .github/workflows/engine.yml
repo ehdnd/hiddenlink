@@ -1,6 +1,7 @@
 name: 엔진
 
 on:
+  workflow_dispatch:
   push:
     paths: ["engine/**", "bench/**", "iphone/*.py", ".github/workflows/engine.yml"]
 

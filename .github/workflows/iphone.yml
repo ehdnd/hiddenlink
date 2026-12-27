@@ -1,6 +1,7 @@
 name: 아이폰 앱
 
 on:
+  workflow_dispatch:
   push:
     paths: ["iphone/**", "ci/iphone/**", ".github/workflows/iphone.yml"]
 

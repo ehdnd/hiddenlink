@@ -1,6 +1,7 @@
 name: 무선 계층
 
 on:
+  workflow_dispatch:
   push:
     paths: ["ci/radio/**", "engine/**", "iphone/hiddenlink.py", "bench/fakeapp.py", ".github/workflows/radio.yml"]
 
