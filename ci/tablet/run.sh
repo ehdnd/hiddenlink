@@ -73,6 +73,12 @@ at_wireless_debugging() { # 시험이 화면을 넘기지 않아도 보이는가
   local screen; screen=$($UI text .)
   grep -q -E '^(개발자 옵션 사용|Use developer options)$' <<<"$screen" && grep -q -E "$WIRELESS" <<<"$screen"
 }
+find_wireless_debugging() { # 설정 앱이 그 줄까지 저절로 내려간다. 가끔 조금 지나쳐서 멈추므로, 그때는 안내대로 위쪽에서 찾는다
+  wait_for 15 at_wireless_debugging && return
+  echo '설정이 무선 디버깅을 지나쳐 멈춤'
+  for _ in $(seq 8); do adb shell input swipe 640 300 640 600 300; sleep 1; at_wireless_debugging && return; done
+  return 1
+}
 
 get_permission() {
   step '숨김 Wi-Fi 권한: 개발자 옵션'
@@ -80,7 +86,7 @@ get_permission() {
   adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
   check '나갔다가 다시 엶' leave_and_return; sleep 2; check '앱이 그대로 앞에 있음' in_front; shot permission-pairing
   check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 6
-  check '설정이 무선 디버깅 자리에서 열림' wait_for 30 at_wireless_debugging; sleep 1; shot developer-options
+  check '설정이 무선 디버깅 자리에서 열림' find_wireless_debugging; sleep 1; shot developer-options
   step '숨김 Wi-Fi 권한: 무선 디버깅'
   tap "$WIRELESS" 10; sleep 2; shot wireless-off
   tap '^(무선 디버깅 사용|Use wireless debugging)$' 5; sleep 2; shot allow

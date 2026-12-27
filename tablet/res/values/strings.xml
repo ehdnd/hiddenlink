@@ -169,7 +169,7 @@
     <string name="permission_developer_off">꺼짐</string>
     <string name="permission_pairing_off">페어링 필요</string>
     <string name="permission_pairing_on">접속하는 중</string>
-    <string name="permission_pairing_steps">① 아래 ‘무선 디버깅 열기’를 눌러 ‘무선 디버깅’을 켭니다. 이 버튼으로 들어가야 코드를 넣을 알림이 뜹니다. 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누릅니다. 스위치가 회색이거나 켜자마자 꺼지면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’을 먼저 끄세요.\n② ‘무선 디버깅’ 글자를 눌러 들어가 ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 나온 숫자 6자리를 적어 두고, 코드 창은 그대로 둔 채 위에 뜨는 히든링크 알림의 ‘코드 입력’에 넣습니다. 알림이 사라졌으면 화면 맨 위에서 아래로 쓸어내려 찾고, 버튼이 안 보이면 알림을 펼치세요.</string>
+    <string name="permission_pairing_steps">① 아래 ‘무선 디버깅 열기’를 눌러 ‘무선 디버깅’을 켭니다. 열린 화면에 안 보이면 조금 위쪽에 있습니다. 이 버튼으로 들어가야 코드를 넣을 알림이 뜹니다. 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누릅니다. 스위치가 회색이거나 켜자마자 꺼지면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’을 먼저 끄세요.\n② ‘무선 디버깅’ 글자를 눌러 들어가 ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 나온 숫자 6자리를 적어 두고, 코드 창은 그대로 둔 채 위에 뜨는 히든링크 알림의 ‘코드 입력’에 넣습니다. 알림이 사라졌으면 화면 맨 위에서 아래로 쓸어내려 찾고, 버튼이 안 보이면 알림을 펼치세요.</string>
     <string name="permission_open_about">태블릿 정보 열기</string>
     <string name="permission_open_debugging">무선 디버깅 열기</string>
     <string name="permission_developer_needed">개발자 옵션을 켜 주세요</string>
