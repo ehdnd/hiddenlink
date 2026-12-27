@@ -20,13 +20,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** 새로 생긴 통로 하나를 맡아, 그 너머의 아이폰 앱을 찾고 말을 걸어 본다. */
 final class LinkProbe extends Thread implements Closeable {
     /** 아이폰 앱이 기다리는 곳. 앞의 것은 기기끼리 잇는 와이파이를 켠 것이고, 뒤의 것은 견주어 보기 위한 보통 것이다. */
     private static final int[] PHONE_PORTS = {7898, 7899};
     /** 두 방향을 한꺼번에 재면 서로 느려지므로 이것을 쥐고 잰다. */
-    static final Object MEASURING = new Object();
+    private static final ReentrantLock MEASURING = new ReentrantLock();
+    /** 연결을 재는 데 방해되지 않게, UDP를 쏟아 달라는 알림은 이만큼 지난 뒤에 낸다. */
+    private static final long FLOOD_AFTER_MS = 12_000;
 
     private static final int CONNECT_MS = 5_000;
     private static final int MOST_PHONES = 4;
@@ -72,8 +75,11 @@ final class LinkProbe extends Thread implements Closeable {
             shared.joinGroup(group, nif);
             byte[] question = Mdns.question(false, Mdns.PHONE, Mdns.AIRDROP);
             byte[] direct = Mdns.question(true, Mdns.PHONE, Mdns.AIRDROP);
-            byte[] hello = Mdns.announcement(own.getAddress(), AirDropTest.PORT);
+            byte[] hello = Mdns.announcement(own.getAddress(), AirDropTest.PORT, Mdns.TABLET_TCP);
+            byte[] helloFlood = Mdns.announcement(own.getAddress(), AirDropTest.PORT, Mdns.TABLET_TCP, Mdns.TABLET_UDP);
             String way = null;
+            boolean flood = false;
+            long start = System.nanoTime();
             for (int round = 0; !closed; round++) {
                 String error = wayTo(scoped(SOMEBODY));
                 if (!error.equals(way)) {
@@ -82,7 +88,9 @@ final class LinkProbe extends Thread implements Closeable {
                 }
                 try {
                     (round % 2 == 0 ? shared : mine).send(new DatagramPacket(round % 2 == 0 ? question : direct, question.length, group));
-                    shared.send(new DatagramPacket(hello, hello.length, group));
+                    flood |= System.nanoTime() - start > FLOOD_AFTER_MS * 1_000_000 && !MEASURING.isLocked();
+                    byte[] announcement = flood ? helloFlood : hello;
+                    shared.send(new DatagramPacket(announcement, announcement.length, group));
                 } catch (IOException e) {
                     if (round % 20 == 0) {
                         report.add("  이름 묻기: 보내지 못함, " + e.getMessage());
@@ -176,11 +184,9 @@ final class LinkProbe extends Thread implements Closeable {
 
     private void measure(Socket socket) throws IOException, InterruptedException {
         try (Meter meter = new Meter(socket.getInputStream(), socket.getOutputStream(), 64 * 1024, socket)) {
-            synchronized (MEASURING) {
-                if (speed == null) {
-                    speed = meter.all(4_000);
-                    report.add("    " + speed);
-                }
+            if (speed == null) {
+                speed = alone(() -> meter.all(4_000));
+                report.add("    " + speed);
             }
             long start = System.nanoTime();
             for (int round = 1; !closed; round++) {
@@ -190,6 +196,19 @@ final class LinkProbe extends Thread implements Closeable {
                 }
                 Thread.sleep(1_000);
             }
+        }
+    }
+
+    interface Measurement {
+        String run() throws IOException;
+    }
+
+    static String alone(Measurement measurement) throws IOException {
+        MEASURING.lock();
+        try {
+            return measurement.run();
+        } finally {
+            MEASURING.unlock();
         }
     }
 
@@ -214,7 +233,7 @@ final class LinkProbe extends Thread implements Closeable {
         try {
             for (int port : PHONE_PORTS) {
                 String answer = shell.run("printf 'E\\007' | timeout 6 nc -6 -w 4 " + target + " " + port + " 2>&1 | od -An -c | head -3");
-                report.add("  셸이 " + number + "번 기기의 " + port + "에 연결: " + (answer.contains("\\a") ? "이어짐!" : answer.replaceAll("\\s+", " ")));
+                report.add("  셸이 " + number + "번 기기의 " + port + "에 연결: " + (answer.contains("\\a") ? "이어짐!" : answer.replaceAll("\\s+|\\\\n", "")));
             }
             shell.run("ip -6 neigh show dev " + nif.getName()).lines().forEach(line -> report.add("  셸: " + line));
         } catch (IOException e) {

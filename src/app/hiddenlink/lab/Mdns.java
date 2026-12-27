@@ -46,10 +46,10 @@ final class Mdns {
         return out.toByteArray();
     }
 
-    static byte[] announcement(byte[] address, int port) {
+    static byte[] announcement(byte[] address, int port, String... services) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        shorts(out, 0, 0x8400, 0, 7, 0, 0);
-        for (String service : new String[] {TABLET_TCP, TABLET_UDP}) {
+        shorts(out, 0, 0x8400, 0, 3 * services.length + 1, 0, 0);
+        for (String service : services) {
             String instance = "tab." + service;
             ByteArrayOutputStream pointer = new ByteArrayOutputStream();
             name(pointer, instance);

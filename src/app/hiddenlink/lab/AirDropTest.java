@@ -17,13 +17,13 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
@@ -33,7 +33,8 @@ import java.util.regex.Pattern;
  */
 final class AirDropTest {
     static final int PORT = 7897;
-    /** 파일을 보내는 동안과, 보내기를 끝낸 뒤 통로가 사라지는지 보는 동안. */
+    /** 공유 창을 띄우기 전에 받기 모드만으로도 통로가 있는지 보는 동안, 파일을 보내는 동안, 보내기를 끝낸 뒤 통로가 사라지는지 보는 동안. */
+    private static final int BEFORE_SECONDS = 15;
     private static final int SEND_SECONDS = 150;
     private static final int AFTER_SECONDS = 60;
     /** 파일을 읽기 시작하고 이만큼 지나도 아이폰의 답이 없으면 빨리 읽게 한다. */
@@ -49,7 +50,7 @@ final class AirDropTest {
     private final Map<String, Long> seen = new HashMap<>(); // 지금 있는 통로와 처음 본 때
     private final Set<String> known = Collections.synchronizedSet(new HashSet<>()); // 와이파이처럼 시스템이 쓰는 네트워크
     private int gone;
-    private final AtomicLong datagrams = new AtomicLong();
+    private final Flood flood = new Flood();
     private volatile long started;
 
     AirDropTest(Context context, Report report, Shell shell) {
@@ -70,9 +71,13 @@ final class AirDropTest {
         try (ServerSocket tcp = new ServerSocket(PORT); DatagramSocket udp = new DatagramSocket(PORT)) {
             spawn("incoming", () -> accept(tcp));
             spawn("datagrams", () -> count(udp));
-            context.startActivity(SlowFile.share());
             started = System.nanoTime();
-            watch(PATIENCE_SECONDS, () -> SlowFile.read() == 0 && System.nanoTime() - started < SEND_SECONDS * 1_000_000_000L);
+            report.add(BEFORE_SECONDS + "초 동안 그냥 둠. 그다음 공유 창이 뜹니다");
+            watch(BEFORE_SECONDS, () -> false);
+            context.startActivity(SlowFile.share());
+            report.add("공유 창을 띄움. Quick Share를 눌러 아이폰을 고르세요");
+            long shared = System.nanoTime();
+            watch(PATIENCE_SECONDS, () -> SlowFile.read() == 0 && System.nanoTime() - shared < SEND_SECONDS * 1_000_000_000L);
             if (probes.values().stream().noneMatch(LinkProbe::hasPhone)) {
                 report.add("파일을 " + SlowFile.read() / 1024 + "KB 읽어 갔지만 통로에서 아이폰이 답하지 않음. 남은 것은 빨리 읽게 함");
                 SlowFile.hurry();
@@ -88,7 +93,7 @@ final class AirDropTest {
             connectivity.unregisterNetworkCallback(networks);
         }
         probes.values().forEach(probe -> report.add(probe.summary()));
-        report.add("아이폰이 보낸 UDP " + datagrams.get() / 1024 + "KB를 받음");
+        tell(flood.finish());
         if (seen.isEmpty() && gone == 0) {
             throw new IOException("에어드롭 통로가 한 번도 생기지 않았음");
         }
@@ -168,21 +173,29 @@ final class AirDropTest {
             spawn("incoming", () -> {
                 try (socket; Meter meter = new Meter(socket.getInputStream(), socket.getOutputStream(), 64 * 1024, socket)) {
                     socket.setTcpNoDelay(true);
-                    synchronized (LinkProbe.MEASURING) {
-                        report.add("  아이폰 → 탭 연결: " + meter.all(4_000));
-                    }
+                    report.add("  아이폰 → 탭 연결: " + LinkProbe.alone(() -> meter.all(4_000)));
                 }
             });
         }
     }
 
     private void count(DatagramSocket udp) throws IOException {
+        udp.setReceiveBufferSize(4 << 20);
+        udp.setSoTimeout(3_000);
         DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
         while (true) {
-            udp.receive(packet);
-            if (datagrams.getAndAdd(packet.getLength()) == 0) {
-                report.add("아이폰이 보낸 UDP가 들어오기 시작함");
+            try {
+                udp.receive(packet);
+                tell(flood.add(packet.getData(), packet.getLength()));
+            } catch (SocketTimeoutException e) {
+                tell(flood.finish());
             }
+        }
+    }
+
+    private void tell(String line) {
+        if (line != null) {
+            report.add(line);
         }
     }
 

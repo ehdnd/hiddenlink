@@ -1,5 +1,6 @@
 // Command fakephone stands in for the iPhone app on the far side of a virtual AirDrop link: it answers Bonjour questions
-// for _hiddenlink._tcp, serves the experiment's rules on ports 7898 and 7899, and connects to a tablet that announces itself.
+// for _hiddenlink._tcp, serves the experiment's rules on ports 7898 and 7899, connects to a tablet that announces its TCP
+// service, and pours UDP into one that announces its UDP service.
 package main
 
 import (
@@ -85,6 +86,43 @@ func answer(own net.IP) []byte {
 	return b
 }
 
+// enter connects to the tablet. A fresh interface has no usable address for a second or two, so it tries again.
+func enter(tablet string) {
+	for i := 0; i < 5; i++ {
+		c, err := net.DialTimeout("tcp6", tablet, 5*time.Second)
+		if err == nil {
+			fmt.Println("phone: entered the tablet")
+			respond(c)
+			return
+		}
+		fmt.Println("phone: entering the tablet:", err)
+		time.Sleep(time.Second)
+	}
+}
+
+// flood sends 5, 20 and 60 Mbit/s for two seconds each. The first byte of a datagram tells which.
+func flood(tablet string) {
+	u, err := net.Dial("udp6", tablet)
+	if err != nil {
+		fmt.Println("phone: flood:", err)
+		return
+	}
+	defer u.Close()
+	data, sent, refused := make([]byte, 1200), 0, 0
+	for step, mbits := range []int{5, 20, 60} {
+		data[0] = byte(step + 1)
+		for start, bytes := time.Now(), 0; time.Since(start) < 2*time.Second; time.Sleep(time.Millisecond) {
+			for due := int(time.Since(start).Seconds() * float64(mbits) * 1e6 / 8); bytes < due; bytes += len(data) {
+				if _, err := u.Write(data); err != nil {
+					refused++
+				}
+				sent += len(data)
+			}
+		}
+	}
+	fmt.Println("phone: poured", sent, "bytes, refused", refused)
+}
+
 func main() {
 	name := os.Args[1]
 	go serve(7898)
@@ -114,7 +152,7 @@ func main() {
 			time.Sleep(time.Second)
 			continue
 		}
-		visited, answers := false, 0
+		entered, flooded, answers := false, false, 0
 		buf := make([]byte, 9000)
 		for {
 			if _, err := net.InterfaceByIndex(nif.Index); err != nil {
@@ -135,24 +173,17 @@ func main() {
 					fmt.Println("phone:", err)
 				}
 				answers++
-			} else if n > 12 && buf[2]&0x80 != 0 && strings.Contains(text, "\x0f_hiddenlink-tab\x04_tcp") && !visited {
-				visited = true
+				continue
+			}
+			tablet := fmt.Sprintf("[%s%%%s]:7897", from.IP, name)
+			if n > 12 && buf[2]&0x80 != 0 && strings.Contains(text, "\x0f_hiddenlink-tab\x04_tcp") && !entered {
+				entered = true
 				fmt.Println("phone: found the tablet after", answers, "answers")
-				go func(ip net.IP) {
-					u, err := net.DialUDP("udp6", nil, &net.UDPAddr{IP: ip, Port: 7897, Zone: name})
-					if err == nil {
-						for i := 0; i < 2000; i++ {
-							u.Write(make([]byte, 1200))
-							time.Sleep(time.Millisecond)
-						}
-						u.Close()
-					}
-					t, err := net.DialTimeout("tcp6", fmt.Sprintf("[%s%%%s]:7897", ip, name), 5*time.Second)
-					fmt.Println("phone: entering the tablet:", err)
-					if err == nil {
-						respond(t)
-					}
-				}(from.IP)
+				go enter(tablet)
+			}
+			if n > 12 && buf[2]&0x80 != 0 && strings.Contains(text, "\x0f_hiddenlink-tab\x04_udp") && !flooded {
+				flooded = true
+				go flood(tablet)
 			}
 		}
 		c.Close()
