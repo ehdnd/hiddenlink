@@ -171,7 +171,7 @@ func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 	upDone, downDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(upDone)
-		if copyStream(proxy, app, &t.Stats.Up) != nil {
+		if copyStream(proxy, app, &t.Stats.Up, &t.Stats.Uploaded) != nil {
 			reset()
 			return
 		}
@@ -192,12 +192,14 @@ func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 
 // copyStream copies until the end of src. The buffer grows when there is a lot
 // to copy.
-func copyStream(dst io.Writer, src io.Reader, count *atomic.Uint64) error {
+func copyStream(dst io.Writer, src io.Reader, counts ...*atomic.Uint64) error {
 	buf := make([]byte, smallBuffer)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
-			count.Add(uint64(n))
+			for _, count := range counts {
+				count.Add(uint64(n))
+			}
 			if _, err := dst.Write(buf[:n]); err != nil {
 				return err
 			}

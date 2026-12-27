@@ -66,6 +66,7 @@ type Path struct {
 type Options struct {
 	Dialer   socks.Dialer
 	Received func() uint64 // how many bytes have arrived through the server so far
+	Uploaded func() uint64 // how many bytes TCP connections have sent through it so far
 	Report   func(Status)  // is called for every change
 	Log      func(level, format string, args ...any)
 }
@@ -376,6 +377,7 @@ func (m *Manager) login(ctx context.Context, s *session) error {
 
 // probe checks whether the internet can be reached.
 func (m *Manager) probe(ctx context.Context, in input, s *session) error {
+	uploaded := m.Uploaded()
 	rtt, err := probeInternet(ctx, s.server, in.Resolvers)
 	s.probed = time.Now()
 	settle(m.internetDoubt)
@@ -387,6 +389,9 @@ func (m *Manager) probe(ctx context.Context, in input, s *session) error {
 	}
 	if err := m.login(ctx, s); err != nil {
 		return err
+	}
+	if s.online && m.Uploaded() != uploaded {
+		return nil // a long upload fills a weak uplink, and the probe waits behind it
 	}
 	s.online = false
 	m.announce(Status{State: NoInternet, Addr: s.server.Addr, Msg: explain(err)}, nil)

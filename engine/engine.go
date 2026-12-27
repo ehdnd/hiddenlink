@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -68,6 +69,7 @@ func newEngine(conn *control.Conn) *engine {
 	e.manager = link.NewManager(link.Options{
 		Dialer:   newDialer(),
 		Received: e.stats.Down.Load,
+		Uploaded: e.stats.Uploaded.Load,
 		Report:   e.out.state,
 		Log:      e.out.log,
 	})
@@ -75,12 +77,24 @@ func newEngine(conn *control.Conn) *engine {
 	return e
 }
 
+// unsentLimit keeps uploads out of the send buffer of a connection to the phone.
+// There they would seem done to the apps long before a weak uplink has carried
+// them, and the apps lose their patience with the answer.
+const unsentLimit = 128 << 10
+
 // newDialer checks idle connections, because a phone that was restarted knows
 // nothing of them, and the apps wait for messages that never come.
 func newDialer() *net.Dialer {
-	return &net.Dialer{KeepAliveConfig: net.KeepAliveConfig{
-		Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4,
-	}}
+	return &net.Dialer{
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4,
+		},
+		Control: func(_, _ string, c syscall.RawConn) error {
+			return c.Control(func(fd uintptr) {
+				unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, unsentLimit)
+			})
+		},
+	}
 }
 
 // run works until the app says so or closes the connection.

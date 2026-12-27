@@ -72,9 +72,10 @@ func TestUDP(t *testing.T) {
 			if n := b.stats.UDP.Load(); n != 2 {
 				t.Errorf("counted %d sessions, want 2", n)
 			}
-			if up, down := b.stats.Up.Load(), b.stats.Down.Load(); up != 48 || down != 48 {
-				t.Errorf("counted %d bytes up and %d down, want 48", up, down)
-			}
+			// A reply can be faster than the counter of what it answers.
+			eventually(t, "48 bytes are counted each way", func() bool {
+				return b.stats.Up.Load() == 48 && b.stats.Down.Load() == 48
+			})
 		})
 	}
 }

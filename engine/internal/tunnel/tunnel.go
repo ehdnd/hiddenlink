@@ -44,6 +44,7 @@ type Link interface {
 // Stats counts over all tunnels of the process.
 type Stats struct {
 	Up, Down atomic.Uint64 // payload bytes
+	Uploaded atomic.Uint64 // the part of Up that went into TCP connections
 	TCP, UDP atomic.Int64  // open flows
 }
 
@@ -99,7 +100,8 @@ func (t *Tunnel) startStack() error {
 	for _, option := range []tcpip.SettableTransportProtocolOption{
 		ptr(tcpip.TCPSACKEnabled(true)),
 		ptr(tcpip.TCPModerateReceiveBufferOption(true)),
-		&tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: defaultBuffer, Max: maxBuffer},
+		// What waits here seems done to the app, so this buffer does not grow.
+		&tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: defaultBuffer, Max: defaultBuffer},
 		&tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: defaultBuffer, Max: maxBuffer},
 		ptr(tcpip.TCPTimeWaitTimeoutOption(timeWait)),
 	} {
