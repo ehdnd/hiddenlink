@@ -135,14 +135,14 @@
             </LinearLayout>
 
             <include
-                android:id="@+id/step_permission_wifi"
+                android:id="@+id/step_permission_developer"
                 layout="@layout/step_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp" />
 
             <include
-                android:id="@+id/step_permission_developer"
+                android:id="@+id/step_permission_wifi"
                 layout="@layout/step_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

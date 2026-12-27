@@ -48,17 +48,31 @@ final class TabNetworks {
         }
     }
 
-    /** 탭이 공유기 같은 일반 Wi-Fi에도 붙어 있는가. 탭이 직접 만든 Wi-Fi는 치지 않는다. */
-    static boolean onOtherWifi(ConnectivityManager connectivity) {
+    /** 탭이 붙어 있는 일반 Wi-Fi. 탭이 직접 만든 Wi-Fi는 치지 않는다. */
+    private static List<Network> otherWifis(ConnectivityManager connectivity) {
+        List<Network> found = new ArrayList<>();
         for (Network network : connectivity.getAllNetworks()) {
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
             if (capabilities != null && !madeByTab(capabilities)
                     && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                return true;
+                found.add(network);
             }
         }
-        return false;
+        return found;
+    }
+
+    /** 탭이 공유기 같은 일반 Wi-Fi에도 붙어 있는가. */
+    static boolean onOtherWifi(ConnectivityManager connectivity) {
+        return !otherWifis(connectivity).isEmpty();
+    }
+
+    /** 탭이 붙어 있는 일반 Wi-Fi가 아이폰의 개인용 핫스팟 하나뿐인가. */
+    static boolean onIphoneHotspot(ConnectivityManager connectivity) {
+        List<Network> wifis = otherWifis(connectivity);
+        LinkProperties link = wifis.size() == 1 ? connectivity.getLinkProperties(wifis.get(0)) : null;
+        return link != null && link.getLinkAddresses().stream().anyMatch(address ->
+                Ipv4.isIphoneHotspot(address.getAddress().getHostAddress(), address.getPrefixLength()));
     }
 
     /** 탭 쪽 주소가 {@code address}인 VPN. 방금 열어서 아직 시스템에 등록되지 않았으면 null이다. */

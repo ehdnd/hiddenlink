@@ -55,6 +55,7 @@ final class SettingsPage {
         phoneAddress.setText(settings.phoneAddress());
         dns.setText(String.join(", ", settings.dns()));
         showIssues(Set.of());
+        root.findViewById(R.id.settings_scroll).scrollTo(0, 0); // 지난번에 보던 자리가 남아 있다.
     }
 
     /** 잘못 적은 칸이 있으면 그 아래에 이유를 보여 주고 null을 돌려준다. */
