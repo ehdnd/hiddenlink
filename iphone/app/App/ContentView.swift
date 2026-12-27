@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 54
     @State private var isConfirmingNewCode = false
+    @StateObject private var lab = LabModel()
 
     var body: some View {
         NavigationStack {
@@ -19,6 +20,9 @@ struct ContentView: View {
                 helpSection
                 tetheringSection
                 screenSection
+                Section {
+                    NavigationLink("와이파이 없는 연결 실험") { LabView(model: lab) }
+                }
             }
             .navigationTitle("히든링크")
         }
