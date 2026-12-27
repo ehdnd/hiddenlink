@@ -17,6 +17,7 @@ final class MainPage {
     private final TextView headline;
     private final TextView guide;
     private final Button action;
+    private final View otherWifi;
     private final Button startStop;
     private final StepCard wifi;
     private final StepCard phone;
@@ -40,6 +41,9 @@ final class MainPage {
         headline = root.findViewById(R.id.headline);
         guide = root.findViewById(R.id.guide);
         action = root.findViewById(R.id.advice_action);
+        otherWifi = root.findViewById(R.id.other_wifi);
+        root.findViewById(R.id.open_wifi_settings).setOnClickListener(v ->
+                onAction.accept(Advice.Action.OPEN_WIFI_SETTINGS));
         startStop = root.findViewById(R.id.start_stop);
         startStop.setOnClickListener(v -> onStartStop.run());
         wifi = new StepCard(root.findViewById(R.id.step_wifi), 1, R.string.step_wifi);
@@ -61,6 +65,7 @@ final class MainPage {
 
     void render(LinkStatus status, LinkSettings settings) {
         renderAdvice(Advice.of(status), status.running());
+        otherWifi.setVisibility(status.otherWifi() ? View.VISIBLE : View.GONE);
         wifi.show(status.wifiStep(), wifiText(status), wifiDetail(status, settings));
         phone.show(status.phoneStep(), phoneText(status), status.phone().address());
         internet.show(status.internetStep(), internetText(status), internetDetail(status));
@@ -92,6 +97,7 @@ final class MainPage {
             case OPEN_VPN_SETTINGS -> R.string.open_vpn_settings;
             case OPEN_OUR_SETTINGS -> R.string.open_our_settings;
             case GET_SYSTEM_PERMISSION -> R.string.get_system_permission;
+            case OPEN_WIFI_SETTINGS -> R.string.open_wifi_settings;
         };
         action.setVisibility(label == 0 ? View.GONE : View.VISIBLE);
         if (label != 0) {

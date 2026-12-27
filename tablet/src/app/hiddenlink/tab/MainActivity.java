@@ -2,6 +2,7 @@ package app.hiddenlink.tab;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -67,6 +68,9 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         PermissionService.keepPairing(this);
+        if (!StatusHub.current().running()) { // 연결 중에 앱이 갑자기 죽었으면 경고가 남아 있다.
+            getSystemService(NotificationManager.class).cancel(LinkService.OTHER_WIFI_NOTIFICATION_ID);
+        }
         StatusHub.setListener(this::render);
         render(StatusHub.current());
     }
@@ -213,6 +217,7 @@ public final class MainActivity extends Activity {
             case OPEN_OUR_SETTINGS -> openSettings();
             case GET_SYSTEM_PERMISSION -> askPermissions();
             case OPEN_HOTSPOT_SETTINGS -> open(new Intent("android.settings.TETHER_SETTINGS"));
+            case OPEN_WIFI_SETTINGS -> open(new Intent(Settings.ACTION_WIFI_SETTINGS));
             case OPEN_VPN_SETTINGS -> open(new Intent(Settings.ACTION_VPN_SETTINGS));
             case OPEN_APP_PERMISSIONS -> open(new Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

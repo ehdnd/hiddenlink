@@ -56,6 +56,18 @@ public class LinkStatusTest {
     }
 
     @Test
+    public void otherWifiDoesNotChangeTheRest() {
+        LinkStatus connected = found(PhoneState.Kind.UP, true);
+        LinkStatus warned = connected.withOtherWifi(true);
+        assertTrue(warned.otherWifi());
+        assertShows(warned, Headline.CONNECTED, Step.DONE, Step.DONE, Step.DONE);
+        assertTrue(warned.withWifi(Wifi.EXTERNAL).withNets(List.of()).withPhone(PhoneState.IDLE)
+                .withVpn(false).withSpeed(SpeedMeter.Speed.ZERO).otherWifi());
+        assertEquals(connected, warned.withOtherWifi(false));
+        assertFalse(LinkStatus.STOPPED.otherWifi());
+    }
+
+    @Test
     public void lookingForThePhone() {
         assertShows(found(PhoneState.Kind.IDLE, false), Headline.SEARCHING,
                 Step.DONE, Step.WORKING, Step.OFF);

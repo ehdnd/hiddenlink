@@ -17,6 +17,7 @@
     <string name="open_app_permissions">앱 권한 열기</string>
     <string name="open_vpn_settings">VPN 설정 열기</string>
     <string name="open_our_settings">설정 바꾸기</string>
+    <string name="open_wifi_settings">Wi-Fi 설정 열기</string>
 
     <!-- 지금 상태와 다음에 할 일 -->
     <string name="please_wait">잠시만 기다려 주세요.</string>
@@ -38,6 +39,11 @@
     <string name="connected_guide">이 탭의 모든 앱이 아이폰의 셀룰러 인터넷을 씁니다.</string>
     <string name="lost">아이폰과 연결이 끊겼습니다</string>
     <string name="lost_guide">다시 찾는 중입니다. 아이폰이 탭의 숨김 Wi-Fi에 연결되어 있고 히든링크가 켜져 있는지 확인해 주세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
+
+    <!-- 연결 중에 탭이 일반 Wi-Fi에도 붙어 있을 때 -->
+    <string name="other_wifi">탭이 일반 Wi-Fi에도 연결되어 있습니다</string>
+    <string name="other_wifi_guide">그 Wi-Fi의 접속 시간과 시스템 통신이 탭의 Wi-Fi 사용량에 계속 남습니다. Wi-Fi 설정에서 연결을 끊고, 다시 붙지 않게 자동 연결도 꺼 주세요.</string>
+    <string name="other_wifi_channel">일반 Wi-Fi 연결 경고</string>
 
     <!-- 멈춘 이유와 해결 방법 -->
     <string name="wifi_no_channel">숨김 Wi-Fi를 켤 채널이 없습니다</string>

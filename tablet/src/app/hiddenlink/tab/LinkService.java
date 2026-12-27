@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.provider.Settings;
 
 /**
  * 화면을 닫아도 연결을 유지하는 서비스.
@@ -21,7 +22,9 @@ public final class LinkService extends VpnService {
     private static final String ACTION_START = "app.hiddenlink.tab.START";
     private static final String ACTION_STOP = "app.hiddenlink.tab.STOP";
     private static final String CHANNEL = "link";
+    private static final String CHANNEL_OTHER_WIFI = "other_wifi";
     private static final int NOTIFICATION_ID = 1;
+    static final int OTHER_WIFI_NOTIFICATION_ID = 4; // 2와 3은 PermissionService가 쓴다
 
     /**
      * 서비스가 끝나도 멈추지 않는다. 켜는 도중에 끊으면 Wi-Fi가 켜졌다는 시스템의 응답이 나중에 오는데,
@@ -55,9 +58,11 @@ public final class LinkService extends VpnService {
     @Override
     public void onCreate() {
         super.onCreate();
-        getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, getString(R.string.notification_channel),
-                        NotificationManager.IMPORTANCE_LOW));
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
+                getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL_OTHER_WIFI,
+                getString(R.string.other_wifi_channel), NotificationManager.IMPORTANCE_HIGH));
     }
 
     @Override
@@ -132,13 +137,31 @@ public final class LinkService extends VpnService {
     /** LINK 스레드에서 부른다. */
     void publish(LinkStatus status) {
         main.post(() -> {
-            boolean changed = status.headline() != StatusHub.current().headline();
+            LinkStatus before = StatusHub.current();
             StatusHub.publish(status);
-            if (changed && status.running()) {
-                getSystemService(NotificationManager.class)
-                        .notify(NOTIFICATION_ID, notification(status));
+            NotificationManager notifications = getSystemService(NotificationManager.class);
+            if (status.headline() != before.headline() && status.running()) {
+                notifications.notify(NOTIFICATION_ID, notification(status));
+            }
+            if (status.otherWifi() && !before.otherWifi()) {
+                notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification());
+            } else if (!status.otherWifi() && before.otherWifi()) {
+                notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
             }
         });
+    }
+
+    private Notification otherWifiNotification() {
+        String guide = getString(R.string.other_wifi_guide);
+        return new Notification.Builder(this, CHANNEL_OTHER_WIFI)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(R.string.other_wifi))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(PendingIntent.getActivity(this, 1,
+                        new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE))
+                .setCategory(Notification.CATEGORY_STATUS)
+                .build();
     }
 
     private Notification notification(LinkStatus status) {

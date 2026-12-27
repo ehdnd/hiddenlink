@@ -5,11 +5,12 @@ import java.util.List;
 /**
  * 화면과 알림이 보는 전체 상태. 바뀔 때마다 새 객체를 만든다.
  *
- * @param nets    탭이 만든 Wi-Fi. 비어 있으면 아직 켜지지 않은 것이다.
- * @param vpn     탭의 모든 앱이 이 연결로 나가고 있는가
- * @param problem 연결이 멈춘 이유. 사용자가 멈췄거나 잘 돌고 있으면 null.
+ * @param nets      탭이 만든 Wi-Fi. 비어 있으면 아직 켜지지 않은 것이다.
+ * @param otherWifi 탭이 일반 Wi-Fi에도 붙어 있는가. 그러면 접속 시간과 시스템 통신이 탭의 Wi-Fi 사용량에 남는다.
+ * @param vpn       탭의 모든 앱이 이 연결로 나가고 있는가
+ * @param problem   연결이 멈춘 이유. 사용자가 멈췄거나 잘 돌고 있으면 null.
  */
-record LinkStatus(Wifi wifi, List<Net> nets, PhoneState phone, boolean vpn,
+record LinkStatus(Wifi wifi, List<Net> nets, boolean otherWifi, PhoneState phone, boolean vpn,
                   SpeedMeter.Speed speed, Problem problem) {
 
     enum Wifi {
@@ -32,28 +33,32 @@ record LinkStatus(Wifi wifi, List<Net> nets, PhoneState phone, boolean vpn,
     static final LinkStatus STOPPED = stoppedBy(null);
 
     static LinkStatus stoppedBy(Problem problem) {
-        return new LinkStatus(Wifi.OFF, List.of(), PhoneState.IDLE, false, SpeedMeter.Speed.ZERO,
-                problem);
+        return new LinkStatus(Wifi.OFF, List.of(), false, PhoneState.IDLE, false,
+                SpeedMeter.Speed.ZERO, problem);
     }
 
     LinkStatus withWifi(Wifi newWifi) {
-        return new LinkStatus(newWifi, nets, phone, vpn, speed, problem);
+        return new LinkStatus(newWifi, nets, otherWifi, phone, vpn, speed, problem);
     }
 
     LinkStatus withNets(List<Net> newNets) {
-        return new LinkStatus(wifi, newNets, phone, vpn, speed, problem);
+        return new LinkStatus(wifi, newNets, otherWifi, phone, vpn, speed, problem);
+    }
+
+    LinkStatus withOtherWifi(boolean newOtherWifi) {
+        return new LinkStatus(wifi, nets, newOtherWifi, phone, vpn, speed, problem);
     }
 
     LinkStatus withPhone(PhoneState newPhone) {
-        return new LinkStatus(wifi, nets, newPhone, vpn, speed, problem);
+        return new LinkStatus(wifi, nets, otherWifi, newPhone, vpn, speed, problem);
     }
 
     LinkStatus withVpn(boolean newVpn) {
-        return new LinkStatus(wifi, nets, phone, newVpn, speed, problem);
+        return new LinkStatus(wifi, nets, otherWifi, phone, newVpn, speed, problem);
     }
 
     LinkStatus withSpeed(SpeedMeter.Speed newSpeed) {
-        return new LinkStatus(wifi, nets, phone, vpn, newSpeed, problem);
+        return new LinkStatus(wifi, nets, otherWifi, phone, vpn, newSpeed, problem);
     }
 
     boolean running() {
