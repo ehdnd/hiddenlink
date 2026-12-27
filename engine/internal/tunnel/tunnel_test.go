@@ -69,6 +69,7 @@ type bed struct {
 
 	mu       sync.Mutex
 	services map[uint16]func(*net.TCPConn)
+	silent   netip.AddrPort // takes TCP connections but never answers
 }
 
 // fixedLink is a Link that tests switch by hand.
@@ -229,6 +230,9 @@ func (b *bed) serve(port uint16, f func(*net.TCPConn)) {
 func (b *bed) dialInternet(target netip.AddrPort) (net.Conn, error) {
 	b.mu.Lock()
 	serve := b.services[target.Port()]
+	if target == b.silent {
+		serve = func(c *net.TCPConn) { io.Copy(io.Discard, c) }
+	}
 	b.mu.Unlock()
 	if serve == nil {
 		return nil, fakephone.Refusal(5)

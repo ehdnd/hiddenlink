@@ -3,7 +3,6 @@ package tunnel
 import (
 	"bytes"
 	"context"
-	"io"
 	"net"
 	"net/netip"
 	"strings"
@@ -329,15 +328,9 @@ func TestDNSServerIsBlocked(t *testing.T) {
 			conn, err := fakephone.ListenInternet()
 			return lossyInternet{conn, resolver1.Addr()}, err
 		})
-		dial := b.phone.Dial
-		b.phone.Dial = func(target netip.AddrPort) (net.Conn, error) {
-			if target == resolver1 {
-				near, far := net.Pipe()
-				go io.Copy(io.Discard, far)
-				return near, nil
-			}
-			return dial(target)
-		}
+		b.mu.Lock()
+		b.silent = resolver1
+		b.mu.Unlock()
 		for i := range 4 {
 			query := dns.Query("example.org")
 			answer, took := b.ask(query)
