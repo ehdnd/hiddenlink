@@ -63,6 +63,10 @@ transports() { # VPN에 붙은 네트워크 표시
   adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o -m1 'Transports: [A-Z_|]*VPN[A-Z_|]*'
 }
 warned() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep 'id=4 ' >/dev/null; }
+broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거나 앱을 지워도 남는다
+  { for kind in crash native_crash anr; do adb shell dumpsys dropbox --print data_app_$kind; done; adb logcat -b crash -d; } |
+    grep -A 25 "Process: $PKG"
+}
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
 
 at_wireless_debugging() { # 시험이 화면을 넘기지 않아도 보이는가
@@ -99,6 +103,8 @@ get_permission() {
 }
 
 echo "$(adb shell getprop ro.build.fingerprint) debuggable=$(adb shell getprop ro.debuggable) $(adb shell getprop persist.sys.locale)"
+# 느린 컴퓨터에서는 홈 화면이 응답하지 않는다는 창이 떠서 앱을 덮는다. 창 없이 바로 끝내게 한다. 이 앱의 오류는 맨 끝에서 기록으로 확인한다.
+adb shell settings put global hide_error_dialogs 1
 adb install -r "$APK" >/dev/null || exit 1
 adb shell svc wifi enable
 wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저절로 붙지 않는 판(15)이 있다
@@ -263,6 +269,7 @@ if [ "$SDK" -ge 36 ]; then
 fi
 
 step '앱의 기록'
+check '앱이 죽거나 응답하지 않은 적이 없음' not broke
 adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
 adb logcat -b crash -d | tail -30
 tail -n 30 "$PHONE_LOG" | tr '\r' '\n' | tail -30
