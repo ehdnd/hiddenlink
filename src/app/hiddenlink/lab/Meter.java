@@ -41,14 +41,16 @@ final class Meter implements Closeable {
 
     String roundTrips(int count) throws IOException {
         double[] times = new double[count];
-        for (int i = 0; i < count; i++) {
-            long start = System.nanoTime();
-            out.write(new byte[] {'E', (byte) i});
-            out.flush();
-            if (read() != (i & 0xff)) {
-                throw new IOException("왕복 시험의 답이 다름");
+        try (Closeable ignored = watchdog.watch()) {
+            for (int i = 0; i < count; i++) {
+                long start = System.nanoTime();
+                out.write(new byte[] {'E', (byte) i});
+                out.flush();
+                if (read() != (i & 0xff)) {
+                    throw new IOException("왕복 시험의 답이 다름");
+                }
+                times[i] = (System.nanoTime() - start) / 1e6;
             }
-            times[i] = (System.nanoTime() - start) / 1e6;
         }
         Arrays.sort(times);
         return String.format(Locale.ROOT, "왕복 %.0fms(%.0f~%.0f)", times[count / 2], times[0], times[count - 1]);
@@ -56,11 +58,15 @@ final class Meter implements Closeable {
 
     /** 이 시간쯤 걸릴 만큼을 받아 본다. 초당 바이트를 돌려준다. */
     double downloadRate(long targetMs) throws IOException {
-        return download(size(download(FIRST), targetMs));
+        try (Closeable ignored = watchdog.watch()) {
+            return download(size(download(FIRST), targetMs));
+        }
     }
 
     double uploadRate(long targetMs) throws IOException {
-        return upload(size(upload(FIRST), targetMs));
+        try (Closeable ignored = watchdog.watch()) {
+            return upload(size(upload(FIRST), targetMs));
+        }
     }
 
     private static int size(double bytesPerSecond, long targetMs) {
@@ -135,11 +141,12 @@ final class Meter implements Closeable {
                 : String.format(Locale.ROOT, "%.0fMbit/s", kilobits / 1000);
     }
 
-    /** 정해진 동안 아무 일도 없으면 통로를 닫는다. 블루투스 소켓의 읽기는 시간 제한을 걸 수 없다. */
+    /** 재는 동안에만, 정해진 시간 넘게 아무 일도 없으면 통로를 닫는다. 블루투스 소켓의 읽기는 시간 제한을 걸 수 없다. */
     private static final class Watchdog extends Thread implements Closeable {
         private final long limitMs;
         private final Closeable link;
-        private volatile long fed = System.nanoTime();
+        private volatile long fed;
+        private volatile boolean watching;
         private volatile boolean over;
 
         Watchdog(long limitMs, Closeable link) {
@@ -148,6 +155,13 @@ final class Meter implements Closeable {
             this.link = link;
             setDaemon(true);
             start();
+        }
+
+        /** 돌려준 것을 닫을 때까지 지켜본다. */
+        Closeable watch() {
+            feed();
+            watching = true;
+            return () -> watching = false;
         }
 
         void feed() {
@@ -164,7 +178,7 @@ final class Meter implements Closeable {
         public void run() {
             while (!over) {
                 try {
-                    if (System.nanoTime() - fed > limitMs * 1_000_000) {
+                    if (watching && System.nanoTime() - fed > limitMs * 1_000_000) {
                         over = true;
                         link.close();
                     }

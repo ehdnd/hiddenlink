@@ -110,9 +110,15 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
         }
     }
 
+    /** 끊긴 것을 보고 나서 닫는다. 바로 닫으면 안드로이드 17은 연결을 그대로 두어 다음 시험에 옛 연결이 남는다. */
     @Override
     public void close() {
         gatt.disconnect();
+        try {
+            await("연결", 3);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         gatt.close();
     }
 

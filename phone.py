@@ -74,7 +74,15 @@ async def main():
             uuids = a.data.get(AdvertisingData.COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS) or a.data.get(AdvertisingData.INCOMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS) or []
             if TABLET in uuids: found.put_nowait(a.address)
         device.on('advertisement', seen)
-        await device.start_advertising(advertising_data=data, auto_restart=True)
+        # An iPhone goes on advertising while it is connected; an advertiser here stops at every connection.
+        async def advertise(*_):
+            if not device.is_advertising: await device.start_advertising(advertising_data=data)
+        def connected(c):
+            tasks.add(asyncio.ensure_future(advertise()))
+            if c.role == hci.Role.PERIPHERAL:
+                say('2 connected'); c.on('disconnection', lambda reason: say('2 disconnected, reason', reason))
+        device.on('connection', connected)
+        await advertise()
         say('advertising and scanning')
         while True:
             while not found.empty(): found.get_nowait()

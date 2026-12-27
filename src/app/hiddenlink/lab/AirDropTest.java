@@ -62,9 +62,12 @@ final class AirDropTest {
     void run() throws IOException, InterruptedException {
         report.title("에어드롭 통로");
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
-        ConnectivityManager.NetworkCallback networks = new NetworkLog(connectivity);
+        NetworkLog networks = new NetworkLog(connectivity);
         WifiManager.MulticastLock multicast = context.getSystemService(WifiManager.class).createMulticastLock("lab");
         shell("service list | grep -iE 'mosey|awdl'; getprop | grep -iE 'mosey|awdl'; ip -6 rule");
+        for (Network network : connectivity.getAllNetworks()) { // 콜백은 늦게 오므로 이미 있는 것은 먼저 적어 둔다.
+            networks.onLinkPropertiesChanged(network, connectivity.getLinkProperties(network));
+        }
         connectivity.registerNetworkCallback(new NetworkRequest.Builder().clearCapabilities().build(), networks);
         multicast.acquire();
         SlowFile.begin();
@@ -230,7 +233,7 @@ final class AirDropTest {
         @Override
         public void onLinkPropertiesChanged(Network network, LinkProperties link) {
             NetworkCapabilities can = connectivity.getNetworkCapabilities(network);
-            String name = link.getInterfaceName();
+            String name = link == null ? null : link.getInterfaceName();
             if (name == null || can == null) {
                 return;
             }
