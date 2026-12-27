@@ -1,0 +1,250 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="@dimen/form_side">
+
+        <TextView
+            style="@style/Text.Title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:text="@string/settings" />
+
+        <Button
+            android:id="@+id/cancel_settings"
+            style="@style/Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cancel" />
+
+        <Button
+            android:id="@+id/save_settings"
+            style="@style/Button.Main"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/save" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/settings_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="@dimen/form_side"
+        android:paddingBottom="24dp"
+        android:scrollbarStyle="outsideOverlay">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Text.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:text="@string/wifi_mode" />
+
+                <RadioGroup
+                    android:id="@+id/wifi_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp">
+
+                    <RadioButton
+                        android:id="@+id/wifi_mode_built_in"
+                        style="@style/Choice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/wifi_mode_built_in" />
+
+                    <RadioButton
+                        android:id="@+id/wifi_mode_external"
+                        style="@style/Choice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/wifi_mode_external" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/wifi_mode_help"
+                    style="@style/Text.Small"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp" />
+
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/ssid"
+                    android:text="@string/network_name" />
+
+                <EditText
+                    android:id="@id/ssid"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="textNoSuggestions" />
+
+                <TextView
+                    android:id="@+id/ssid_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_ssid_length" />
+
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/password"
+                    android:text="@string/network_password" />
+
+                <EditText
+                    android:id="@id/password"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="textVisiblePassword" />
+
+                <TextView
+                    android:id="@+id/password_length_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_password_length" />
+
+                <TextView
+                    android:id="@+id/password_characters_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_password_characters" />
+
+                <LinearLayout
+                    android:id="@+id/band_section"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Text.FieldLabel"
+                        android:text="@string/band" />
+
+                    <RadioGroup
+                        android:id="@+id/band"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/band_auto"
+                            style="@style/Choice"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="24dp"
+                            android:text="@string/band_auto" />
+
+                        <RadioButton
+                            android:id="@+id/band_5ghz"
+                            style="@style/Choice"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="24dp"
+                            android:text="@string/band_5ghz" />
+
+                        <RadioButton
+                            android:id="@+id/band_2ghz"
+                            style="@style/Choice"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/band_2ghz" />
+                    </RadioGroup>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Text.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:text="@string/advanced" />
+
+                <TextView
+                    style="@style/Text.Small"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/advanced_help" />
+
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/port"
+                    android:text="@string/port" />
+
+                <EditText
+                    android:id="@id/port"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="number"
+                    android:maxLength="5" />
+
+                <TextView
+                    android:id="@+id/port_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_port" />
+
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/phone_address"
+                    android:text="@string/phone_address" />
+
+                <EditText
+                    android:id="@id/phone_address"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/phone_address_hint"
+                    android:inputType="textUri" />
+
+                <TextView
+                    android:id="@+id/phone_address_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_phone_address" />
+
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/dns"
+                    android:text="@string/dns" />
+
+                <EditText
+                    android:id="@id/dns"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="textUri" />
+
+                <TextView
+                    android:id="@+id/dns_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_dns" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
