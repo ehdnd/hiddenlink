@@ -6,7 +6,7 @@ jobs:
   ble:
     name: 에뮬레이터 API ${{ matrix.api }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

@@ -90,7 +90,7 @@ public final class LabActivity extends Activity {
         }
         starters.forEach(button -> button.setEnabled(false));
         worker.execute(() -> {
-            Lab.run(this, test, report);
+            Lab.run(this, test, report, null);
             runOnUiThread(() -> starters.forEach(button -> button.setEnabled(true)));
         });
     }
