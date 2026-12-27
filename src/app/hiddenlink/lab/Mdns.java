@@ -19,7 +19,6 @@ final class Mdns {
     static final String TABLET_TCP = "_hiddenlink-tab._tcp.local";
     static final String TABLET_UDP = "_hiddenlink-tab._udp.local";
 
-    private static final String HOST = "hiddenlink-tab.local";
     private static final int PTR = 12;
     private static final int TXT = 16;
     private static final int AAAA = 28;
@@ -46,25 +45,27 @@ final class Mdns {
         return out.toByteArray();
     }
 
-    static byte[] announcement(byte[] address, int port, String... services) {
+    /** @param id 이름 뒤에 붙일 것. 이것이 다르면 아이폰은 새로 나타난 탭으로 안다. */
+    static byte[] announcement(String id, byte[] address, int port, String... services) {
+        String host = "hiddenlink-tab" + id + ".local";
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         shorts(out, 0, 0x8400, 0, 3 * services.length + 1, 0, 0);
         for (String service : services) {
-            String instance = "tab." + service;
+            String instance = "tab" + id + "." + service;
             ByteArrayOutputStream pointer = new ByteArrayOutputStream();
             name(pointer, instance);
             record(out, service, PTR, false, pointer);
             ByteArrayOutputStream place = new ByteArrayOutputStream();
             shorts(place, 0, 0, port);
-            name(place, HOST);
+            name(place, host);
             record(out, instance, SRV, true, place);
             ByteArrayOutputStream nothing = new ByteArrayOutputStream();
             nothing.write(0);
             record(out, instance, TXT, true, nothing);
         }
-        ByteArrayOutputStream host = new ByteArrayOutputStream();
-        host.writeBytes(address);
-        record(out, HOST, AAAA, true, host);
+        ByteArrayOutputStream place = new ByteArrayOutputStream();
+        place.writeBytes(address);
+        record(out, host, AAAA, true, place);
         return out.toByteArray();
     }
 

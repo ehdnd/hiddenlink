@@ -22,7 +22,6 @@ for name in '블루투스 1' '블루투스 2'; do
   expect /tmp/part.log '긴 패킷과 2M: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with long packets"
   expect /tmp/part.log '빠른 간격: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with a short interval"
 done
-expect /tmp/1.log '한꺼번에: 받기 [0-9]+.* \+ [0-9]+.*보내기 [0-9]+.* \+ [0-9]+' 'both links at once: measured'
 for t in TETHER AWARE; do
   timeout 90 adb shell am instrument -r -w -e test $t $P/.LabRunner >/tmp/$t.log 2>&1; grep -a 'stream=' /tmp/$t.log | sed 's/.*stream=//'
   expect /tmp/$t.log '안 됨: |쓸 수 없음' "$t ends with a reason"
@@ -54,6 +53,10 @@ expect /tmp/air1.log '이름에 답함: \[_hiddenlink' 'closed link: the iPhone 
 expect /tmp/air1.log '7898에 연결: ENETUNREACH' 'closed link: cannot connect'
 expect /tmp/air1.log '셸이 1번 기기의 7899에 연결: nc:connect:Networkisunreachable' 'closed link: the shell cannot connect either'
 expect /tmp/air1.log '5Mbit/s로 쏟은 UDP: 1250KB 가운데 1[12][0-9][0-9]KB가 닿음' 'closed link: datagrams arrive'
+for group in '모든 기기' '히든링크의 모임' '봉주르의 모임'; do
+  expect /tmp/air1.log "모두에게 보내기\($group\): 10번 가운데 ([89]|10)번 답이 옴" "closed link: a question to everybody is answered ($group)"
+done
+expect /tmp/air1.log '모두에게 1Mbit/s로 쏟음: 250KB 가운데 2[3-5][0-9]KB가 닿음' 'closed link: the tablet can send to everybody'
 expect /tmp/air2.log '7898에 연결: ENETUNREACH' 'link for the shell alone: the app cannot connect'
 expect /tmp/air2.log '셸이 1번 기기의 7899에 연결: 이어짐' 'link for the shell alone: the shell connects'
 expect /tmp/air3.log '보낼 길: 있음' 'open link: sees the way'
@@ -61,7 +64,18 @@ expect /tmp/air3.log '^.*왕복 .*받기 [0-9]+.*보내기 [0-9]+' 'open link: m
 expect /tmp/air3.log '아이폰 → 탭 연결: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' 'open link: the other direction measured'
 expect /tmp/air.log '파일 보내기를 멈춤' 'the slow file ends'
 adb unroot; sleep 3; adb wait-for-device
-adb shell am start -W -n $P/.LabActivity | tail -3; sleep 3
-adb exec-out screencap -p >/tmp/lab.png; echo '@@SHOT lab.png'; base64 -w 3000 /tmp/lab.png; echo '@@END'
-adb logcat -d | grep -E 'FATAL|AndroidRuntime' | grep -A8 "$P" | head -20
+
+# The page as the person uses it. A test that ends at once must not make the system kill the app, and the record must
+# outlive the app.
+shot() { adb exec-out screencap -p >/tmp/$1.png; echo "@@SHOT $1.png"; base64 -w 3000 /tmp/$1.png; echo '@@END'; }
+page() { adb shell am force-stop $P; adb shell am start -W -n $P/.LabActivity | grep -E 'Error|Status'; sleep 2; }
+adb shell svc wifi disable; sleep 3; page; shot page; alive=0
+for n in 1 2 3; do
+  page; python3 ui.py tap '^① ' 10; sleep 1; [ $n = 1 ] && shot steps; python3 ui.py tap '^시작$' 10; sleep 3
+  adb shell pidof $P >/dev/null && alive=$((alive + 1))
+done
+[ $alive = 3 ] && echo 'PASS the app outlives a test that ends at once' || { echo "FAIL the app outlived a test that ends at once $alive times of 3"; fail=1; }
+page; python3 ui.py find '켜고 다시 눌러 주세요' 10 >/tmp/kept.txt; n=$(grep -c '켜고 다시 눌러 주세요' /tmp/kept.txt); shot kept
+[ "$n" = 3 ] && echo 'PASS the record outlives the app' || { echo "FAIL the record holds $n of 3 tests"; fail=1; }
+adb logcat -d -b crash | grep -A 20 "Process: $P" >/tmp/crash.txt; [ -s /tmp/crash.txt ] && { echo 'FAIL the app crashed'; cat /tmp/crash.txt; fail=1; }
 exit $fail

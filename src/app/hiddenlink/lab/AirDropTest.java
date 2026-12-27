@@ -1,5 +1,7 @@
 package app.hiddenlink.lab;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -62,12 +64,17 @@ final class AirDropTest {
     void run() throws IOException, InterruptedException {
         report.title("에어드롭 통로");
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+        String obstacle = obstacle(connectivity);
+        if (obstacle != null) {
+            throw new IOException(obstacle);
+        }
         NetworkLog networks = new NetworkLog(connectivity);
         WifiManager.MulticastLock multicast = context.getSystemService(WifiManager.class).createMulticastLock("lab");
         shell("service list | grep -iE 'mosey|awdl'; getprop | grep -iE 'mosey|awdl'; ip -6 rule");
         for (Network network : connectivity.getAllNetworks()) { // 콜백은 늦게 오므로 이미 있는 것은 먼저 적어 둔다.
             networks.onLinkPropertiesChanged(network, connectivity.getLinkProperties(network));
         }
+        report.add("시스템이 쓰는 네트워크: " + known);
         connectivity.registerNetworkCallback(new NetworkRequest.Builder().clearCapabilities().build(), networks);
         multicast.acquire();
         SlowFile.begin();
@@ -102,6 +109,21 @@ final class AirDropTest {
         }
     }
 
+    /** 시작하기 전에 고쳐야 하는 것. 없으면 null */
+    private String obstacle(ConnectivityManager connectivity) {
+        BluetoothAdapter bluetooth = context.getSystemService(BluetoothManager.class).getAdapter();
+        if (!context.getSystemService(WifiManager.class).isWifiEnabled() || bluetooth == null || !bluetooth.isEnabled()) {
+            return "탭의 Wi-Fi와 블루투스를 켜고 다시 눌러 주세요";
+        }
+        for (Network network : connectivity.getAllNetworks()) {
+            NetworkCapabilities can = connectivity.getNetworkCapabilities(network);
+            if (can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return "탭에서 히든링크나 다른 VPN의 연결을 끊고 다시 눌러 주세요";
+            }
+        }
+        return null;
+    }
+
     /** @param notYet 이것이 참인 동안은 시간을 세지 않는다. */
     private void watch(int seconds, BooleanSupplier notYet) throws InterruptedException {
         long end = 0;
@@ -127,11 +149,12 @@ final class AirDropTest {
                 continue;
             }
             now.add(name);
-            if (seen.putIfAbsent(name, System.nanoTime()) != null) {
+            if (seen.containsKey(name)) {
                 continue;
             }
-            report.add((System.nanoTime() - started < 1_000_000_000L ? "처음부터 있던 통로 " : "새 통로 ") + name + ": 한 번에 "
-                    + nif.getMTU() + "바이트, 여럿에게 보내기 " + nif.supportsMulticast());
+            String abilities = "한 번에 " + nif.getMTU() + "바이트, 여럿에게 보내기 " + nif.supportsMulticast(); // 그새 사라졌으면 예외가 난다.
+            seen.put(name, System.nanoTime());
+            report.add((System.nanoTime() - started < 1_000_000_000L ? "처음부터 있던 통로 " : "새 통로 ") + name + ": " + abilities);
             shell("ip -o link show dev " + name + "; ip -6 rule | grep -vE 'lookup (dummy0|wlan0|local|legacy_)'; ip -6 route show table all | grep -w " + name);
             LinkProbe probe = new LinkProbe(nif, own, report, shell);
             probes.put(name, probe);
@@ -139,12 +162,17 @@ final class AirDropTest {
         }
         for (String name : List.copyOf(seen.keySet())) {
             if (!now.contains(name)) {
-                report.add("사라진 통로 " + name + ", " + (System.nanoTime() - seen.remove(name)) / 1_000_000_000L + "초 동안 있었음");
+                boolean ordinary = known.contains(name); // 시험하는 사이에 탭이 와이파이에 붙었다.
+                report.add((ordinary ? "보통 네트워크여서 그만 봄 " : "사라진 통로 ") + name + ", "
+                        + (System.nanoTime() - seen.remove(name)) / 1_000_000_000L + "초 동안 있었음");
                 LinkProbe probe = probes.remove(name);
                 probe.close();
                 report.add(probe.summary());
-                gone++;
+                gone += ordinary ? 0 : 1;
             }
+        }
+        if (probes.values().stream().anyMatch(LinkProbe::hasPhone)) {
+            SlowFile.slow(); // 아이폰과 이어졌으니 파일이 천천히 가는 동안 통로를 붙들어 둔다.
         }
     }
 
@@ -177,6 +205,8 @@ final class AirDropTest {
                 try (socket; Meter meter = new Meter(socket.getInputStream(), socket.getOutputStream(), 64 * 1024, socket)) {
                     socket.setTcpNoDelay(true);
                     report.add("  아이폰 → 탭 연결: " + LinkProbe.alone(() -> meter.all(4_000)));
+                } catch (IOException e) {
+                    report.add("  아이폰 → 탭 연결을 재다 끊김: " + e.getMessage());
                 }
             });
         }
@@ -202,9 +232,10 @@ final class AirDropTest {
         }
     }
 
-    private static String place(Socket socket) {
-        return socket.getLocalAddress() instanceof Inet6Address address && address.getScopedInterface() != null
-                ? address.getScopedInterface().getName() : "이름 없는 곳";
+    /** 연결이 어느 통로로 들어왔는지. 와이파이로 들어온 것을 에어드롭으로 여기지 않으려면 알아야 한다. */
+    private static String place(Socket socket) throws SocketException {
+        NetworkInterface nif = NetworkInterface.getByInetAddress(socket.getLocalAddress());
+        return nif == null ? "이름 없는 곳" : nif.getName();
     }
 
     private void spawn(String name, Lab.Step work) {
@@ -237,8 +268,7 @@ final class AirDropTest {
             if (name == null || can == null) {
                 return;
             }
-            if (can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    || can.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            if (can.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) { // 에어드롭의 통로를 네트워크로 등록했다면 이것이 없다.
                 known.add(name);
             }
             if (told.add(name) && started > 0) {

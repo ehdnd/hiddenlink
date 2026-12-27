@@ -123,6 +123,42 @@ func flood(tablet string) {
 	fmt.Println("phone: poured", sent, "bytes, refused", refused)
 }
 
+// everyone counts what the tablet sends to multicast groups and answers the tablet alone, like LabShout.swift.
+func everyone(nif *net.Interface) {
+	c, err := net.ListenMulticastUDP("udp6", nif, &net.UDPAddr{IP: net.ParseIP("ff12::686c"), Port: 7899, Zone: nif.Name})
+	if err != nil {
+		fmt.Println("phone: everyone:", err)
+		return
+	}
+	defer c.Close()
+	c.SetReadBuffer(4 << 20)
+	var counts [3]uint32
+	buf := make([]byte, 2048)
+	for {
+		if _, err := net.InterfaceByIndex(nif.Index); err != nil {
+			return
+		}
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		n, from, err := c.ReadFromUDP(buf)
+		if err != nil {
+			continue
+		}
+		if n == 2 && (buf[0] == 'Q' || buf[0] == 'Z') {
+			answer := []byte{'A', buf[1]}
+			for _, count := range counts {
+				answer = binary.BigEndian.AppendUint32(answer, count)
+			}
+			c.WriteToUDP(answer, from)
+			if buf[0] == 'Z' {
+				fmt.Println("phone: starts over, had", counts)
+				counts = [3]uint32{}
+			}
+		} else if n > 2 && buf[0] >= 1 && buf[0] <= 3 {
+			counts[buf[0]-1] += uint32(n)
+		}
+	}
+}
+
 func main() {
 	name := os.Args[1]
 	go serve(7898)
@@ -152,6 +188,7 @@ func main() {
 			time.Sleep(time.Second)
 			continue
 		}
+		go everyone(nif)
 		entered, flooded, answers := false, false, 0
 		buf := make([]byte, 9000)
 		for {

@@ -30,6 +30,8 @@ final class LinkProbe extends Thread implements Closeable {
     private static final ReentrantLock MEASURING = new ReentrantLock();
     /** 연결을 재는 데 방해되지 않게, UDP를 쏟아 달라는 알림은 이만큼 지난 뒤에 낸다. */
     private static final long FLOOD_AFTER_MS = 12_000;
+    /** 아이폰이 이름에 답하지 않아도 이만큼 지나면 쏟아 달라고 한다. */
+    private static final long FLOOD_ANYWAY_MS = 25_000;
 
     private static final int CONNECT_MS = 5_000;
     private static final int MOST_PHONES = 4;
@@ -41,8 +43,12 @@ final class LinkProbe extends Thread implements Closeable {
     private final Shell shell;
     private final Map<Inet6Address, Set<String>> answers = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Set<String> talked = Collections.synchronizedSet(new TreeSet<>());
+    /** 아이폰은 이미 아는 이름이 다시 나타나면 들어오지 않으므로 통로마다 이름을 새로 짓는다. */
+    private final String id = Long.toString(System.currentTimeMillis() / 100 % 1_000_000);
     private volatile boolean closed;
     private volatile String speed;
+    private volatile long phoneSince; // 아이폰 앱이 처음 답한 때, 답이 없으면 0
+    private int packets; // 이 통로에서 남에게서 들은 봉주르 꾸러미
 
     LinkProbe(NetworkInterface nif, Inet6Address own, Report report, Shell shell) {
         super("probe " + nif.getName());
@@ -63,7 +69,7 @@ final class LinkProbe extends Thread implements Closeable {
     }
 
     String summary() {
-        return "통로 " + nif.getName() + " 정리: 아이폰 " + answers.size() + "대가 이름에 답함, 말을 건 결과 "
+        return "통로 " + nif.getName() + " 정리: 들은 꾸러미 " + packets + "개, 아이폰 " + answers.size() + "대가 이름에 답함, 말을 건 결과 "
                 + (talked.isEmpty() ? "없음" : String.join(" / ", talked)) + (speed == null ? "" : ", " + speed);
     }
 
@@ -75,8 +81,8 @@ final class LinkProbe extends Thread implements Closeable {
             shared.joinGroup(group, nif);
             byte[] question = Mdns.question(false, Mdns.PHONE, Mdns.AIRDROP);
             byte[] direct = Mdns.question(true, Mdns.PHONE, Mdns.AIRDROP);
-            byte[] hello = Mdns.announcement(own.getAddress(), AirDropTest.PORT, Mdns.TABLET_TCP);
-            byte[] helloFlood = Mdns.announcement(own.getAddress(), AirDropTest.PORT, Mdns.TABLET_TCP, Mdns.TABLET_UDP);
+            byte[] hello = Mdns.announcement(id, own.getAddress(), AirDropTest.PORT, Mdns.TABLET_TCP);
+            byte[] helloFlood = Mdns.announcement(id, own.getAddress(), AirDropTest.PORT, Mdns.TABLET_TCP, Mdns.TABLET_UDP);
             String way = null;
             boolean flood = false;
             long start = System.nanoTime();
@@ -88,7 +94,8 @@ final class LinkProbe extends Thread implements Closeable {
                 }
                 try {
                     (round % 2 == 0 ? shared : mine).send(new DatagramPacket(round % 2 == 0 ? question : direct, question.length, group));
-                    flood |= System.nanoTime() - start > FLOOD_AFTER_MS * 1_000_000 && !MEASURING.isLocked();
+                    long passed = (System.nanoTime() - (phoneSince == 0 ? start : phoneSince)) / 1_000_000;
+                    flood |= passed > (phoneSince == 0 ? FLOOD_ANYWAY_MS : FLOOD_AFTER_MS) && !MEASURING.isLocked();
                     byte[] announcement = flood ? helloFlood : hello;
                     shared.send(new DatagramPacket(announcement, announcement.length, group));
                 } catch (IOException e) {
@@ -124,6 +131,7 @@ final class LinkProbe extends Thread implements Closeable {
             }
             if (packet.getAddress() instanceof Inet6Address from && from.isLinkLocalAddress() && !from.equals(own)
                     && from.getScopeId() == nif.getIndex()) {
+                packets++;
                 heard(from, packet);
             }
         }
@@ -144,6 +152,9 @@ final class LinkProbe extends Thread implements Closeable {
         }
         if (services.isEmpty()) {
             return;
+        }
+        if (phoneSince == 0 && services.contains(Mdns.PHONE)) {
+            phoneSince = System.nanoTime();
         }
         Set<String> known = answers.get(from);
         if (known == null && answers.size() < MOST_PHONES) {
@@ -175,8 +186,9 @@ final class LinkProbe extends Thread implements Closeable {
                     report.add("  " + number + "번 기기와 이야기하다 끊김: " + e.getMessage());
                 }
             }
-            if (round == 0 && shell != null) {
+            if (round == 0) {
                 asShell(phone, number);
+                shout();
             }
             pause(5_000);
         }
@@ -225,8 +237,23 @@ final class LinkProbe extends Thread implements Closeable {
         }
     }
 
+    /** 아이폰 하나에게 보낼 수 없을 때 쓸 다른 길. */
+    private void shout() {
+        MEASURING.lock();
+        try {
+            new Shout(nif, report).run();
+        } catch (IOException | InterruptedException e) {
+            report.add("  모두에게 보내지 못함: " + e.getMessage());
+        } finally {
+            MEASURING.unlock();
+        }
+    }
+
     /** 앱에는 막혀 있어도 셸에는 열려 있을 수 있다. */
     private void asShell(Inet6Address phone, int number) {
+        if (shell == null) {
+            return;
+        }
         String address = phone.getHostAddress();
         int zone = address.indexOf('%');
         String target = (zone < 0 ? address : address.substring(0, zone)) + "%" + nif.getName();

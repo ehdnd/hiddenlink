@@ -36,41 +36,62 @@ final class Meter implements Closeable {
 
     /** 왕복 시간, 받기, 보내기를 차례로 재서 한 줄로 돌려준다. */
     String all(long targetMs) throws IOException {
-        return roundTrips(12) + ", 받기 " + speed(downloadRate(targetMs)) + ", 보내기 " + speed(uploadRate(targetMs));
+        return roundTrips(12) + ", 받기 " + speed(watched(() -> rate(this::download, targetMs)))
+                + ", 보내기 " + speed(watched(() -> rate(this::upload, targetMs)));
     }
 
     String roundTrips(int count) throws IOException {
         double[] times = new double[count];
-        try (Closeable ignored = watchdog.watch()) {
-            for (int i = 0; i < count; i++) {
-                long start = System.nanoTime();
-                out.write(new byte[] {'E', (byte) i});
-                out.flush();
-                if (read() != (i & 0xff)) {
-                    throw new IOException("왕복 시험의 답이 다름");
-                }
-                times[i] = (System.nanoTime() - start) / 1e6;
-            }
+        for (int i = 0; i < count; i++) {
+            byte id = (byte) i;
+            times[i] = watched(() -> roundTrip(id));
         }
         Arrays.sort(times);
         return String.format(Locale.ROOT, "왕복 %.0fms(%.0f~%.0f)", times[count / 2], times[0], times[count - 1]);
     }
 
-    /** 이 시간쯤 걸릴 만큼을 받아 본다. 초당 바이트를 돌려준다. */
-    double downloadRate(long targetMs) throws IOException {
-        try (Closeable ignored = watchdog.watch()) {
-            return download(size(download(FIRST), targetMs));
+    private double roundTrip(byte id) throws IOException {
+        long start = System.nanoTime();
+        out.write(new byte[] {'E', id});
+        out.flush();
+        if (read() != (id & 0xff)) {
+            throw new IOException("왕복 시험의 답이 다름");
         }
+        return (System.nanoTime() - start) / 1e6;
     }
 
-    double uploadRate(long targetMs) throws IOException {
-        try (Closeable ignored = watchdog.watch()) {
-            return upload(size(upload(FIRST), targetMs));
-        }
+    private interface Transfer {
+        double run(int size) throws IOException;
     }
 
-    private static int size(double bytesPerSecond, long targetMs) {
-        return (int) Math.max(FIRST, Math.min(MOST, bytesPerSecond * targetMs / 1000));
+    /**
+     * 이 시간의 절반은 걸릴 때까지 양을 늘려 가며 옮겨 본다. 왕복 시간이 길면 적은 양으로는 기다리는 시간만 재게 된다. 초당
+     * 바이트를 돌려준다.
+     */
+    private double rate(Transfer transfer, long targetMs) throws IOException {
+        int size = FIRST;
+        double rate = transfer.run(size);
+        while (size < MOST && size / rate * 1000 < targetMs / 2.0) {
+            size = (int) Math.min(MOST, Math.max(size * 2L, rate * targetMs / 1000));
+            rate = transfer.run(size);
+        }
+        return rate;
+    }
+
+    private interface Work {
+        double run() throws IOException;
+    }
+
+    private double watched(Work work) throws IOException {
+        watchdog.feed();
+        try {
+            return work.run();
+        } catch (IOException e) {
+            throw watchdog.timedOut
+                    ? new IOException(STALL_MS / 1000 + "초 동안 아무것도 오가지 않아 이 앱이 통로를 닫음", e) : e;
+        } finally {
+            watchdog.rest();
+        }
     }
 
     private double download(int size) throws IOException {
@@ -145,9 +166,9 @@ final class Meter implements Closeable {
     private static final class Watchdog extends Thread implements Closeable {
         private final long limitMs;
         private final Closeable link;
-        private volatile long fed;
-        private volatile boolean watching;
+        private volatile long fed; // 0이면 재는 중이 아니다.
         private volatile boolean over;
+        private volatile boolean timedOut;
 
         Watchdog(long limitMs, Closeable link) {
             super("watchdog");
@@ -157,15 +178,12 @@ final class Meter implements Closeable {
             start();
         }
 
-        /** 돌려준 것을 닫을 때까지 지켜본다. */
-        Closeable watch() {
-            feed();
-            watching = true;
-            return () -> watching = false;
-        }
-
         void feed() {
             fed = System.nanoTime();
+        }
+
+        void rest() {
+            fed = 0;
         }
 
         @Override
@@ -178,8 +196,10 @@ final class Meter implements Closeable {
         public void run() {
             while (!over) {
                 try {
-                    if (watching && System.nanoTime() - fed > limitMs * 1_000_000) {
+                    long last = fed;
+                    if (last != 0 && System.nanoTime() - last > limitMs * 1_000_000) {
                         over = true;
+                        timedOut = true;
                         link.close();
                     }
                     Thread.sleep(500);

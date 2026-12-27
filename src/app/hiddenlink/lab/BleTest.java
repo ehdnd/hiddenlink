@@ -26,16 +26,11 @@ import android.os.ParcelUuid;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-/** 짝짓기 없는 블루투스 통로를 두 방법으로, 그리고 둘을 함께 열어 재 본다. */
+/** 짝짓기 없는 블루투스 통로를 두 방법으로 열어 재 본다. */
 @SuppressLint("MissingPermission") // 시험을 시작하기 전에 받는다.
 final class BleTest {
     /** 아이폰 앱의 LabBluetooth와 맞춘 값. */
@@ -58,8 +53,10 @@ final class BleTest {
         adapter = manager.getAdapter();
     }
 
-    boolean isReady() {
-        return adapter != null && adapter.isEnabled();
+    void checkIsOn() throws IOException {
+        if (adapter == null || !adapter.isEnabled()) {
+            throw new IOException("탭의 블루투스를 켜고 다시 눌러 주세요");
+        }
     }
 
     /** 1. 탭이 알리고 아이폰이 연결한다. */
@@ -86,6 +83,7 @@ final class BleTest {
     /** 2. 아이폰이 알리고 탭이 연결한다. */
     void phoneAdvertises() throws IOException, InterruptedException {
         report.title("블루투스 2: 아이폰이 알리고 탭이 연결");
+        Thread.sleep(3_000); // 앞 시험의 무선 연결이 남아 있으면 그것을 다시 쓰게 된다.
         BluetoothDevice phone = findPhone();
         try (Gatt gatt = new Gatt(context, phone, report)) {
             gatt.waitUntilConnected();
@@ -104,43 +102,6 @@ final class BleTest {
                     }
                 }
             }
-        }
-    }
-
-    /** 3. 두 통로를 함께 쓰면 합이 더 빨라지는지 본다. */
-    void both() throws IOException, InterruptedException {
-        report.title("블루투스 1과 2를 한꺼번에");
-        try (BluetoothServerSocket server = adapter.listenUsingInsecureL2capChannel();
-             BluetoothSocket first = waitForPhone(server); Meter one = open(first)) {
-            BluetoothDevice phone = findPhone();
-            report.add("  시스템이 보기에 " + (phone.equals(first.getRemoteDevice()) ? "같은 기기" : "다른 기기"));
-            try (Gatt gatt = new Gatt(context, phone, report)) {
-                gatt.waitUntilConnected();
-                int psm = gatt.readPsm(PHONE_SERVICE, PSM);
-                try (BluetoothSocket second = phone.createInsecureL2capChannel(psm)) {
-                    second.connect();
-                    try (Meter two = open(second)) {
-                        gatt.askLongPackets();
-                        gatt.askFastRadio();
-                        gatt.askShortInterval();
-                        report.add("한꺼번에: 받기 " + sum(() -> one.downloadRate(MEASURE_MS), () -> two.downloadRate(MEASURE_MS))
-                                + ", 보내기 " + sum(() -> one.uploadRate(MEASURE_MS), () -> two.uploadRate(MEASURE_MS)));
-                    }
-                }
-            }
-        }
-    }
-
-    private static String sum(Callable<Double> one, Callable<Double> two) throws IOException, InterruptedException {
-        ExecutorService workers = Executors.newFixedThreadPool(2);
-        try {
-            Future<Double> first = workers.submit(one);
-            Future<Double> second = workers.submit(two);
-            return Meter.speed(first.get()) + " + " + Meter.speed(second.get());
-        } catch (ExecutionException e) {
-            throw new IOException(e.getCause().getMessage(), e.getCause());
-        } finally {
-            workers.shutdownNow();
         }
     }
 
@@ -177,7 +138,8 @@ final class BleTest {
 
     private Meter open(BluetoothSocket socket) throws IOException {
         int unit = socket.getMaxTransmitPacketSize();
-        report.add("  통로 열림, 한 번에 보내기 " + unit + " 받기 " + socket.getMaxReceivePacketSize());
+        report.add("  통로 열림, 한 번에 보내기 " + unit + " 받기 " + socket.getMaxReceivePacketSize()
+                + (socket.getRemoteDevice().getBondState() == BluetoothDevice.BOND_NONE ? ", 짝짓기 없음" : ", 짝지은 기기"));
         return new Meter(socket.getInputStream(), socket.getOutputStream(), Math.max(20, Math.min(unit, 65_535)), socket);
     }
 

@@ -1,37 +1,66 @@
 package app.hiddenlink.lab;
 
-import android.os.SystemClock;
 import android.util.Log;
 
-import java.util.Locale;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
 
 /** 시험 기록. 어느 스레드에서나 적을 수 있다. */
 final class Report {
+    /** 아이폰의 기록과 맞춰 볼 수 있게 시각을 적는다. */
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.S");
+
     private final StringBuilder text = new StringBuilder();
-    private final long started = SystemClock.elapsedRealtime();
+    private Path file;
     private volatile Consumer<String> listener = line -> { };
 
     void listen(Consumer<String> newListener) {
         listener = newListener;
     }
 
+    /** 앱이 죽어도 남도록 파일에도 적는다. 전에 적어 둔 것이 있으면 이어서 쓴다. */
+    void keepIn(Path path) throws IOException {
+        synchronized (text) {
+            if (Files.exists(path)) {
+                text.append(Files.readString(path));
+            }
+            file = path;
+        }
+    }
+
     /** 이 기록은 사람이 복사해 남에게 보내므로 기기를 알아볼 수 있는 주소는 지운다. */
     void add(String text) {
         String line = hide(text);
-        long ms = SystemClock.elapsedRealtime() - started;
-        String entry = String.format(Locale.ROOT, "%02d:%02d.%d %s", ms / 60_000, ms / 1000 % 60, ms / 100 % 10, line);
+        String entry = LocalTime.now().format(CLOCK) + " " + line;
         synchronized (this.text) {
             this.text.append(entry).append('\n');
+            save(entry + "\n");
         }
         Log.i("HiddenLinkLab", line);
         listener.accept(entry);
     }
 
+    private void save(String entry) {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.writeString(file, entry, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            Log.w("HiddenLinkLab", "기록을 파일에 적지 못함", e);
+        }
+    }
+
     static String hide(String text) {
         return text.replaceAll("\\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\\b", "(주소)")
                 .replaceAll("\\bfe80:[0-9a-fA-F:]*[1-9a-fA-F][0-9a-fA-F:]*", "fe80:(주소)")
-                .replaceAll("\\b[23][0-9a-fA-F]{3}:[0-9a-fA-F:]+", "(주소)");
+                .replaceAll("\\b[23][0-9a-fA-F]{3}:[0-9a-fA-F:]+", "(주소)")
+                .replaceAll("SSID: \"[^\"]*\"", "SSID: (이름)");
     }
 
     boolean isEmpty() {

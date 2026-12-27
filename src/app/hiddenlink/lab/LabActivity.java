@@ -16,6 +16,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -41,6 +42,9 @@ public final class LabActivity extends Activity {
         page.setFitsSystemWindows(true);
         page.addView(text(getString(R.string.intro), 16));
         for (Lab.Test test : Lab.Test.values()) {
+            if (test.title == 0) {
+                continue;
+            }
             Button button = new Button(this);
             button.setText(test.title);
             button.setAllCaps(false);
@@ -58,7 +62,12 @@ public final class LabActivity extends Activity {
             Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
         });
         page.addView(copy);
-        log = text("", 13);
+        try {
+            report.keepIn(getFilesDir().toPath().resolve("report.txt"));
+        } catch (IOException e) {
+            report.add("전 기록을 읽지 못함: " + e.getMessage());
+        }
+        log = text(report.toString(), 13);
         log.setTypeface(Typeface.MONOSPACE);
         log.setTextIsSelectable(true);
         page.addView(log);

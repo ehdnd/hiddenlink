@@ -45,6 +45,10 @@ public final class SlowFile extends ContentProvider {
         hurry = true;
     }
 
+    static void slow() {
+        hurry = false;
+    }
+
     /** 읽던 쪽에는 오류를 준다. 그러면 보내기가 실패로 끝난다. */
     static void end() {
         open = false;
@@ -84,6 +88,9 @@ public final class SlowFile extends ContentProvider {
                                 throw new ErrnoException("read", OsConstants.EIO);
                             }
                             int count = (int) Math.min(size, SIZE - offset);
+                            for (int i = 0; i < count; i++) {
+                                data[i] = noise(offset + i);
+                            }
                             read.addAndGet(count);
                             return count;
                         }
@@ -97,6 +104,13 @@ public final class SlowFile extends ContentProvider {
             thread.quitSafely();
             throw new FileNotFoundException(e.getMessage());
         }
+    }
+
+    /** 압축되지 않는 내용. 압축해서 보내면 파일이 한순간에 지나가 통로가 바로 닫힌다. 다시 읽어도 같은 값이 나온다. */
+    private static byte noise(long index) {
+        long x = (index >>> 3) * 0x9E3779B97F4A7C15L;
+        x = (x ^ x >>> 32) * 0xD6E8FEB86659FD93L;
+        return (byte) ((x ^ x >>> 32) >>> 8 * (index & 7));
     }
 
     @Override

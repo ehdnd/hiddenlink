@@ -25,6 +25,7 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
 
     private final Report report;
     private final LinkedBlockingQueue<Answer> answers = new LinkedBlockingQueue<>();
+    private final long started = System.nanoTime();
     private final BluetoothGatt gatt;
 
     Gatt(Context context, BluetoothDevice device, Report report) throws IOException {
@@ -73,6 +74,7 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
     }
 
     void askShortInterval() throws InterruptedException {
+        answers.removeIf(answer -> answer.kind.equals("간격"));
         boolean asked = gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
         showInterval("빠른 간격 요청 " + asked);
     }
@@ -80,6 +82,7 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
     /** 공개되지 않은 함수라 막혀 있을 수 있다. 단위는 1.25ms와 10ms이다. */
     boolean askInterval(int interval, int timeout) throws InterruptedException {
         String name = String.format(Locale.ROOT, "간격 %.2fms 요청", interval * 1.25);
+        answers.removeIf(answer -> answer.kind.equals("간격"));
         try {
             Object asked = BluetoothGatt.class.getMethod("requestLeConnectionUpdate", int.class, int.class, int.class,
                     int.class, int.class, int.class).invoke(gatt, interval, interval, 0, timeout, 0, 0);
@@ -92,8 +95,10 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
     }
 
     private void showInterval(String asked) throws InterruptedException {
-        Answer interval = await("간격", 6);
-        report.add("  " + asked + ": " + (interval == null ? "6초 동안 바뀌지 않음" : interval.value + ", 상태 " + interval.status));
+        report.add("  " + asked);
+        if (await("간격", 6) == null) {
+            report.add("  6초 동안 바뀌지 않음");
+        }
     }
 
     /** 앞서 온 다른 답은 버린다. */
@@ -115,7 +120,7 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
     public void close() {
         gatt.disconnect();
         try {
-            await("연결", 3);
+            await("연결", 5);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -124,7 +129,9 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
 
     @Override
     public void onConnectionStateChange(BluetoothGatt g, int status, int state) {
-        report.add("  GATT " + (state == BluetoothProfile.STATE_CONNECTED ? "연결됨" : "끊김") + ", 상태 " + status);
+        // 앞 시험의 무선 연결이 남아 있어 그것에 얹혔으면 거의 바로 연결된다.
+        report.add("  GATT " + (state == BluetoothProfile.STATE_CONNECTED ? "연결됨" : "끊김") + ", 상태 " + status
+                + ", " + (System.nanoTime() - started) / 1_000_000 + "ms 만에");
         answers.add(new Answer("연결", status, state == BluetoothProfile.STATE_CONNECTED));
     }
 
@@ -157,7 +164,8 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
     /** 공개되지 않은 콜백이지만 시스템은 연결 간격이 바뀔 때마다 부른다. 그래서 Override를 붙일 수 없다. */
     @SuppressWarnings("unused")
     public void onConnectionUpdated(BluetoothGatt g, int interval, int latency, int timeout, int status) {
-        answers.add(new Answer("간격", status,
-                String.format(Locale.ROOT, "%.2fms, 건너뛰기 %d, 제한 %dms", interval * 1.25, latency, timeout * 10)));
+        report.add(String.format(Locale.ROOT, "  연결 간격이 바뀜: %.2fms, 건너뛰기 %d, 제한 %dms, 상태 %d",
+                interval * 1.25, latency, timeout * 10, status));
+        answers.add(new Answer("간격", status, interval));
     }
 }
