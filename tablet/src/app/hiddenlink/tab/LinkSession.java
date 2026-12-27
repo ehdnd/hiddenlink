@@ -43,6 +43,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN. {@link #clearWifiLabel} 참고. */
     private ParcelFileDescriptor emptyVpn;
     private boolean searching; // Wi-Fi가 처음으로 켜진 뒤부터 true
+    private boolean used; // 그 Wi-Fi에 처음으로 주소가 붙은 뒤부터 true
     private int pollsWithoutAddress;
     private Engine engine; // 다시 실행하기를 기다리는 동안에는 null
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
@@ -90,9 +91,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         closeVpn(tun); // 엔진까지 끝나면 VPN이 닫힌다.
     }
 
-    /** 켜지 못하고 끝난 것이 아니라 한 번이라도 아이폰을 찾기 시작했는가. */
+    /** 숨김 Wi-Fi를 켜지 못하고 끝난 것이 아니라 한 번이라도 쓸 수 있었는가. */
     boolean wasUsed() {
-        return searching;
+        return used;
     }
 
     boolean usesSameWifi(LinkSettings other) {
@@ -202,10 +203,15 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private void pollNetworks() {
         try {
             List<Net> nets = TabNetworks.find(connectivity);
+            used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
+                boolean turnedOn = status.nets().isEmpty();
                 show(status.withNets(nets));
                 if (engineReady) {
                     engine.send(EngineProtocol.nets(nets));
+                }
+                if (turnedOn && status.wifi() == LinkStatus.Wifi.EXTERNAL && sharesInterface()) {
+                    clearWifiLabel(); // 앱이 켠 숨김 Wi-Fi는 켜지는 순간 onWifiStarted에서 했다.
                 }
             }
         } catch (SocketException e) {

@@ -45,6 +45,11 @@ record LinkStatus(Wifi wifi, List<Net> nets, OtherWifi otherWifi, PhoneState pho
                 SpeedMeter.Speed.ZERO, problem);
     }
 
+    /** 멈춰 있는 동안 멈춘 이유만 바꾼다. null이면 이유를 지운다. */
+    LinkStatus withProblem(Problem newProblem) {
+        return new LinkStatus(wifi, nets, otherWifi, phone, vpn, speed, newProblem);
+    }
+
     LinkStatus withWifi(Wifi newWifi) {
         return new LinkStatus(newWifi, nets, otherWifi, phone, vpn, speed, problem);
     }

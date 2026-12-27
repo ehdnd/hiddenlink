@@ -71,6 +71,16 @@ public class LinkStatusTest {
     }
 
     @Test
+    public void anotherReasonForStoppingKeepsTheWifiNotice() {
+        LinkStatus ended = LinkStatus.STOPPED.withOtherWifi(OtherWifi.LEFT_ON);
+        LinkStatus refused = ended.withProblem(Problem.VPN_NEEDS_CONSENT);
+        assertEquals(Headline.FAILED, refused.headline());
+        assertEquals(LinkStatus.stoppedBy(Problem.VPN_NEEDS_CONSENT),
+                refused.withOtherWifi(OtherWifi.NONE));
+        assertEquals(ended, refused.withProblem(null));
+    }
+
+    @Test
     public void lookingForThePhone() {
         assertShows(found(PhoneState.Kind.IDLE, false), Headline.SEARCHING,
                 Step.DONE, Step.WORKING, Step.OFF);

@@ -162,7 +162,10 @@ public final class PermissionService extends Service {
         }
     }
 
-    /** 권한을 받는 도중에 앱이 강제로 끝나서, 이 앱이 켠 무선 디버깅이 켜진 채 남아 있으면 끈다. */
+    /**
+     * 권한을 받는 도중에 앱이 강제로 끝나서, 이 앱이 켠 무선 디버깅이 켜진 채 남아 있으면 끈다. 그사이 꺼진 것을 사용자가
+     * 다시 켰더라도 알 수 없어 한 번은 끄는데, 켜진 채 잊히는 것보다 낫다.
+     */
     static void turnOffLeftDebugging(Context context) {
         if (running == null) { // 아니면 지금 쓰고 있고, 다 쓰면 스스로 끈다.
             turnOffOwnDebugging(context);
@@ -191,7 +194,8 @@ public final class PermissionService extends Service {
             keepPairing(context);
             context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
             if (StatusHub.current().problem() == Problem.WIFI_NEEDS_SYSTEM_PERMISSION) {
-                StatusHub.publish(LinkStatus.STOPPED); // 첫 화면에 남아 있던 멈춘 이유가 사라졌다.
+                // 첫 화면에 남아 있던 멈춘 이유가 사라졌다.
+                StatusHub.publish(StatusHub.current().withProblem(null));
             }
             boolean leftIphone = byApp && leaveIphoneHotspot(context);
             // 설정 앱이나 PC 앞에 있는 사용자를 이 앱으로 데려온다. 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.

@@ -24,17 +24,25 @@ def nodes():
 
 
 def find(pattern, seconds):
-    """보이지 않으면 조금씩 내려 가며 찾는다."""
+    """보이지 않으면 조금씩 내려 가며 찾고, 끝까지 내려갔으면 도로 올라가며 찾는다."""
     width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
     deadline = time.monotonic() + seconds
+    x, start, end = width // 2, height * 7 // 10, height * 4 // 10
+    before = None
     while True:
-        for label, box in nodes():
+        shown = list(nodes())
+        for label, box in shown:
             if re.search(pattern, label):
                 return label, box
         if time.monotonic() > deadline:
             return None
-        middle = str(width // 2)
-        adb("shell", "input", "swipe", middle, str(height * 7 // 10), middle, str(height * 4 // 10), "300")
+        if before is None:  # 화면이 넘어가는 중이었을 수 있으니 한 번은 그대로 두고 다시 본다
+            before = []
+        else:
+            if shown == before:
+                start, end = end, start
+            before = shown
+            adb("shell", "input", "swipe", *map(str, (x, start, x, end)), "300")
         time.sleep(0.7)
 
 
