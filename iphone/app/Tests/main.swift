@@ -301,6 +301,16 @@ func testStatusText() {
     expect(status.speedText, "받기 3.4MB/초, 보내기 1.2KB/초")
 }
 
+func testLabResponder() {
+    var responder = LabResponder()
+    let order = text("J") + bytes(0, 0, 0, 4) + text("{\"a\"") + text("E") + bytes(9) + text("J") + bytes(0, 0, 0, 0)
+    for byte in order { responder.feed(Data([byte])) }  // 한 바이트씩 와도 같다.
+    expect(responder.orders, [Data(text("{\"a\"")), Data()])
+    responder.reply(Data(text("{}")))
+    expect(responder.next(atMost: 100), Data(bytes(9) + text("J") + bytes(0, 0, 0, 2) + text("{}")))
+    expect(responder.isBroken, false)
+}
+
 func testSilence() {
     let wav = Silence.wav
     let header = join(text("RIFF"), bytes(0xa4, 0x3e, 0, 0), text("WAVE"),
@@ -319,6 +329,7 @@ testPairingCode()
 testTraffic()
 testLaunchOptions()
 testStatusText()
+testLabResponder()
 testSilence()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)
