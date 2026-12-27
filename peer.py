@@ -1,5 +1,5 @@
 """Plays the iPhone: opens an L2CAP channel with the probe app in either role.
-usage: peer.py <transport> central|peripheral"""
+usage: peer.py <transport> central|peripheral [--no-phy] [--pace KBIT/S] [--sdu BYTES]"""
 import asyncio, sys, time
 from bumble import hci
 from bumble.core import AdvertisingData, UUID
@@ -13,6 +13,8 @@ PSM = UUID('7a1c0002-5d2b-4e0a-9c57-3f4b8b2d9e10')
 TOTAL = 256 * 1024
 SPEC = dict(mtu=2048, mps=1004, max_credits=64)
 
+def option(name): return int(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else 0
+
 def say(*a): print(f'{time.strftime("%H:%M:%S")} peer:', *a, flush=True)
 
 async def measure(channel):
@@ -24,8 +26,12 @@ async def measure(channel):
     channel.sink = sink
     data = bytes((i * 31) & 255 for i in range(TOTAL))
     start = time.monotonic()
-    for i in range(0, TOTAL, channel.peer_mtu):
-        channel.write(data[i:i + channel.peer_mtu])
+    pace, sdu = option('--pace'), option('--sdu') or channel.peer_mtu
+    for i in range(0, TOTAL, sdu):
+        channel.write(data[i:i + sdu])
+        if pace:  # a real radio never delivers faster than about 1400 kbit/s
+            wait = start + (i + sdu) * 8 / pace / 1000 - time.monotonic()
+            if wait > 0: await asyncio.sleep(wait)
     await channel.drain()
     say('sent all', round(time.monotonic() - start, 2), 's')
     await asyncio.wait_for(done.wait(), 120)
