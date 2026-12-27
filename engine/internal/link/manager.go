@@ -21,6 +21,8 @@ const (
 	learnInterval    = 60 * time.Second // between attempts to get UDP or pipelining to work
 	doubtInterval    = 10 * time.Second // between UDP probes that traffic asks for
 
+	busyUplink = 16 << 10 // so many bytes go up during a probe when it had to wait behind them
+
 	graceTime = 60 * time.Second // until the connections through a lost server are given up
 )
 
@@ -390,7 +392,7 @@ func (m *Manager) probe(ctx context.Context, in input, s *session) error {
 	if err := m.login(ctx, s); err != nil {
 		return err
 	}
-	if s.online && m.Uploaded() != uploaded {
+	if s.online && !errors.Is(err, socks.NetworkUnreachable) && m.Uploaded()-uploaded >= busyUplink {
 		return nil // a long upload fills a weak uplink, and the probe waits behind it
 	}
 	s.online = false
