@@ -63,7 +63,8 @@ async def main():
         device = Device.with_hci('iPhone', hci.Address('F0:F1:F2:F3:F4:F5'), t.source, t.sink)
         device.le_enabled = True
         tasks = set()
-        def start(channel, name): tasks.add(asyncio.ensure_future(Responder(channel, name).run()))
+        def start(channel, name):
+            responder = Responder(channel, name); tasks.add(asyncio.ensure_future(responder.run())); return responder
         server = device.create_l2cap_server(LeCreditBasedChannelSpec(**SPEC), lambda c: start(c, '2'))
         device.add_service(Service(PHONE, [Characteristic(PSM, Characteristic.Properties.READ, Characteristic.READABLE, server.psm.to_bytes(2, 'little'))]))
         await device.power_on()
@@ -89,8 +90,10 @@ async def main():
                 c = [c for x in peer.services if x.uuid == TABLET for c in x.characteristics if c.uuid == PSM][0]
                 psm = int.from_bytes(await c.read_value(), 'little')
                 channel = await connection.create_l2cap_channel(LeCreditBasedChannelSpec(psm=psm, **SPEC))
-                start(channel, '1')
-                await gone.wait(); say('1 disconnected')
+                responder = start(channel, '1')
+                await asyncio.wait([asyncio.ensure_future(responder.closed.wait()), asyncio.ensure_future(gone.wait())], return_when=asyncio.FIRST_COMPLETED)
+                say('1 disconnected by', 'the tablet' if gone.is_set() else 'the iPhone')
+                if not gone.is_set(): await connection.disconnect()
             except Exception as e: say('1 failed', repr(e))
 
 asyncio.run(main())
