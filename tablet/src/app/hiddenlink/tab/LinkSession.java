@@ -247,7 +247,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                     .addDisallowedApplication(service.getPackageName())
                     // 정하지 않으면 시스템은 그때 붙어 있는 일반 Wi-Fi를 이 VPN의 바깥으로 보고, VPN으로 쓴 양을
                     // Wi-Fi 사용량에 넣는다. declareVpn이 나중에 바꿔도 VPN에 붙은 Wi-Fi 표시는 남는다.
-                    .setUnderlyingNetworks(new Network[0])
                     .establish();
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             Log.e(TAG, "VPN을 열지 못함", e);
