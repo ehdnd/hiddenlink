@@ -1,0 +1,190 @@
+package app.hiddenlink.tab;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.provider.Settings;
+
+/**
+ * 화면을 닫아도 연결을 유지하는 서비스.
+ * 명령은 메인 스레드로 들어오고, 실제 일은 LINK 스레드 하나에서 차례로 하므로 서로 겹치지 않는다.
+ */
+public final class LinkService extends VpnService {
+    private static final String ACTION_START = "app.hiddenlink.tab.START";
+    private static final String ACTION_STOP = "app.hiddenlink.tab.STOP";
+    private static final String CHANNEL = "link";
+    private static final String CHANNEL_OTHER_WIFI = "other_wifi";
+    private static final int NOTIFICATION_ID = 1;
+    static final int OTHER_WIFI_NOTIFICATION_ID = 4; // 2와 3은 PermissionService가 쓴다
+
+    /**
+     * 서비스가 끝나도 멈추지 않는다. 켜는 도중에 끊으면 Wi-Fi가 켜졌다는 시스템의 응답이 나중에 오는데,
+     * 그때 받아서 꺼야 한다.
+     */
+    private static final Handler LINK = startLinkThread();
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private LinkSession session; // LINK 스레드에서만 쓴다
+    private int lastStartId; // LINK 스레드에서만 쓴다
+
+    /** 저장된 설정으로 연결을 시작한다. 이미 돌고 있으면 바뀐 설정만 적용한다. */
+    static void start(Context context) {
+        context.startForegroundService(command(context, ACTION_START));
+    }
+
+    static void stop(Context context) {
+        context.startService(command(context, ACTION_STOP));
+    }
+
+    private static Intent command(Context context, String action) {
+        return new Intent(context, LinkService.class).setAction(action);
+    }
+
+    private static Handler startLinkThread() {
+        HandlerThread thread = new HandlerThread("link");
+        thread.start();
+        return new Handler(thread.getLooper());
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
+                getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL_OTHER_WIFI,
+                getString(R.string.other_wifi_channel), NotificationManager.IMPORTANCE_HIGH));
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (ACTION_STOP.equals(intent.getAction())) {
+            LINK.post(() -> {
+                lastStartId = startId;
+                stopBecause(null);
+            });
+        } else {
+            LinkStatus current = StatusHub.current();
+            startForeground(NOTIFICATION_ID, notification(current.running()
+                            ? current : LinkStatus.STOPPED.withWifi(LinkStatus.Wifi.STARTING)),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            LinkSettings settings = new SettingsStore(this).load();
+            LINK.post(() -> {
+                lastStartId = startId;
+                run(settings);
+            });
+        }
+        return START_NOT_STICKY;
+    }
+
+    /** 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다. */
+    @Override
+    public void onRevoke() {
+        LINK.post(() -> {
+            if (session != null) {
+                stopBecause(Problem.VPN_TAKEN_OVER);
+            }
+        });
+    }
+
+    @Override
+    public void onDestroy() {
+        LINK.post(() -> {
+            if (session != null) {
+                stopBecause(null);
+            }
+        });
+        super.onDestroy();
+    }
+
+    private void run(LinkSettings settings) {
+        if (session != null && session.usesSameWifi(settings)) {
+            session.apply(settings);
+            return;
+        }
+        if (session != null) {
+            session.close();
+        }
+        session = new LinkSession(this, LINK, settings);
+        session.start();
+    }
+
+    /** LINK 스레드에서 부른다. 사용자가 끊었으면 problem은 null이다. */
+    void stopBecause(Problem problem) {
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        publish(LinkStatus.stoppedBy(problem));
+        int startId = lastStartId;
+        main.post(() -> {
+            // 그사이 새 시작 명령이 들어왔으면 서비스를 끝내지 않는다.
+            if (stopSelfResult(startId)) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            }
+        });
+    }
+
+    /** LINK 스레드에서 부른다. */
+    void publish(LinkStatus status) {
+        main.post(() -> {
+            LinkStatus before = StatusHub.current();
+            StatusHub.publish(status);
+            NotificationManager notifications = getSystemService(NotificationManager.class);
+            if (status.headline() != before.headline() && status.running()) {
+                notifications.notify(NOTIFICATION_ID, notification(status));
+            }
+            if (status.otherWifi() && !before.otherWifi()) {
+                notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification());
+            } else if (!status.otherWifi() && before.otherWifi()) {
+                notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
+            }
+        });
+    }
+
+    private Notification otherWifiNotification() {
+        String guide = getString(R.string.other_wifi_guide);
+        return new Notification.Builder(this, CHANNEL_OTHER_WIFI)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(R.string.other_wifi))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(PendingIntent.getActivity(this, 1,
+                        new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE))
+                .setCategory(Notification.CATEGORY_STATUS)
+                .build();
+    }
+
+    private Notification notification(LinkStatus status) {
+        Advice advice = Advice.of(status);
+        String guide = getString(advice.guide());
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 0,
+                command(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(advice.title()))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, getString(R.string.stop), stop)
+                        .build())
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setOngoing(true)
+                .setShowWhen(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        return builder.build();
+    }
+}
