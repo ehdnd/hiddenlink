@@ -6,16 +6,18 @@ import android.content.Intent;
 /** 시험들. 하나가 실패해도 다음 것을 한다. */
 final class Lab {
     enum Test {
-        BLUETOOTH("① 블루투스로 바로 잇기 (3분쯤)"),
-        AIRDROP("② 에어드롭 통로로 잇기 (3분 30초)"),
-        TETHER("③ 블루투스 테더링으로 잇기"),
-        AWARE("④ Wi-Fi Aware 확인하기 (2분)"),
-        HOLD("⑤ 아이폰 화면을 꺼도 이어지는지 보기 (30분)");
+        BLUETOOTH(R.string.bluetooth, R.string.bluetooth_steps),
+        AIRDROP(R.string.airdrop, R.string.airdrop_steps),
+        TETHER(R.string.tether, R.string.tether_steps),
+        AWARE(R.string.aware, R.string.aware_steps),
+        HOLD(R.string.hold, R.string.hold_steps);
 
-        final String title;
+        final int title;
+        final int steps;
 
-        Test(String title) {
+        Test(int title, int steps) {
             this.title = title;
+            this.steps = steps;
         }
     }
 
@@ -33,20 +35,14 @@ final class Lab {
         }
         Intent service = new Intent(context, LabService.class);
         attempt(report, () -> context.startForegroundService(service));
-        run(context, test, report, shell, service);
-    }
-
-    private static void run(Context context, Test test, Report report, Shell shell, Intent service) {
         switch (test) {
             case BLUETOOTH -> {
                 BleTest bluetooth = new BleTest(context, report);
                 attempt(report, bluetooth::tabletAdvertises);
                 attempt(report, bluetooth::phoneAdvertises);
+                attempt(report, bluetooth::both);
             }
-            case AIRDROP -> attempt(report, () -> {
-                context.startActivity(SlowFile.share());
-                new AirDropTest(context, report, shell).run();
-            });
+            case AIRDROP -> attempt(report, new AirDropTest(context, report, shell)::run);
             case TETHER -> attempt(report, new TetherTest(context, report)::run);
             case AWARE -> attempt(report, new AwareTest(context, report)::run);
             case HOLD -> attempt(report, new BleTest(context, report)::hold);

@@ -12,7 +12,7 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet6Address;
-import java.net.InetSocketAddress;
+import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -20,9 +20,11 @@ import java.net.SocketException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 /**
  * 퀵쉐어가 아이폰과 파일을 주고받는 동안 탭에는 애플 기기끼리 쓰는 무선 통로가 생긴다. 이름이 없는 통로라 와이파이 목록에
@@ -34,13 +36,18 @@ final class AirDropTest {
     private static final int SEND_SECONDS = 150;
     private static final int AFTER_SECONDS = 60;
 
+    /** 링크 로컬 주소가 있어도 옆 기기와 이어진 것이 아닌 인터페이스. */
+    private static final Pattern ORDINARY = Pattern.compile("(lo|dummy|ifb|tun|rmnet|r_rmnet|ccmni|v4-).*");
+
     private final Context context;
     private final Report report;
     private final Shell shell; // adb로 시작했을 때만 있다.
     private final Map<String, LinkProbe> probes = new HashMap<>();
-    private final Map<String, Long> seen = new HashMap<>();
+    private final Map<String, Long> seen = new HashMap<>(); // 지금 있는 통로와 처음 본 때
+    private final Set<String> known = Collections.synchronizedSet(new HashSet<>()); // 와이파이처럼 시스템이 쓰는 네트워크
+    private int gone;
     private final AtomicLong datagrams = new AtomicLong();
-    private long started;
+    private volatile long started;
 
     AirDropTest(Context context, Report report, Shell shell) {
         this.context = context;
@@ -53,85 +60,81 @@ final class AirDropTest {
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
         ConnectivityManager.NetworkCallback networks = new NetworkLog(connectivity);
         WifiManager.MulticastLock multicast = context.getSystemService(WifiManager.class).createMulticastLock("lab");
+        shell("service list | grep -iE 'mosey|awdl'; getprop | grep -iE 'mosey|awdl'; ip -6 rule");
+        connectivity.registerNetworkCallback(new NetworkRequest.Builder().clearCapabilities().build(), networks);
+        multicast.acquire();
+        SlowFile.begin();
         try (ServerSocket tcp = new ServerSocket(PORT); DatagramSocket udp = new DatagramSocket(PORT)) {
-            multicast.acquire();
-            connectivity.registerNetworkCallback(new NetworkRequest.Builder().clearCapabilities().build(), networks);
             spawn("incoming", () -> accept(tcp));
             spawn("datagrams", () -> count(udp));
+            context.startActivity(SlowFile.share());
             started = System.nanoTime();
-            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                seen.put(nif.getName(), 0L);
-            }
-            report.add("처음 있던 인터페이스: " + String.join(" ", new java.util.TreeSet<>(seen.keySet())));
-            shell("service list | grep -iE 'mosey|awdl'; getprop | grep -iE 'mosey|awdl'; ip -6 rule");
-            SlowFile.begin();
             watch(SEND_SECONDS);
             SlowFile.end();
             report.add("파일 보내기를 멈춤, 읽어 간 양 " + SlowFile.read() / 1024 + "KB. 통로가 언제 사라지는지 봄");
             watch(AFTER_SECONDS);
         } finally {
             SlowFile.end();
-            connectivity.unregisterNetworkCallback(networks);
-            multicast.release();
             probes.values().forEach(LinkProbe::close);
+            multicast.release();
+            connectivity.unregisterNetworkCallback(networks);
         }
-        for (LinkProbe probe : probes.values()) {
-            report.add(probe.summary());
-        }
+        probes.values().forEach(probe -> report.add(probe.summary()));
         report.add("아이폰이 보낸 UDP " + datagrams.get() / 1024 + "KB를 받음");
-        if (probes.isEmpty()) {
-            throw new IOException("새 통로가 하나도 생기지 않았음");
+        if (seen.isEmpty() && gone == 0) {
+            throw new IOException("에어드롭 통로가 한 번도 생기지 않았음");
         }
     }
 
-    private void watch(int seconds) throws IOException, InterruptedException {
+    private void watch(int seconds) throws InterruptedException {
         long end = System.nanoTime() + seconds * 1_000_000_000L;
         while (System.nanoTime() < end) {
-            Set<String> now = new HashSet<>();
-            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                now.add(nif.getName());
-                look(nif);
-            }
-            for (Map.Entry<String, Long> old : seen.entrySet()) {
-                if (old.getValue() > 0 && !now.contains(old.getKey())) {
-                    report.add("사라진 통로 " + old.getKey() + ", " + (System.nanoTime() - old.getValue()) / 1_000_000_000L + "초 동안 있었음");
-                    old.setValue(-1L);
-                    LinkProbe probe = probes.get(old.getKey());
-                    if (probe != null) {
-                        probe.close();
-                    }
-                }
+            try {
+                look();
+            } catch (SocketException e) {
+                // 살펴보는 사이에 사라졌다. 다음에 다시 본다.
             }
             Thread.sleep(250);
         }
     }
 
-    /** 새로 생긴 인터페이스를 살핀다. 처음부터 있던 것은 건드리지 않는다. */
-    private void look(NetworkInterface nif) throws SocketException {
-        String name = nif.getName();
-        Long since = seen.get(name);
-        if (since == null || since < 0) {
-            seen.put(name, System.nanoTime());
-            report.add("새 통로 " + name + ": 한 번에 " + nif.getMTU() + "바이트, 여럿에게 보내기 " + nif.supportsMulticast());
-            LinkProbe old = probes.remove(name);
-            if (old != null) {
-                report.add(old.summary());
+    private void look() throws SocketException {
+        Set<String> now = new HashSet<>();
+        for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            String name = nif.getName();
+            Inet6Address own = linkLocal(nif);
+            if (own == null || ORDINARY.matcher(name).matches() || known.contains(name)) {
+                continue;
             }
-        } else if (since == 0) {
-            return;
+            now.add(name);
+            if (seen.putIfAbsent(name, System.nanoTime()) != null) {
+                continue;
+            }
+            report.add((System.nanoTime() - started < 1_000_000_000L ? "처음부터 있던 통로 " : "새 통로 ") + name + ": 한 번에 "
+                    + nif.getMTU() + "바이트, 여럿에게 보내기 " + nif.supportsMulticast());
+            shell("ip -o link show dev " + name + "; ip -6 rule | grep -vE 'lookup (dummy0|wlan0|local|legacy_)'; ip -6 route show table all | grep -w " + name);
+            LinkProbe probe = new LinkProbe(nif, own, report, shell);
+            probes.put(name, probe);
+            probe.start();
         }
-        if (probes.containsKey(name)) {
-            return;
+        for (String name : List.copyOf(seen.keySet())) {
+            if (!now.contains(name)) {
+                report.add("사라진 통로 " + name + ", " + (System.nanoTime() - seen.remove(name)) / 1_000_000_000L + "초 동안 있었음");
+                LinkProbe probe = probes.remove(name);
+                probe.close();
+                report.add(probe.summary());
+                gone++;
+            }
         }
-        for (var address : Collections.list(nif.getInetAddresses())) {
+    }
+
+    private static Inet6Address linkLocal(NetworkInterface nif) {
+        for (InetAddress address : Collections.list(nif.getInetAddresses())) {
             if (address instanceof Inet6Address own && own.isLinkLocalAddress()) {
-                shell("ip -o link show dev " + name + "; ip -6 rule | grep -vE 'lookup (dummy0|wlan0|local|legacy_)'; ip -6 route show table all | grep -w " + name);
-                LinkProbe probe = new LinkProbe(nif, own, report, shell);
-                probes.put(name, probe);
-                probe.start();
-                return;
+                return own;
             }
         }
+        return null;
     }
 
     private void shell(String script) {
@@ -153,7 +156,9 @@ final class AirDropTest {
             spawn("incoming", () -> {
                 try (socket; Meter meter = new Meter(socket.getInputStream(), socket.getOutputStream(), 64 * 1024, socket)) {
                     socket.setTcpNoDelay(true);
-                    report.add("  아이폰 → 탭 연결: " + meter.all(4_000));
+                    synchronized (LinkProbe.MEASURING) {
+                        report.add("  아이폰 → 탭 연결: " + meter.all(4_000));
+                    }
                 }
             });
         }
@@ -200,9 +205,16 @@ final class AirDropTest {
         @Override
         public void onLinkPropertiesChanged(Network network, LinkProperties link) {
             NetworkCapabilities can = connectivity.getNetworkCapabilities(network);
-            if (link.getInterfaceName() != null && told.add(link.getInterfaceName()) && System.nanoTime() - started > 1_000_000_000L) {
-                report.add("시스템이 네트워크로 등록함: " + link.getInterfaceName() + ", "
-                        + (can == null ? "" : can.toString().replaceAll("SSID: \"[^\"]*\"", "SSID: (이름)")));
+            String name = link.getInterfaceName();
+            if (name == null || can == null) {
+                return;
+            }
+            if (can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    || can.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                known.add(name);
+            }
+            if (told.add(name) && started > 0) {
+                report.add("시스템이 네트워크로 등록함: " + name + ", " + can);
             }
         }
     }

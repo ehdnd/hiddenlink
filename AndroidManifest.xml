@@ -24,13 +24,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
-    <!-- 퀵쉐어의 판을 읽는다. -->
+    <!-- 퀵쉐어의 판과 adb 셸의 권한을 읽는다. -->
     <queries>
         <package android:name="com.google.android.gms" />
         <package android:name="com.samsung.android.app.sharelive" />
         <package android:name="com.samsung.android.aware.service" />
         <package android:name="com.samsung.android.mdx.quickboard" />
         <package android:name="com.google.android.mosey" />
+        <package android:name="com.android.shell" />
     </queries>
 
     <!-- 화면 없이 시험을 돌린다: adb shell am instrument -w -e test BLUETOOTH app.hiddenlink.lab/.LabRunner -->

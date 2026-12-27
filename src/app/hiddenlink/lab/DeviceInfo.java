@@ -11,7 +11,10 @@ import android.net.wifi.aware.WifiAwareManager;
 import android.os.Build;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -20,6 +23,14 @@ final class DeviceInfo {
     private static final String[] APPS = {
             "com.google.android.gms", "com.samsung.android.app.sharelive", "com.samsung.android.aware.service",
             "com.samsung.android.mdx.quickboard", "com.google.android.mosey"};
+    /** 자동으로 잇거나 신호를 약하게 하려면 adb 셸에게서 빌려야 하는 권한. */
+    private static final String[] BORROWED = {
+            "BLUETOOTH_PRIVILEGED", "TETHER_PRIVILEGED", "NETWORK_SETTINGS", "WIFI_UPDATE_COEX_UNSAFE_CHANNELS"};
+
+    // WifiScanner와 WifiAvailableChannel에 있는 값
+    private static final int WIFI_BAND_5_GHZ = 2;
+    private static final int WIFI_BAND_6_GHZ = 8;
+    private static final int OP_MODE_SAP = 2;
 
     private DeviceInfo() {
     }
@@ -44,6 +55,13 @@ final class DeviceInfo {
                 // 없는 앱은 적지 않는다.
             }
         }
+        List<String> granted = new ArrayList<>();
+        for (String name : BORROWED) {
+            if (packages.checkPermission("android.permission." + name, "com.android.shell") == PackageManager.PERMISSION_GRANTED) {
+                granted.add(name);
+            }
+        }
+        report.add("adb 셸에 있는 권한: " + String.join(", ", granted));
         bluetooth(context, report);
         wifi(context, report);
         aware(context, report);
@@ -65,6 +83,23 @@ final class DeviceInfo {
         WifiManager wifi = context.getSystemService(WifiManager.class);
         report.add("와이파이: 켜짐 " + wifi.isWifiEnabled() + ", 5GHz " + wifi.is5GHzBandSupported() + ", 6GHz "
                 + wifi.is6GHzBandSupported() + ", 접속과 핫스팟 함께 " + wifi.isStaApConcurrencySupported());
+        report.add("와이파이를 만들 수 있는 채널(MHz): 5GHz " + channels(wifi, WIFI_BAND_5_GHZ) + ", 6GHz " + channels(wifi, WIFI_BAND_6_GHZ));
+    }
+
+    /** 공개 SDK에 없는 함수라 리플렉션으로 부른다. '근처 기기' 권한이면 쓸 수 있다. */
+    private static String channels(WifiManager wifi, int band) {
+        try {
+            List<String> found = new ArrayList<>();
+            for (Object channel : (List<?>) WifiManager.class.getMethod("getAllowedChannels", int.class, int.class)
+                    .invoke(wifi, band, OP_MODE_SAP)) {
+                found.add(String.valueOf(channel.getClass().getMethod("getFrequencyMhz").invoke(channel)));
+            }
+            return found.isEmpty() ? "없음" : String.join(" ", found);
+        } catch (InvocationTargetException e) {
+            return "확인하지 못함(" + e.getCause() + ")";
+        } catch (ReflectiveOperationException e) {
+            return "확인하지 못함(" + e + ")";
+        }
     }
 
     private static void aware(Context context, Report report) {

@@ -36,7 +36,7 @@ final class Meter implements Closeable {
 
     /** 왕복 시간, 받기, 보내기를 차례로 재서 한 줄로 돌려준다. */
     String all(long targetMs) throws IOException {
-        return roundTrips(12) + ", 받기 " + download(targetMs) + ", 보내기 " + upload(targetMs);
+        return roundTrips(12) + ", 받기 " + speed(downloadRate(targetMs)) + ", 보내기 " + speed(uploadRate(targetMs));
     }
 
     String roundTrips(int count) throws IOException {
@@ -54,19 +54,19 @@ final class Meter implements Closeable {
         return String.format(Locale.ROOT, "왕복 %.0fms(%.0f~%.0f)", times[count / 2], times[0], times[count - 1]);
     }
 
-    private String download(long targetMs) throws IOException {
-        double rate = download(FIRST);
-        int size = (int) Math.max(FIRST, Math.min(MOST, rate * targetMs / 1000));
-        return speed(download(size));
+    /** 이 시간쯤 걸릴 만큼을 받아 본다. 초당 바이트를 돌려준다. */
+    double downloadRate(long targetMs) throws IOException {
+        return download(size(download(FIRST), targetMs));
     }
 
-    private String upload(long targetMs) throws IOException {
-        double rate = upload(FIRST);
-        int size = (int) Math.max(FIRST, Math.min(MOST, rate * targetMs / 1000));
-        return speed(upload(size));
+    double uploadRate(long targetMs) throws IOException {
+        return upload(size(upload(FIRST), targetMs));
     }
 
-    /** 초당 바이트. */
+    private static int size(double bytesPerSecond, long targetMs) {
+        return (int) Math.max(FIRST, Math.min(MOST, bytesPerSecond * targetMs / 1000));
+    }
+
     private double download(int size) throws IOException {
         long start = System.nanoTime();
         out.write(command('D', size));
@@ -129,7 +129,7 @@ final class Meter implements Closeable {
         return (byte) (index * 31 + (index >> 8));
     }
 
-    private static String speed(double bytesPerSecond) {
+    static String speed(double bytesPerSecond) {
         double kilobits = bytesPerSecond * 8 / 1000;
         return kilobits < 10_000 ? String.format(Locale.ROOT, "%.0fkbit/s", kilobits)
                 : String.format(Locale.ROOT, "%.0fMbit/s", kilobits / 1000);

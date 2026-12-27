@@ -1,9 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">히든링크 실험</string>
-    <string name="intro">아이폰의 히든링크 앱에서 맨 아래 ‘와이파이 없는 연결 실험’을 열고 ‘실험 켜기’를 켠 다음, 아래 시험을 누르세요. 히든링크 연결은 끊어 두고, 두 기기를 가까이 두세요.</string>
+    <string name="intro">아이폰의 히든링크 앱에서 맨 아래 ‘와이파이 없는 연결 실험’을 열고 ‘실험 켜기’를 켜 두세요. 탭의 히든링크 연결은 끊고, 두 기기를 가까이 둔 채 시험을 하나씩 누릅니다. ①, ②, ③이 중요하고 나머지는 시간이 될 때 해 주시면 됩니다.</string>
     <string name="running">시험하는 중</string>
+    <string name="start">시작</string>
+    <string name="cancel">취소</string>
     <string name="copy">결과 복사하기</string>
     <string name="copied">복사했습니다</string>
     <string name="needs_permission">권한을 허용해야 시험할 수 있습니다. 시험을 다시 누르거나, 설정 > 애플리케이션 > 히든링크 실험 > 권한에서 허용해 주세요.</string>
+
+    <string name="bluetooth">① 블루투스로 바로 잇기 (2분)</string>
+    <string name="bluetooth_steps">아이폰은 실험 화면을 띄운 채로 두고 ‘시작’을 누르세요. 다른 준비는 없습니다. 블루투스 목록에서 연결하거나 짝짓기하지 않아도 됩니다.</string>
+
+    <string name="airdrop">② 에어드롭 통로로 잇기 (4분)</string>
+    <string name="airdrop_steps">1. 아이폰: 설정 > 일반 > AirDrop에서 ‘모든 사람에 대해 10분 동안’을 고르고, Wi-Fi와 블루투스는 켜 둡니다. 그다음 히든링크의 실험 화면으로 돌아옵니다.\n\n2. 탭: Quick Share 설정에 ‘Apple 기기와 공유’ 같은 항목이 있으면 켭니다. 없으면 이 탭에는 아직 없는 기능이니 ‘취소’를 누르고 없다고 알려 주세요.\n\n3. ‘시작’을 누르면 공유 창이 뜹니다. Quick Share를 누르고 내 아이폰을 고른 뒤, 아이폰에서 받기를 누르세요.\n\n그대로 4분 동안 두면 됩니다. 시험용 파일이라 보내기는 도중에 실패로 끝나는 것이 정상입니다.</string>
+
+    <string name="tether">③ 블루투스 테더링으로 잇기</string>
+    <string name="tether_steps">먼저 두 방법 가운데 하나로 이어 주세요. 가능하면 둘 다 한 번씩 해 주세요.\n\n가. 탭이 나눠 주기: 탭의 설정 > 연결 > 모바일 핫스팟 및 테더링에서 ‘블루투스 테더링’을 켜고, 아이폰의 설정 > Bluetooth에서 탭을 누릅니다.\n\n나. 아이폰이 나눠 주기: 아이폰의 설정에서 Wi-Fi를 끄고 개인용 핫스팟을 켭니다. 탭의 블루투스 목록에서 아이폰을 연결하고, 옆의 톱니바퀴에서 ‘인터넷 접속’을 켭니다.\n\n이어지면 아이폰의 실험 화면으로 돌아와 ‘시작’을 누르세요.</string>
+
+    <string name="aware">④ Wi-Fi Aware 확인하기 (2분)</string>
+    <string name="aware_steps">아이폰은 필요 없습니다. 탭의 Wi-Fi를 켜고 모바일 핫스팟은 끈 다음 ‘시작’을 누르세요.</string>
+
+    <string name="hold">⑤ 아이폰 화면을 꺼도 이어지는지 보기 (30분)</string>
+    <string name="hold_steps">‘시작’을 누르고 ‘이어져 있음’이 나오면 아이폰을 잠그고 그대로 두세요. 탭은 이 화면을 띄운 채로 둡니다.</string>
 </resources>

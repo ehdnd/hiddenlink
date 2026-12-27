@@ -22,6 +22,7 @@ for name in '블루투스 1' '블루투스 2'; do
   expect /tmp/part.log '긴 패킷과 2M: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with long packets"
   expect /tmp/part.log '빠른 간격: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with a short interval"
 done
+expect /tmp/1.log '한꺼번에: 받기 [0-9]+.* \+ [0-9]+.*보내기 [0-9]+.* \+ [0-9]+' 'both links at once: measured'
 for t in TETHER AWARE; do
   timeout 90 adb shell am instrument -r -w -e test $t $P/.LabRunner >/tmp/$t.log 2>&1; grep -a 'stream=' /tmp/$t.log | sed 's/.*stream=//'
   expect /tmp/$t.log '안 됨: |쓸 수 없음' "$t ends with a reason"

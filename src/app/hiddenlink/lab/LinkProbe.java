@@ -3,14 +3,12 @@ package app.hiddenlink.lab;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
-import android.system.StructPollfd;
 
 import java.io.Closeable;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.Inet6Address;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
@@ -27,8 +25,12 @@ import java.util.TreeSet;
 final class LinkProbe extends Thread implements Closeable {
     /** 아이폰 앱이 기다리는 곳. 앞의 것은 기기끼리 잇는 와이파이를 켠 것이고, 뒤의 것은 견주어 보기 위한 보통 것이다. */
     private static final int[] PHONE_PORTS = {7898, 7899};
+    /** 두 방향을 한꺼번에 재면 서로 느려지므로 이것을 쥐고 잰다. */
+    static final Object MEASURING = new Object();
+
     private static final int CONNECT_MS = 5_000;
     private static final int MOST_PHONES = 4;
+    private static final byte[] SOMEBODY = {(byte) 0xfe, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9};
 
     private final NetworkInterface nif;
     private final Inet6Address own;
@@ -37,8 +39,6 @@ final class LinkProbe extends Thread implements Closeable {
     private final Map<Inet6Address, Set<String>> answers = new LinkedHashMap<>();
     private final Set<String> talked = Collections.synchronizedSet(new TreeSet<>());
     private volatile boolean closed;
-    private volatile long lastAnswer;
-    private volatile long lastTalk;
     private volatile String speed;
 
     LinkProbe(NetworkInterface nif, Inet6Address own, Report report, Shell shell) {
@@ -62,8 +62,6 @@ final class LinkProbe extends Thread implements Closeable {
 
     @Override
     public void run() {
-        String error = send(scoped(new byte[] {(byte) 0xfe, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9}), 9);
-        report.add("  이 앱이 이 통로로 보낼 길: " + (error == null ? "있음" : "없음, " + error));
         // 5353번에서는 모두에게 하는 답을, 다른 번호에서는 나에게만 하는 답을 받는다.
         try (MulticastSocket shared = open(Mdns.PORT); MulticastSocket mine = open(0)) {
             InetSocketAddress group = new InetSocketAddress(scoped(Mdns.GROUP), Mdns.PORT);
@@ -71,7 +69,13 @@ final class LinkProbe extends Thread implements Closeable {
             byte[] question = Mdns.question(false, Mdns.PHONE, Mdns.AIRDROP);
             byte[] direct = Mdns.question(true, Mdns.PHONE, Mdns.AIRDROP);
             byte[] hello = Mdns.announcement(own.getAddress(), AirDropTest.PORT);
+            String way = null;
             for (int round = 0; !closed; round++) {
+                String error = wayTo(scoped(SOMEBODY));
+                if (!error.equals(way)) {
+                    report.add("  이 앱이 " + nif.getName() + "으로 보낼 길: " + error);
+                    way = error;
+                }
                 try {
                     (round % 2 == 0 ? shared : mine).send(new DatagramPacket(round % 2 == 0 ? question : direct, question.length, group));
                     shared.send(new DatagramPacket(hello, hello.length, group));
@@ -129,12 +133,12 @@ final class LinkProbe extends Thread implements Closeable {
         if (services.isEmpty()) {
             return;
         }
-        lastAnswer = System.nanoTime();
         Set<String> known = answers.get(from);
         if (known == null && answers.size() < MOST_PHONES) {
             answers.put(from, services);
-            report.add("  " + answers.size() + "번 기기가 이름에 답함: " + services);
-            Thread talk = new Thread(() -> talk(from, answers.size()), "talk");
+            int number = answers.size();
+            report.add("  " + number + "번 기기가 이름에 답함: " + services);
+            Thread talk = new Thread(() -> talk(from, number), "talk");
             talk.setDaemon(true);
             talk.start();
         } else if (known != null && known.addAll(services)) {
@@ -168,16 +172,17 @@ final class LinkProbe extends Thread implements Closeable {
 
     private void measure(Socket socket) throws IOException, InterruptedException {
         try (Meter meter = new Meter(socket.getInputStream(), socket.getOutputStream(), 64 * 1024, socket)) {
-            if (speed == null) {
-                speed = meter.all(4_000);
-                report.add("    " + speed);
+            synchronized (MEASURING) {
+                if (speed == null) {
+                    speed = meter.all(4_000);
+                    report.add("    " + speed);
+                }
             }
             long start = System.nanoTime();
             for (int round = 1; !closed; round++) {
                 String times = meter.roundTrips(5);
-                lastTalk = System.nanoTime();
                 if (round % 10 == 0) {
-                    report.add("    " + (lastTalk - start) / 1_000_000_000L + "초째 이어져 있음, " + times);
+                    report.add("    " + (System.nanoTime() - start) / 1_000_000_000L + "초째 이어져 있음, " + times);
                 }
                 Thread.sleep(1_000);
             }
@@ -214,14 +219,14 @@ final class LinkProbe extends Thread implements Closeable {
     }
 
     /** UDP 연결은 아무것도 보내지 않고 길이 있는지만 본다. */
-    private static String send(Inet6Address address, int port) {
+    private static String wayTo(Inet6Address address) {
         FileDescriptor socket = null;
         try {
             socket = Os.socket(OsConstants.AF_INET6, OsConstants.SOCK_DGRAM, 0);
-            Os.connect(socket, address, port);
-            return null;
+            Os.connect(socket, address, 9);
+            return "있음";
         } catch (ErrnoException | IOException e) {
-            return e instanceof ErrnoException cause ? OsConstants.errnoName(cause.errno) : e.getMessage();
+            return "없음, " + (e instanceof ErrnoException cause ? OsConstants.errnoName(cause.errno) : e.getMessage());
         } finally {
             if (socket != null) {
                 try {

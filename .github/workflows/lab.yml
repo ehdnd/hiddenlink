@@ -1,7 +1,6 @@
 name: 실험 앱
 on: push
 permissions: { contents: read }
-concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   ble:
     name: 에뮬레이터 API ${{ matrix.api }}

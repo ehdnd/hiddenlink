@@ -2,6 +2,7 @@ package app.hiddenlink.lab;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
@@ -43,7 +44,9 @@ public final class LabActivity extends Activity {
             Button button = new Button(this);
             button.setText(test.title);
             button.setAllCaps(false);
-            button.setOnClickListener(view -> start(test));
+            button.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle(test.title).setMessage(test.steps)
+                    .setPositiveButton(R.string.start, (dialog, which) -> start(test))
+                    .setNegativeButton(R.string.cancel, null).show());
             starters.add(button);
             page.addView(button);
         }
