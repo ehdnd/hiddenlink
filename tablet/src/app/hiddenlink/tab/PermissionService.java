@@ -12,15 +12,15 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
+import android.widget.Toast;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -68,6 +68,7 @@ public final class PermissionService extends Service {
         }
     }
 
+    private static final String TAG = "HiddenLink";
     private static final String ACTION_PAIR = "app.hiddenlink.tab.PAIR";
     private static final String ACTION_CODE = "app.hiddenlink.tab.CODE";
     private static final String ACTION_ALONE = "app.hiddenlink.tab.ALONE";
@@ -99,14 +100,20 @@ public final class PermissionService extends Service {
     private final Runnable retry = this::borrow;
     private final Runnable deadline = () -> finish(Stage.FAILED);
     private boolean pairing; // 사용자가 설정 앱에서 페어링하고 있다. 아니면 혼자서 빌리는 중이다.
-    private ConnectivityManager.NetworkCallback wifiWatch;
+    private WifiWatch wifiWatch;
     private boolean turnedOn; // 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다
 
     static Stage stage() {
         return stage;
     }
 
-    /** 바뀔 때마다 부른다. 그만 받으려면 null을 준다. */
+    static void removeListener(Consumer<Stage> old) {
+        if (listener == old) { // 새로 열린 화면이 이미 자기 것을 넣었을 수 있다.
+            setListener(null);
+        }
+    }
+
+    /** 바뀔 때마다 부른다. */
     static void setListener(Consumer<Stage> newListener) {
         listener = newListener;
         if (running != null && MAIN.hasCallbacks(running.deadline)) {
@@ -157,8 +164,9 @@ public final class PermissionService extends Service {
         MAIN.post(() -> {
             keepPairing(context);
             context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
+            boolean leftIphone = running != null && leaveIphoneHotspot(context);
             // 설정 앱이나 PC 앞에 있는 사용자를 이 앱으로 데려온다. 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
-            boolean userIsElsewhere = running == null || running.pairing;
+            boolean userIsElsewhere = running == null || running.pairing || leftIphone;
             if (running != null) {
                 running.finish(Stage.BORROWED);
             } else {
@@ -168,6 +176,24 @@ public final class PermissionService extends Service {
                 context.startActivity(MainActivity.opening(context));
             }
         });
+    }
+
+    /**
+     * 권한을 받으려고 잠깐 붙은 아이폰 핫스팟이면 바로 끊고, 다시 붙지 않게 저장된 네트워크에서도 지운다. 붙어 있는
+     * 동안의 시간과 용량이 탭의 Wi-Fi 사용량에 남기 때문이다. 집 공유기 같은 다른 Wi-Fi는 건드리지 않는다.
+     */
+    @SuppressWarnings("deprecation") // 빌린 권한이 있으면 옛 API로 사용자가 저장한 네트워크도 지울 수 있다.
+    private static boolean leaveIphoneHotspot(Context context) {
+        if (!TabNetworks.onIphoneHotspot(context.getSystemService(ConnectivityManager.class))) {
+            return false;
+        }
+        WifiManager wifi = context.getSystemService(WifiManager.class);
+        boolean left = wifi.removeNetwork(wifi.getConnectionInfo().getNetworkId());
+        Log.i(TAG, "아이폰 핫스팟에서 " + (left ? "끊고 지움" : "끊지 못함"));
+        if (left) {
+            Toast.makeText(context, R.string.left_iphone_hotspot, Toast.LENGTH_LONG).show();
+        }
+        return left;
     }
 
     private static void publish(Stage next) {
@@ -258,26 +284,14 @@ public final class PermissionService extends Service {
     /** 시스템은 Wi-Fi가 끊기거나 바뀌면 무선 디버깅을 끈다. 그래서 새로 연결될 때마다 처음부터 다시 한다. */
     private void watchWifi() {
         show(Stage.WIFI_NEEDED);
-        wifiWatch = new ConnectivityManager.NetworkCallback() {
-            private Network current;
-
-            @Override
-            public void onAvailable(Network network) {
-                current = network;
-                stopWork();
+        wifiWatch = new WifiWatch(this, connected -> {
+            stopWork();
+            if (connected) {
                 turnOnWirelessDebugging();
+            } else {
+                show(Stage.WIFI_NEEDED);
             }
-
-            @Override
-            public void onLost(Network network) {
-                if (network.equals(current)) {
-                    stopWork();
-                    show(Stage.WIFI_NEEDED);
-                }
-            }
-        };
-        getSystemService(ConnectivityManager.class).registerNetworkCallback(new NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch, MAIN);
+        });
     }
 
     private void turnOnWirelessDebugging() {
@@ -360,7 +374,7 @@ public final class PermissionService extends Service {
     private void cleanUp() {
         stopWork();
         if (wifiWatch != null) {
-            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiWatch);
+            wifiWatch.close();
             wifiWatch = null;
         }
         if (turnedOn) {

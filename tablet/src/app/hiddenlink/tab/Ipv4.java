@@ -38,6 +38,11 @@ final class Ipv4 {
                 + (address >>> 8 & 0xff) + "." + (address & 0xff);
     }
 
+    /** 아이폰의 개인용 핫스팟은 어느 아이폰에서나 172.20.10.0/28을 쓴다. */
+    static boolean isIphoneHotspot(String address, int prefix) {
+        return prefix == 28 && isValid(address) && (parse(address) & mask(prefix)) == parse("172.20.10.0");
+    }
+
     static int mask(int prefix) {
         return prefix == 0 ? 0 : -1 << (32 - prefix);
     }

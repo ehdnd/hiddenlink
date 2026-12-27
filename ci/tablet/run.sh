@@ -25,6 +25,7 @@ not() { ! "$@"; }
 open_app() { # 시작 아이콘을 누른 것
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.MainActivity | grep -E 'LaunchState|Error'
 }
+saved_wifi() { adb shell cmd wifi list-networks | grep AndroidWifi >/dev/null; }
 on_wifi() { adb shell cmd wifi status | grep 'connected to' >/dev/null; }
 pairing_kept() { [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]; }
 borrowed() { adb shell dumpsys activity processes | grep "ActiveInstrumentation.*$PKG" >/dev/null; }
@@ -51,7 +52,7 @@ http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어
 }
 fetch() { http "$1" "$2" | head -1 | grep " $3 "; }
 netstats() { # 데이터 사용량을 파일에 적어 둔다
-  adb shell dumpsys netstats --poll >/dev/null; adb shell dumpsys netstats --full >"$SHOTS/netstats.txt"
+  adb shell dumpsys netstats --poll >/dev/null; adb shell dumpsys netstats --full --uid >"$SHOTS/netstats.txt"
 }
 used() { python3 netstats.py "$@" <"$SHOTS/netstats.txt"; } # <종류> [uid]
 transports() { # VPN에 붙은 네트워크 표시
@@ -193,6 +194,22 @@ if [ "$SDK" -ge 36 ]; then
   tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; shot reconnected
   check '여전히 숨김' hidden
+
+  check '권한을 받은 Wi-Fi는 그대로 저장되어 있음' saved_wifi
+
+  if [ "$ROOT" ]; then
+    step '아이폰 핫스팟에 붙어서 권한 받기'
+    tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+    adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
+    check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+    adb shell su 0 ip addr add 172.20.10.2/28 dev wlan0 # 아이폰 핫스팟이 탭에 주는 주소
+    open_app; check '권한을 혼자 다시 빌림' wait_for 60 borrowed
+    check '바로 그 Wi-Fi에서 끊김' wait_for 3 not on_wifi; shot left-iphone
+    check '저장된 네트워크에서도 지워짐' not saved_wifi
+    sleep 20; check '다시 붙지 않음' not on_wifi
+    tap '^연결 시작$' 10; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+    adb shell cmd wifi list-networks
+  fi
 
   step 'Wi-Fi 없이 PC로 권한 받기: 새로 설치하고 처음부터'
   adb uninstall $PKG >/dev/null; adb shell svc wifi disable; adb install "$APK" >/dev/null
