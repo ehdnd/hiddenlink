@@ -205,13 +205,12 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             List<Net> nets = TabNetworks.find(connectivity);
             used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
-                boolean turnedOn = status.nets().isEmpty();
+                if (ap == null && status.nets().isEmpty() && sharesInterface()) {
+                    clearWifiLabel(); // 다른 핫스팟이 켜졌다. 이 앱의 숨김 Wi-Fi는 onWifiStarted에서 한다.
+                }
                 show(status.withNets(nets));
                 if (engineReady) {
                     engine.send(EngineProtocol.nets(nets));
-                }
-                if (turnedOn && status.wifi() == LinkStatus.Wifi.EXTERNAL && sharesInterface()) {
-                    clearWifiLabel(); // 앱이 켠 숨김 Wi-Fi는 켜지는 순간 onWifiStarted에서 했다.
                 }
             }
         } catch (SocketException e) {
