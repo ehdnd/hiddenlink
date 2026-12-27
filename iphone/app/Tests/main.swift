@@ -251,6 +251,8 @@ func testLaunchOptions() {
     expect(all.code, "012345")
     expect(all.rejected, [])
     expect(LaunchOptions(["--port", "0", "--egress", "cellular"]).port, 0)
+    expect(LaunchOptions(["-tethering"]).tethering, true)
+    expect(all.tethering, false)
     let check = LaunchOptions(["--check", "--cellular", "en0"])
     expect(check.check, true)
     expect(check.cellularAlias, "en0")
@@ -263,10 +265,15 @@ func testLaunchOptions() {
 func testStatusText() {
     var status = ServerStatus()
     expect(status.summary.mood, .off)
-    for listener: ServerStatus.Listener in [.noWifi, .noAddress, .failed(.EADDRINUSE), .failed(.EPERM), .failed(nil)] {
+    for listener: ServerStatus.Listener in [.noLink, .noAddress, .failed(.EADDRINUSE), .failed(.EPERM), .failed(nil)] {
         status.listener = listener
         expect(status.summary.mood, .problem, "\(listener)")
     }
+    status.listener = .noLink
+    expect(status.summary.title, "탭의 Wi-Fi에 연결되어 있지 않습니다")
+    status.acceptsTethering = true
+    expect(status.summary.title, "탭과 이어져 있지 않습니다")
+    status.acceptsTethering = false
     status.listener = .open
     expect(status.summary.title, "셀룰러 인터넷이 없습니다")
     let advice = status.summary.advice

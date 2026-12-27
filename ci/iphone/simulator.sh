@@ -23,5 +23,6 @@ shot connected
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
+xcrun simctl ui "$DEVICE" content_size extra-small; sleep 1; shot whole-page
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240
 exit $RESULT

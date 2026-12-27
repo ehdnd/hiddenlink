@@ -18,6 +18,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// USB나 블루투스로 개인용 핫스팟을 나누는 탭도 받는다.
+    @Published var acceptsTethering: Bool {
+        didSet {
+            defaults.set(acceptsTethering, forKey: Key.acceptsTethering)
+            server.changeEntrance(to: acceptsTethering ? .wifiAndTethering : .wifi)
+        }
+    }
+
     /// 화면의 스위치.
     var isSwitchedOn: Bool {
         get { isOn }
@@ -36,6 +44,7 @@ final class AppModel: ObservableObject {
         static let isOn = "isOn"
         static let code = "pairingCode"
         static let keepsScreenOn = "keepsScreenOn"
+        static let acceptsTethering = "acceptsTethering"
     }
 
     private let defaults = UserDefaults.standard
@@ -43,9 +52,9 @@ final class AppModel: ObservableObject {
     private let server: SocksServer
     private let keepAlive = KeepAlive()
 
-    /// 탭이 연결되어 있을 때의 Wi-Fi 주소. 다른 Wi-Fi로 옮겨 간 것도 탭 Wi-Fi가 끊긴 것으로 본다.
-    private var tabletWifiAddress: String?
-    private var tabletWifiIsLost = false
+    /// 탭이 연결되어 있을 때 이 iPhone의 주소. 다른 Wi-Fi로 옮겨 간 것도 탭과 끊긴 것으로 본다.
+    private var addressForTablet: String?
+    private var tabletIsLost = false
 
     init() {
         let savedCode = defaults.string(forKey: Key.code).flatMap { PairingCode.isValid($0) ? $0 : nil }
@@ -54,12 +63,14 @@ final class AppModel: ObservableObject {
 
         var configuration = ServerConfiguration(code: options.code ?? code)
         configuration.port = options.port ?? configuration.port
-        configuration.wifiOnly = !options.anyEgress
+        let acceptsTethering = options.tethering || defaults.bool(forKey: Key.acceptsTethering)
+        configuration.entrance = options.anyEgress ? .anywhere : acceptsTethering ? .wifiAndTethering : .wifi
         configuration.cellularOnly = !options.anyEgress
         configuration.cellularAlias = options.cellularAlias
         self.code = configuration.code
         server = SocksServer(configuration: configuration)
         keepsScreenOn = defaults.bool(forKey: Key.keepsScreenOn)
+        self.acceptsTethering = acceptsTethering
 
         server.onStatus = { [weak self] status in
             DispatchQueue.main.async { [weak self] in self?.statusDidChange(to: status) }
@@ -104,9 +115,9 @@ final class AppModel: ObservableObject {
         server.stop()
         keepAlive.stop()
         updateIdleTimer()
-        tabletWifiAddress = nil
-        tabletWifiIsLost = false
-        Notice.wifiLost.withdraw()
+        addressForTablet = nil
+        tabletIsLost = false
+        Notice.tabletLost.withdraw()
     }
 
     private func updateIdleTimer() {
@@ -116,15 +127,15 @@ final class AppModel: ObservableObject {
     private func statusDidChange(to status: ServerStatus) {
         self.status = status
         guard isOn else { return }
-        if status.tablet == .connected { tabletWifiAddress = status.wifiAddress }
-        let isLost = tabletWifiAddress != nil && status.wifiAddress != tabletWifiAddress
-        guard isLost != tabletWifiIsLost else { return }
-        tabletWifiIsLost = isLost
+        if status.tablet == .connected { addressForTablet = status.linkAddress }
+        let isLost = addressForTablet != nil && status.linkAddress != addressForTablet
+        guard isLost != tabletIsLost else { return }
+        tabletIsLost = isLost
         if isLost {
             // 잠깐 끊겼다 바로 돌아오는 경우에는 알리지 않는다.
-            Notice.wifiLost.post(after: 5)
+            Notice.tabletLost.post(after: 5)
         } else {
-            Notice.wifiLost.withdraw()
+            Notice.tabletLost.withdraw()
         }
     }
 }

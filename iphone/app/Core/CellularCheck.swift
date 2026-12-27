@@ -103,7 +103,7 @@ final class CellularCheck: @unchecked Sendable {
         lines = [
             "\(ProcessInfo.processInfo.operatingSystemVersionString), \(Self.machine)",
             "시스템 판단: \(path.debugDescription), 이유 \(path.unsatisfiedReason)",
-            "Wi-Fi: \(WifiAddress.current(includingWired: false) == nil ? "연결 안 됨" : "연결됨")",
+            "Wi-Fi: \(LinkAddress.current(through: [.wifi]) == nil ? "연결 안 됨" : "연결됨")",
             "VPN: \(InterfaceAddress.vpnName() ?? "없음")",
             "셀룰러: " + (interfaces.isEmpty ? "없음" : interfaces.map(Self.describe).joined(separator: ", ")),
         ]

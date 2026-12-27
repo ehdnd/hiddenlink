@@ -17,6 +17,7 @@ struct ContentView: View {
                 }
                 checkSection
                 helpSection
+                tetheringSection
                 screenSection
             }
             .navigationTitle("히든링크")
@@ -82,7 +83,7 @@ struct ContentView: View {
 
     private var statusSection: some View {
         Section {
-            LabeledContent("Wi-Fi 주소", value: model.status.wifiText)
+            LabeledContent(model.acceptsTethering ? "주소" : "Wi-Fi 주소", value: model.status.linkText)
             LabeledContent("셀룰러 인터넷", value: model.status.cellularText)
             LabeledContent("연결", value: model.status.connectionsText)
             LabeledContent("속도", value: model.status.speedText)
@@ -115,6 +116,14 @@ struct ContentView: View {
             Label("탭 앱이 코드를 물으면 여섯 자리 숫자를 입력합니다.", systemImage: "3.circle.fill")
         } header: {
             Text("사용 방법")
+        }
+    }
+
+    private var tetheringSection: some View {
+        Section {
+            Toggle("USB와 블루투스로도 받기", isOn: $model.acceptsTethering)
+        } footer: {
+            Text("USB 케이블이나 블루투스로 개인용 핫스팟을 나누는 탭도 받습니다. 히든링크 탭 앱은 이 길을 쓰지 않으니, 이 길로 연결하는 다른 앱을 쓸 때만 켜 주세요.")
         }
     }
 

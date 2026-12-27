@@ -1,12 +1,12 @@
 import Foundation
 
-// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. Wi-Fi가 아닌 연결도 받는다.
+// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. 어디서 온 연결이든 받는다.
 
 let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
     let usage = """
         잘못된 인자: \(options.rejected.joined(separator: " "))
-        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--check]
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering] [--check]
 
         """
     FileHandle.standardError.write(Data(usage.utf8))
@@ -23,7 +23,7 @@ if options.check {
 
 var configuration = ServerConfiguration(code: options.code ?? PairingCode.generate())
 configuration.port = options.port ?? configuration.port
-configuration.wifiOnly = false
+configuration.entrance = options.tethering ? .wifiAndTethering : .anywhere
 configuration.cellularOnly = !options.anyEgress
 configuration.cellularAlias = options.cellularAlias
 
@@ -37,7 +37,7 @@ server.onStatus = { status in
     } else {
         print("not listening: \(status.listener)", terminator: " ")
     }
-    print("address=\(status.wifiAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet)",
+    print("address=\(status.linkAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet)",
           "connections=\(status.connections) up=\(status.up) down=\(status.down)")
 }
 server.start()

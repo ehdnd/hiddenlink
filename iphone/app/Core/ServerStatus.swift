@@ -1,10 +1,19 @@
 import Foundation
 
+/// 탭이 들어올 수 있는 길.
+enum Entrance {
+    case wifi
+    /// USB나 블루투스로 개인용 핫스팟 또는 테더링을 나누는 사이인 탭도 받는다.
+    case wifiAndTethering
+    /// 시험할 때만 쓴다.
+    case anywhere
+}
+
 struct ServerConfiguration: Equatable {
     var port: UInt16 = 7890
     var code: String
-    /// 아래 두 제한은 시험할 때만 푼다.
-    var wifiOnly = true
+    var entrance = Entrance.wifi
+    /// 시험할 때만 푼다.
     var cellularOnly = true
     /// 셀룰러로 여길 인터페이스. 셀룰러가 없는 Mac에서 시험할 때만 정한다.
     var cellularAlias: String?
@@ -14,8 +23,9 @@ struct ServerConfiguration: Equatable {
 struct ServerStatus: Equatable {
     enum Listener: Equatable {
         case stopped
-        case noWifi
-        /// Wi-Fi에는 들어갔지만 DHCP 주소를 받지 못해 스스로 정한 169.254.x.x만 있다.
+        /// 탭과 이어진 네트워크가 없다.
+        case noLink
+        /// 이어지기는 했지만 DHCP 주소를 받지 못해 스스로 정한 169.254.x.x만 있다.
         case noAddress
         case opening
         case open
@@ -45,7 +55,9 @@ struct ServerStatus: Equatable {
 
     var listener = Listener.stopped
     var port: UInt16 = 0
-    var wifiAddress: String?
+    var linkAddress: String?
+    /// Wi-Fi가 아닌 길로 오는 탭도 받는다.
+    var acceptsTethering = false
     var cellular = Cellular.unavailable
     /// 다른 VPN 앱이 켜져 있다.
     var hasVpn = false

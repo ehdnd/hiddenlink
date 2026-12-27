@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// 탭이 Wi-Fi로 들어와 셀룰러로 나가게 해 주는 SOCKS5 서버.
+/// 탭이 Wi-Fi 같은 가까운 길로 들어와 셀룰러로 나가게 해 주는 SOCKS5 서버.
 /// 상태는 모두 queue에서만 읽고 쓴다.
 final class SocksServer: @unchecked Sendable {
     /// 상태가 달라질 때마다 서버 큐에서 불린다. start() 전에 정한다.
@@ -38,7 +38,7 @@ final class SocksServer: @unchecked Sendable {
     private var failedUdpTrials = 0
     private var nextUdpTrial: ContinuousClock.Instant?
     private var udpTrial: UdpTrial?
-    private var wifi: WifiAddress?
+    private var link: LinkAddress?
 
     private var listener: NWListener?
     private var listenerState = ServerStatus.Listener.stopped
@@ -79,7 +79,7 @@ final class SocksServer: @unchecked Sendable {
             monitors = []
             closeListener(as: .stopped)
             endSessions()
-            wifi = nil
+            link = nil
             cellular = .unavailable
             cellularPath = nil
             provenWay = nil
@@ -97,12 +97,24 @@ final class SocksServer: @unchecked Sendable {
         }
     }
 
+    /// 이미 이어진 탭은 끊긴다. 곧 다시 연결해 온다.
+    func changeEntrance(to entrance: Entrance) {
+        queue.async { [self] in
+            guard configuration.entrance != entrance else { return }
+            configuration.entrance = entrance
+            guard timer != nil else { return }
+            closeListener(as: .opening)
+            endSessions()
+            linkDidChange()
+        }
+    }
+
     private func tick() {
         let now = ContinuousClock.now
         // 1초마다 와야 할 차례가 크게 늦었다면 앱이 멈춰 있었던 것이다. 그사이 수신 소켓은 죽었을 수 있다.
         if now - lastTick > .seconds(5) { closeListener(as: .opening) }
         lastTick = now
-        checkWifi()
+        checkLink()
         checkCellular()
         openListener()
         sessions.values.forEach { $0.tick(now) }
@@ -117,7 +129,8 @@ final class SocksServer: @unchecked Sendable {
         var status = ServerStatus()
         status.listener = listenerState
         status.port = listener?.port?.rawValue ?? configuration.port
-        status.wifiAddress = wifi?.text
+        status.linkAddress = link?.text
+        status.acceptsTethering = configuration.entrance == .wifiAndTethering
         status.cellular = cellular
         status.hasVpn = hasVpn
         status.connections = sessions.values.filter(\.isRelaying).count
@@ -144,7 +157,7 @@ final class SocksServer: @unchecked Sendable {
         cellular.pathUpdateHandler = { [weak self] path in self?.cellularDidChange(to: path) }
         // 인터넷이 없는 Wi-Fi라서 경로 상태는 믿을 수 없다. 바뀌었다는 신호로만 쓴다.
         let wifi = NWPathMonitor(requiredInterfaceType: .wifi)
-        wifi.pathUpdateHandler = { [weak self] _ in self?.wifiDidChange() }
+        wifi.pathUpdateHandler = { [weak self] _ in self?.linkDidChange() }
         monitors = [cellular, wifi]
         monitors.forEach { $0.start(queue: queue) }
     }
@@ -281,19 +294,19 @@ final class SocksServer: @unchecked Sendable {
         }
     }
 
-    private func wifiDidChange() {
+    private func linkDidChange() {
         guard timer != nil else { return }
-        checkWifi()
+        checkLink()
         openListener()
         publish(.now)
     }
 
-    private func checkWifi() {
-        let old = wifi
-        wifi = WifiAddress.current(includingWired: !configuration.wifiOnly)
-        guard configuration.wifiOnly else { return }
-        egress.localSubnets = wifi?.subnets ?? []
-        if wifi?.ipv4 != old?.ipv4 {
+    private func checkLink() {
+        let old = link
+        link = LinkAddress.current(through: configuration.entrance.kinds)
+        guard configuration.entrance != .anywhere else { return }
+        egress.localSubnets = link?.subnets ?? []
+        if link?.ipv4 != old?.ipv4 {
             // 옛 주소에 묶인 연결은 더는 쓸 수 없다.
             closeListener(as: .opening)
             endSessions()
@@ -304,12 +317,12 @@ final class SocksServer: @unchecked Sendable {
 
     private func openListener() {
         guard listener == nil else { return }
-        if configuration.wifiOnly {
-            guard let wifi else {
-                listenerState = .noWifi
+        if configuration.entrance != .anywhere {
+            guard let link else {
+                listenerState = .noLink
                 return
             }
-            guard !wifi.isSelfAssigned else {
+            guard !link.isSelfAssigned else {
                 listenerState = .noAddress
                 return
             }
@@ -339,14 +352,15 @@ final class SocksServer: @unchecked Sendable {
         parameters.allowLocalEndpointReuse = true
         let port = NWEndpoint.Port(rawValue: configuration.port) ?? .any
 
-        guard configuration.wifiOnly else { return try NWListener(using: parameters, on: port) }
+        guard configuration.entrance != .anywhere else { return try NWListener(using: parameters, on: port) }
         // 인터넷이 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다.
-        // 그래서 실패할 때마다 Wi-Fi 주소에 직접 묶는 방법과 번갈아 시도한다.
-        if !listenerFailures.isMultiple(of: 2), let wifi, let address = IPv4Address(Data(wifi.ipv4)) {
+        // 그래서 실패할 때마다 이어진 길의 주소에 직접 묶는 방법과 번갈아 시도한다.
+        if !listenerFailures.isMultiple(of: 2), let link, let address = IPv4Address(Data(link.ipv4)) {
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(address), port: port)
             return try NWListener(using: parameters)
         }
-        parameters.requiredInterfaceType = .wifi
+        // 시스템은 개인용 핫스팟을 나눠 주는 쪽을 길로 치지 않아서, 그쪽도 받을 때는 종류를 정하지 않고 isWelcome에서 가린다.
+        if configuration.entrance == .wifi { parameters.requiredInterfaceType = .wifi }
         return try NWListener(using: parameters, on: port)
     }
 
@@ -392,11 +406,11 @@ final class SocksServer: @unchecked Sendable {
         session.start()
     }
 
-    /// Wi-Fi 대역 안에 있는 상대만 받는다. 셀룰러로 들어온 연결은 여기서 걸러진다.
+    /// 탭과 이어진 대역 안에 있는 상대만 받는다. 셀룰러로 들어온 연결은 여기서 걸러진다.
     private func isWelcome(_ peer: NWEndpoint) -> Bool {
-        guard configuration.wifiOnly else { return true }
-        guard let wifi, let address = peer.ipv4 else { return false }
-        return wifi.subnets.contains { $0.contains(address) }
+        guard configuration.entrance != .anywhere else { return true }
+        guard let link, let address = peer.ipv4 else { return false }
+        return link.subnets.contains { $0.contains(address) }
     }
 
     private func endSessions() {

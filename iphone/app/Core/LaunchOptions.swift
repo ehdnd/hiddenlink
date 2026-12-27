@@ -1,11 +1,13 @@
 import Foundation
 
-/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -cellular 인터페이스, -port N, -code NNNNNN
+/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -cellular 인터페이스, -port N, -code NNNNNN
 struct LaunchOptions: Equatable {
     var autostart = false
     /// 셀룰러 검사를 바로 한다.
     var check = false
     var anyEgress = false
+    /// 유선이나 개인용 핫스팟으로 들어온 연결도 받는다. 없으면 앱은 저장해 둔 설정을 따른다.
+    var tethering = false
     /// 셀룰러로 여길 인터페이스.
     var cellularAlias: String?
     var port: UInt16?
@@ -22,6 +24,8 @@ struct LaunchOptions: Equatable {
                 autostart = true
             case "check":
                 check = true
+            case "tethering":
+                tethering = true
             case "cellular":
                 cellularAlias = rest.popFirst()
                 isValid = cellularAlias != nil

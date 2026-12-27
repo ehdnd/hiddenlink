@@ -4,6 +4,8 @@ import Darwin
 struct InterfaceAddress {
     enum Kind {
         case wired, wifi, cellular, vpn
+        /// 이 기기가 개인용 핫스팟을 나눠 주는 쪽. USB나 블루투스로 이은 기기도 여기에 있다.
+        case hotspot
     }
 
     var name: String
@@ -55,6 +57,7 @@ struct InterfaceAddress {
     private static func kind(of name: String, control: Int32) -> Kind? {
         if name.hasPrefix("utun") { return .vpn }
         if name.hasPrefix("ipsec") { return nil }  // VPN이 없어도 통화용으로 있을 수 있다.
+        if name.hasPrefix("bridge") { return .hotspot }
         // struct ifreq: 이름 16바이트, 이어지는 16바이트의 앞 4바이트로 종류가 돌아온다.
         var request = [UInt8](repeating: 0, count: 32)
         request.replaceSubrange(0..<name.utf8.count, with: name.utf8)
