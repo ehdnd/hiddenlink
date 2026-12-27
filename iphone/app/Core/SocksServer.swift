@@ -138,7 +138,7 @@ final class SocksServer: @unchecked Sendable {
             ? NWPathMonitor(requiredInterfaceType: .cellular)
             : NWPathMonitor()
         cellular.pathUpdateHandler = { [weak self] path in self?.cellularDidChange(to: path) }
-        // 라우터도 인터넷도 없는 Wi-Fi라서 경로 상태는 믿을 수 없다. 바뀌었다는 신호로만 쓴다.
+        // 인터넷이 없는 Wi-Fi라서 경로 상태는 믿을 수 없다. 바뀌었다는 신호로만 쓴다.
         let wifi = NWPathMonitor(requiredInterfaceType: .wifi)
         wifi.pathUpdateHandler = { [weak self] _ in self?.wifiDidChange() }
         monitors = [cellular, wifi]
@@ -318,7 +318,7 @@ final class SocksServer: @unchecked Sendable {
         let port = NWEndpoint.Port(rawValue: configuration.port) ?? .any
 
         guard configuration.wifiOnly else { return try NWListener(using: parameters, on: port) }
-        // 라우터가 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다.
+        // 인터넷이 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다.
         // 그래서 실패할 때마다 Wi-Fi 주소에 직접 묶는 방법과 번갈아 시도한다.
         if !listenerFailures.isMultiple(of: 2), let wifi, let address = IPv4Address(Data(wifi.ipv4)) {
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(address), port: port)
