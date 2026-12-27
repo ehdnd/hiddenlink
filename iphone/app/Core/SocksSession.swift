@@ -29,6 +29,7 @@ final class SocksSession: @unchecked Sendable {
     private var handshake: SocksHandshake
     private var clientHasFinished = false
     private var upstream: NWConnection?
+    private var destination: Destination?
     /// 마지막 조각까지 넘긴 방향.
     private var finished: Set<Traffic.Direction> = []
     private var openDirections = 2
@@ -161,6 +162,7 @@ final class SocksSession: @unchecked Sendable {
         phase = .connecting
         deadline = .now + .seconds(10)
         self.upstream = upstream
+        self.destination = destination
         upstream.stateUpdateHandler = { [weak self] state in self?.upstreamDidChange(to: state) }
         upstream.start(queue: queue)
     }
@@ -169,7 +171,7 @@ final class SocksSession: @unchecked Sendable {
         switch (phase, state) {
         case (.connecting, .ready):
             startRelay()
-        case (.connecting, .waiting) where upstream?.isWakingCellular == true:
+        case (.connecting, .waiting(let error)) where mayRecover(from: error):
             break  // 연결 제한 시간까지 기다린다.
         case (.connecting, .waiting(let error)), (.connecting, .failed(let error)):
             // 거절이나 경로 없음은 .failed가 아니라 .waiting으로 온다. 나아지기를 기다리지 않는다.
@@ -181,6 +183,11 @@ final class SocksSession: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    private func mayRecover(from error: NWError) -> Bool {
+        guard let upstream, let destination else { return false }
+        return egress.mayRecover(upstream, to: destination, from: error)
     }
 
     private func startRelay() {

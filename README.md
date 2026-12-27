@@ -238,7 +238,7 @@ sudo bench/run.sh <엔진>    # 리눅스
 
 - **탭과 아이폰 사이**: 아이폰의 TCP 7890번 포트에 사용자 이름 `tab`, 비밀번호는 여섯 자리 코드인 SOCKS5로 접속합니다. UDP는 sing-box의 UDP over TCP v2 형식으로 TCP에 싣습니다. iOS에서 로컬 네트워크로 UDP를 보내려면 권한이 필요하지만 들어온 TCP에 답하는 데는 필요 없기 때문입니다.
 - **코드 대입 막기**: 서로 다른 틀린 코드가 열 가지 들어오면, 아이폰 서버는 십 분 동안 코드를 알던 기기가 아니면 답하지 않습니다.
-- **셀룰러 고정**: 아이폰 앱은 TCP에 `requiredInterfaceType = .cellular`를, UDP에 `IP_BOUND_IF`를 씁니다. iOS가 셀룰러 길이 없다고 하거나 그 길에서 답이 없으면 셀룰러 인터페이스를 직접 찾아 `requiredInterface`로 묶고, DNS나 웹의 답을 받아 본 것만 씁니다. 파이썬 판은 둘 다 `IP_BOUND_IF`입니다.
+- **셀룰러 고정**: 아이폰 앱은 TCP에 `requiredInterfaceType = .cellular`를, UDP에 `IP_BOUND_IF`를 씁니다. iOS가 셀룰러 길이 없다고 하거나 그 길에서 답이 없으면 셀룰러 인터페이스를 직접 찾아 `requiredInterface`로 묶고, DNS나 웹의 답을 받아 본 것만 씁니다. IPv6만 있는 셀룰러에서는 IPv4 주소로 여는 연결을 iOS가 먼저 "길 없음"이라고 했다가 NAT64로 이어 주므로 10초까지 기다립니다. 파이썬 판은 둘 다 `IP_BOUND_IF`입니다.
 - **UDP 출발 포트**: 탭의 UDP 소켓 하나는 아이폰에서도 소켓 하나로 나갑니다. 상대마다 출발 포트가 달라지면 통화나 게임의 직접 연결이 안 되기 때문입니다.
 - **Android 16 이상**: `startLocalOnlyHotspot`에 넘긴 이름·비밀번호·숨김 설정은 `NETWORK_SETTINGS` 권한이 없으면 버려집니다. 앱은 자기 탭의 무선 디버깅에 직접 접속해(`engine/internal/adb`) `am instrument`로 자신에게 붙고, `UiAutomation.adoptShellPermissionIdentity`로 셸의 권한을 빌립니다(`SystemPermission`). 빌린 동안에는 `appops` 검사도 셸을 기준으로 하므로 셸에 `ACTIVATE_VPN`을 허용해 둡니다.
 - **사용량 기록**: `VpnService.Builder.setUnderlyingNetworks`에 빈 목록을 줍니다. 그러지 않으면 시스템이 그때 붙어 있던 일반 Wi‑Fi를 VPN의 바깥으로 보고, VPN으로 쓴 양을 Wi‑Fi 사용량에 넣을 수 있습니다.

@@ -25,7 +25,7 @@ final class CellularCheck: @unchecked Sendable {
     }
 
     /// captive.apple.com의 A 레코드를 묻는 DNS 질의.
-    private static let query: Data = {
+    static let query: Data = {
         var query = Data([0x48, 0x4c, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0])
         for label in ["captive", "apple", "com"] {
             query.append(UInt8(label.utf8.count))
@@ -42,6 +42,7 @@ final class CellularCheck: @unchecked Sendable {
         Target(name: "DNS 1.1.1.1", host: "1.1.1.1", port: 53, makeParameters: { .tcp }, question: framedQuery, isProof: true),
         Target(name: "DNS 8.8.8.8", host: "8.8.8.8", port: 53, makeParameters: { .tcp }, question: framedQuery, isProof: true),
         Target(name: "DNS 1.1.1.1 UDP", host: "1.1.1.1", port: 53, makeParameters: { .udp }, question: query),
+        Target(name: "DNS 8.8.8.8 UDP", host: "8.8.8.8", port: 53, makeParameters: { .udp }, question: query),
         Target(name: "1.1.1.1:443", host: "1.1.1.1", port: 443, makeParameters: { .tcp }),
         Target(name: "captive.apple.com:80", host: "captive.apple.com", port: 80, makeParameters: { .tcp }, question: Data("GET / HTTP/1.0\r\nHost: captive.apple.com\r\n\r\n".utf8), isProof: true),
     ]
@@ -127,7 +128,17 @@ final class CellularCheck: @unchecked Sendable {
                 }
             }
         }
+        // 통화와 게임에 쓰는 소켓이 통하는지도 본다.
+        var trials: [UdpTrial] = []
+        for interface in interfaces where interface.hasIPv4 {
+            group.enter()
+            trials.append(UdpTrial(interface: interface.index, queue: queue) { isWorking in
+                results.append("[\(interface.name)] UDP 소켓: \(isWorking ? "됨" : "안 됨")")
+                group.leave()
+            })
+        }
         group.notify(queue: queue) { [self] in
+            trials.removeAll()
             #if os(iOS)
             switch permission.restrictedState {
             case .restricted: lines.append("앱의 셀룰러 권한: 막힘")
@@ -158,6 +169,8 @@ private final class Attempt: @unchecked Sendable {
     private let question: Data?
     private let started = DispatchTime.now()
     private var note = "답 없음"
+    /// 한 번이라도 iOS가 길이 없다고 했는지. 그래도 이어질 수 있다.
+    private var hasWaited = false
     private var onEnd: ((String, Bool) -> Void)?
 
     init(_ connection: NWConnection, question: Data?) {
@@ -176,12 +189,13 @@ private final class Attempt: @unchecked Sendable {
         switch state {
         case .waiting(let error):
             // 나아질 수도 있으니 제한 시간까지 기다린다.
+            hasWaited = true
             note = "기다림: \(error) \(connection.currentPath?.debugDescription ?? "")"
         case .failed(let error):
             end("안 됨, \(error)")
         case .ready:
             guard let question else { return succeed() }
-            note = "연결은 됐지만 답 없음"
+            if !hasWaited { note = "연결은 됐지만 답 없음" }
             connection.send(content: question, completion: .contentProcessed { _ in })
             connection.receive(minimumIncompleteLength: 12, maximumLength: 2048) { data, _, _, error in
                 if data != nil { self.succeed() } else { self.end("안 됨, 답 대신 \(error.map { "\($0)" } ?? "끊김")") }
@@ -192,7 +206,8 @@ private final class Attempt: @unchecked Sendable {
     }
 
     private func succeed() {
-        end(isWorking: true, "됨 \((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000)ms")
+        let time = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+        end(isWorking: true, "됨 \(time)ms" + (hasWaited ? ", 처음에는 \(note)" : ""))
     }
 
     /// 결과를 알리지 않고 그만둔다.

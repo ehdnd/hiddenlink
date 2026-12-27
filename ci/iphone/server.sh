@@ -17,7 +17,7 @@ grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|av
   curl -sS -m 20 -o /dev/null -w '직접 찾은 길로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7892 \
     https://www.apple.com/library/test/success.html; DETOUR=$?
 build/hiddenlink-cli --check --cellular en0 | tee "$LOGS/check.log"
-grep -q '^\[en0\] DNS 1.1.1.1: 됨' "$LOGS/check.log" && grep -q '^\[시스템\] DNS 1.1.1.1: 안 됨' "$LOGS/check.log"; CHECK=$?
+grep -q '^\[en0\] DNS 1.1.1.1: 됨' "$LOGS/check.log" && grep -q '^\[en0\] UDP 소켓: 됨' "$LOGS/check.log" && grep -q '^\[시스템\] DNS 1.1.1.1: 안 됨' "$LOGS/check.log"; CHECK=$?
 tail -n 3 "$LOGS"/*.log
 echo "끝: $CELLULAR $GUESSING $ANY $DETOUR $CHECK"
 exit $((CELLULAR + GUESSING + ANY + DETOUR + CHECK))
