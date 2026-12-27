@@ -20,6 +20,8 @@ for _ in $(seq 20); do nc -z 127.0.0.1 7890 && break; sleep 1; done
 sleep 2; shot waiting
 python3 Tests/test-server.py --code 123456; RESULT=$?
 shot connected
+xcrun simctl terminate "$DEVICE" $PHONE
+xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240
 exit $RESULT

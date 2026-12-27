@@ -6,17 +6,26 @@ let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
     let usage = """
         잘못된 인자: \(options.rejected.joined(separator: " "))
-        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any]
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--check]
 
         """
     FileHandle.standardError.write(Data(usage.utf8))
     exit(2)
 }
 
+if options.check {
+    CellularCheck.run(alias: options.cellularAlias) { report in
+        print(report)
+        exit(0)
+    }
+    dispatchMain()
+}
+
 var configuration = ServerConfiguration(code: options.code ?? PairingCode.generate())
 configuration.port = options.port ?? configuration.port
 configuration.wifiOnly = false
 configuration.cellularOnly = !options.anyEgress
+configuration.cellularAlias = options.cellularAlias
 
 setvbuf(stdout, nil, _IOLBF, 0)
 print("code \(configuration.code)")

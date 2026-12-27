@@ -15,6 +15,7 @@ struct ContentView: View {
                 if model.isOn {
                     statusSection
                 }
+                checkSection
                 helpSection
                 screenSection
             }
@@ -88,6 +89,21 @@ struct ContentView: View {
                 .monospacedDigit()
         } header: {
             Text("상태")
+        }
+    }
+
+    private var checkSection: some View {
+        Section {
+            Button(model.isChecking ? "검사하고 있습니다" : "셀룰러 검사하기") { model.check() }
+                .disabled(model.isChecking)
+            if let report = model.report {
+                Text(verbatim: report)
+                    .font(.footnote.monospaced())
+                    .textSelection(.enabled)
+                Button("결과 복사하기") { UIPasteboard.general.string = report }
+            }
+        } footer: {
+            Text("탭에 ‘셀룰러 인터넷 없음’이 나오면 탭의 Wi-Fi에 연결된 채로 눌러 주세요. 7초쯤 걸립니다. 결과에 IP 주소와 연결 코드는 들어가지 않습니다.")
         }
     }
 

@@ -21,6 +21,8 @@ final class SocksServer: @unchecked Sendable {
     private var lastTick = ContinuousClock.now
     private var monitors: [NWPathMonitor] = []
     private var cellular = ServerStatus.Cellular.unavailable
+    private var cellularPath: NWPath?
+    private var hasVpn = false
     private var wifi: WifiAddress?
 
     private var listener: NWListener?
@@ -64,6 +66,8 @@ final class SocksServer: @unchecked Sendable {
             endSessions()
             wifi = nil
             cellular = .unavailable
+            cellularPath = nil
+            egress.detour = nil
             publish(.now)
         }
     }
@@ -82,6 +86,7 @@ final class SocksServer: @unchecked Sendable {
         if now - lastTick > .seconds(5) { closeListener(as: .opening) }
         lastTick = now
         checkWifi()
+        checkCellular()
         openListener()
         sessions.values.forEach { $0.tick(now) }
         traffic.measureSpeed(at: now)
@@ -97,6 +102,7 @@ final class SocksServer: @unchecked Sendable {
         status.port = listener?.port?.rawValue ?? configuration.port
         status.wifiAddress = wifi?.text
         status.cellular = cellular
+        status.hasVpn = hasVpn
         status.connections = sessions.values.filter(\.isRelaying).count
         if status.connections > 0 || isRecent(lastCorrectCode) {
             status.tablet = .connected
@@ -128,16 +134,34 @@ final class SocksServer: @unchecked Sendable {
 
     private func cellularDidChange(to path: NWPath) {
         guard timer != nil else { return }
-        // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
-        let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
-        let exit = path.availableInterfaces.first { !configuration.cellularOnly || $0.type == .cellular }
-        egress.interface = path.status == .satisfied && hasIPv4 ? exit?.index : nil
-        if path.status != .unsatisfied {
-            cellular = .available
-        } else {
-            cellular = path.unsatisfiedReason == .cellularDenied ? .denied : .unavailable
-        }
+        cellularPath = path
+        checkCellular()
         publish(.now)
+    }
+
+    /// 시스템이 셀룰러 길을 주지 않는 동안에는 1초마다 직접 찾아본다. 그때는 바뀌었다는 알림도 믿을 수 없다.
+    private func checkCellular() {
+        guard let path = cellularPath else { return }
+        hasVpn = InterfaceAddress.vpnName() != nil
+        guard path.status == .unsatisfied else {
+            // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
+            let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
+            let exit = path.availableInterfaces.first { !configuration.cellularOnly || $0.type == .cellular }
+            egress.interface = path.status == .satisfied && hasIPv4 ? exit?.index : nil
+            egress.detour = nil
+            cellular = .available
+            return
+        }
+        egress.interface = nil
+        egress.detour = nil
+        cellular = path.unsatisfiedReason == .cellularDenied ? .denied : .unavailable
+        guard configuration.cellularOnly, cellular == .unavailable,
+              let found = CellularInterface.all(alias: configuration.cellularAlias).first(where: \.hasRoute),
+              let detour = found.nwInterface
+        else { return }
+        egress.interface = found.hasIPv4 ? found.index : nil
+        egress.detour = detour
+        cellular = .detour
     }
 
     private func wifiDidChange() {

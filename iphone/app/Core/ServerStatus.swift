@@ -6,6 +6,8 @@ struct ServerConfiguration: Equatable {
     /// 아래 두 제한은 시험할 때만 푼다.
     var wifiOnly = true
     var cellularOnly = true
+    /// 셀룰러로 여길 인터페이스. 셀룰러가 없는 Mac에서 시험할 때만 정한다.
+    var cellularAlias: String?
 }
 
 /// 화면에 보여 줄 서버의 현재 모습.
@@ -22,6 +24,8 @@ struct ServerStatus: Equatable {
 
     enum Cellular {
         case available
+        /// 시스템은 없다고 하지만 직접 찾은 셀룰러 인터페이스로 내보낸다.
+        case detour
         case unavailable
         /// 설정에서 이 앱의 셀룰러 사용을 껐다.
         case denied
@@ -41,6 +45,8 @@ struct ServerStatus: Equatable {
     var port: UInt16 = 0
     var wifiAddress: String?
     var cellular = Cellular.unavailable
+    /// 다른 VPN 앱이 켜져 있다.
+    var hasVpn = false
     var tablet = Tablet.absent
     var connections = 0
     var up = 0

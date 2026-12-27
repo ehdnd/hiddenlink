@@ -42,22 +42,25 @@ extension ServerStatus {
         case (.denied, _):
             return StatusSummary(mood: .problem, title: "이 앱의 셀룰러 사용이 꺼져 있습니다",
                                  advice: "아래 ‘설정 열기’를 눌러 ‘셀룰러 데이터’를 켜 주세요.")
+        case (.unavailable, _) where hasVpn:
+            return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
+                                 advice: "VPN이 켜져 있습니다. SideStore용 VPN이나 광고 차단 앱을 끄고 기다려 주세요. 그래도 안 되면 설정 > 셀룰러에서 ‘셀룰러 데이터’와 앱 목록의 ‘히든링크’가 켜져 있는지 봐 주세요.")
         case (.unavailable, _):
             return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
-                                 advice: "에어플레인 모드를 끄고 설정 > 셀룰러에서 ‘셀룰러 데이터’를 켜 주세요.")
-        case (.available, .absent):
+                                 advice: "에어플레인 모드를 끄고, 설정 > 셀룰러에서 ‘셀룰러 데이터’와 앱 목록의 ‘히든링크’를 켜 주세요. 모두 켜져 있으면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
+        case (_, .absent):
             return StatusSummary(mood: .waiting, title: "탭을 기다리고 있습니다",
                                  advice: "탭 앱에서 ‘연결 시작’을 눌러 주세요. 그래도 연결되지 않으면 iPhone이 탭의 Wi-Fi에 연결되어 있는지 확인해 주세요.")
-        case (.available, .withoutCode):
+        case (_, .withoutCode):
             return StatusSummary(mood: .waiting, title: "탭을 찾았습니다",
                                  advice: "아래 여섯 자리 숫자를 탭 앱에 입력해 주세요.")
-        case (.available, .tooManyWrongCodes):
+        case (_, .tooManyWrongCodes):
             return StatusSummary(mood: .problem, title: "틀린 코드가 너무 많이 들어왔습니다",
                                  advice: "아래 ‘코드 새로 만들기’를 누르고 새 숫자를 탭 앱에 입력해 주세요.")
-        case (.available, .wrongCode):
+        case (_, .wrongCode):
             return StatusSummary(mood: .problem, title: "탭에 입력한 코드가 다릅니다",
                                  advice: "아래 여섯 자리 숫자를 탭 앱에 다시 입력해 주세요.")
-        case (.available, .connected):
+        case (_, .connected):
             return StatusSummary(mood: .good, title: "탭이 연결되었습니다",
                                  advice: "화면을 꺼도 이어지도록 만들었습니다. 끊기면 아래 ‘화면 켜두기’를 켜 주세요. 앱을 위로 밀어 종료하지는 말아 주세요.")
         }
@@ -70,6 +73,7 @@ extension ServerStatus {
     var cellularText: String {
         switch cellular {
         case .available: return "사용 가능"
+        case .detour: return "직접 찾아서 사용"
         case .unavailable: return "없음"
         case .denied: return "이 앱에서 꺼져 있음"
         }

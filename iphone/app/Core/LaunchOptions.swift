@@ -1,9 +1,13 @@
 import Foundation
 
-/// 시험할 때 쓰는 실행 인자: -autostart, -egress cellular|any, -port N, -code NNNNNN
+/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -cellular 인터페이스, -port N, -code NNNNNN
 struct LaunchOptions: Equatable {
     var autostart = false
+    /// 셀룰러 검사를 바로 한다.
+    var check = false
     var anyEgress = false
+    /// 셀룰러로 여길 인터페이스.
+    var cellularAlias: String?
     var port: UInt16?
     var code: String?
     /// 모르는 인자와 값이 잘못된 인자.
@@ -16,6 +20,11 @@ struct LaunchOptions: Equatable {
             switch argument.drop(while: { $0 == "-" }) {
             case "autostart":
                 autostart = true
+            case "check":
+                check = true
+            case "cellular":
+                cellularAlias = rest.popFirst()
+                isValid = cellularAlias != nil
             case "egress":
                 let value = rest.popFirst()
                 anyEgress = value == "any"

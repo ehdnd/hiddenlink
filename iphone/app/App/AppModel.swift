@@ -8,6 +8,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var code: String
     /// false면 화면을 떠나는 순간 iOS가 서버를 멈출 수 있다.
     @Published private(set) var worksInBackground = true
+    /// 셀룰러 검사의 결과.
+    @Published private(set) var report: String?
+    @Published private(set) var isChecking = false
     @Published var keepsScreenOn: Bool {
         didSet {
             defaults.set(keepsScreenOn, forKey: Key.keepsScreenOn)
@@ -53,6 +56,7 @@ final class AppModel: ObservableObject {
         configuration.port = options.port ?? configuration.port
         configuration.wifiOnly = !options.anyEgress
         configuration.cellularOnly = !options.anyEgress
+        configuration.cellularAlias = options.cellularAlias
         self.code = configuration.code
         server = SocksServer(configuration: configuration)
         keepsScreenOn = defaults.bool(forKey: Key.keepsScreenOn)
@@ -66,6 +70,19 @@ final class AppModel: ObservableObject {
     /// 지난번에 켜 둔 채로 앱이 종료되었다면 다시 켠다.
     func restore() {
         if options.autostart || defaults.bool(forKey: Key.isOn) { turnOn() }
+        if options.check { check() }
+    }
+
+    func check() {
+        guard !isChecking else { return }
+        isChecking = true
+        CellularCheck.run(alias: options.cellularAlias) { report in
+            DispatchQueue.main.async { [weak self] in
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                self?.report = "히든링크 \(version)\n\(report)"
+                self?.isChecking = false
+            }
+        }
     }
 
     func makeNewCode() {

@@ -251,6 +251,10 @@ func testLaunchOptions() {
     expect(all.code, "012345")
     expect(all.rejected, [])
     expect(LaunchOptions(["--port", "0", "--egress", "cellular"]).port, 0)
+    let check = LaunchOptions(["--check", "--cellular", "en0"])
+    expect(check.check, true)
+    expect(check.cellularAlias, "en0")
+    expect(LaunchOptions(["-cellular"]).rejected, ["-cellular"])
     let bad = LaunchOptions(["-NSDoubleLocalizedStrings", "YES", "-port", "70000", "-code", "12", "-egress", "wifi", "-port"])
     expect(bad.rejected, ["-NSDoubleLocalizedStrings", "YES", "-port", "-code", "-egress", "-port"])
     expect(bad.anyEgress, false)
@@ -265,6 +269,12 @@ func testStatusText() {
     }
     status.listener = .open
     expect(status.summary.title, "셀룰러 인터넷이 없습니다")
+    let advice = status.summary.advice
+    status.hasVpn = true
+    expect(status.summary.title, "셀룰러 인터넷이 없습니다")
+    expect(status.summary.advice == advice, false)
+    status.cellular = .detour
+    expect(status.summary.mood, .waiting)
     status.cellular = .denied
     expect(status.summary.title, "이 앱의 셀룰러 사용이 꺼져 있습니다")
     status.cellular = .available
