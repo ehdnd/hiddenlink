@@ -5,9 +5,8 @@ import Network
 final class Egress {
     /// 탭과 함께 쓰는 Wi-Fi 대역. 여기로는 내보내지 않는다.
     var localSubnets: [Subnet] = []
-    /// 셀룰러에 이 버전의 주소가 있는지. 없으면 시스템이 다른 버전으로 바꿔 보내므로 주소를 정해 두면 안 된다.
-    var supportsIPv4 = true
-    var supportsIPv6 = true
+    /// UDP 소켓을 묶을 인터페이스의 번호. 셀룰러가 잠들었거나 IPv4 주소가 없으면 nil이고, 그때는 NWConnection이 알아서 한다.
+    var interface: Int?
 
     private let cellularOnly: Bool
 
@@ -26,14 +25,17 @@ final class Egress {
         return connection(to: destination, using: NWParameters(tls: nil, tcp: options))
     }
 
-    /// 허용하지 않는 목적지면 nil. 포트를 주면 되도록 그 포트로 내보낸다.
-    func udpConnection(to destination: Destination, from port: NWEndpoint.Port?) -> NWConnection? {
-        let parameters = NWParameters(dtls: nil, udp: NWProtocolUDP.Options())
-        if let port, let host = ownHost(for: destination.host) {
-            parameters.allowLocalEndpointReuse = true
-            parameters.requiredLocalEndpoint = .hostPort(host: host, port: port)
-        }
-        return connection(to: destination, using: parameters)
+    /// 허용하지 않는 목적지면 nil.
+    func udpConnection(to destination: Destination) -> NWConnection? {
+        connection(to: destination, using: NWParameters(dtls: nil, udp: NWProtocolUDP.Options()))
+    }
+
+    func udpSocket(queue: DispatchQueue) -> UdpSocket? {
+        interface.flatMap { UdpSocket(interface: $0, queue: queue) }
+    }
+
+    func allows(_ destination: Destination) -> Bool {
+        destination.port != 0 && !destination.host.isLocal(subnets: localSubnets)
     }
 
     static func reply(for error: NWError, on path: NWPath?) -> SocksReply {
@@ -46,21 +48,13 @@ final class Egress {
     }
 
     private func connection(to destination: Destination, using parameters: NWParameters) -> NWConnection? {
-        guard destination.port != 0, !destination.host.isLocal(subnets: localSubnets),
+        guard allows(destination),
               let port = NWEndpoint.Port(rawValue: destination.port),
               let host = endpointHost(destination.host)
         else { return nil }
         if cellularOnly { parameters.requiredInterfaceType = .cellular }
         parameters.preferNoProxies = true
         return NWConnection(host: host, port: port, using: parameters)
-    }
-
-    private func ownHost(for remote: Destination.Host) -> NWEndpoint.Host? {
-        switch remote.normalized {
-        case .ipv4 where supportsIPv4: return .ipv4(.any)
-        case .ipv6 where supportsIPv6: return .ipv6(.any)
-        default: return nil
-        }
     }
 
     private func endpointHost(_ host: Destination.Host) -> NWEndpoint.Host? {

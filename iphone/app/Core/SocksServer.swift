@@ -128,8 +128,10 @@ final class SocksServer: @unchecked Sendable {
 
     private func cellularDidChange(to path: NWPath) {
         guard timer != nil else { return }
-        egress.supportsIPv4 = path.supportsIPv4
-        egress.supportsIPv6 = path.supportsIPv6
+        // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
+        let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
+        let exit = path.availableInterfaces.first { !configuration.cellularOnly || $0.type == .cellular }
+        egress.interface = path.status == .satisfied && hasIPv4 ? exit?.index : nil
         if path.status != .unsatisfied {
             cellular = .available
         } else {
