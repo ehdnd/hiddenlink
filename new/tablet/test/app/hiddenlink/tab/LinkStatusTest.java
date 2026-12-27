@@ -66,7 +66,7 @@ public class LinkStatusTest {
                 .withPhone(PhoneState.IDLE).withVpn(false).withSpeed(SpeedMeter.Speed.ZERO).otherWifi());
         assertEquals(connected, warned.withOtherWifi(OtherWifi.NONE));
         assertEquals(OtherWifi.NONE, LinkStatus.STOPPED.otherWifi());
-        assertShows(LinkStatus.STOPPED.withOtherWifi(OtherWifi.MAY_RETURN), Headline.STOPPED,
+        assertShows(LinkStatus.STOPPED.withOtherWifi(OtherWifi.LEFT_ON), Headline.STOPPED,
                 Step.OFF, Step.OFF, Step.OFF);
     }
 

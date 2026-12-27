@@ -27,6 +27,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final long VPN_REGISTRATION_MS = 200;
     private static final long POLL_MS = 2_000;
     private static final long POLL_WITHOUT_WIFI_MS = 500;
+    private static final int POLLS_WITHOUT_ADDRESS = 10; // 5초
     private static final long CODE_CHECK_MS = 6_000;
 
     private final LinkService service;
@@ -42,6 +43,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN. {@link #clearWifiLabel} 참고. */
     private ParcelFileDescriptor emptyVpn;
     private boolean searching; // Wi-Fi가 처음으로 켜진 뒤부터 true
+    private int pollsWithoutAddress;
     private Engine engine; // 다시 실행하기를 기다리는 동안에는 null
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
     private SpeedMeter speedMeter;
@@ -88,9 +90,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         closeVpn(tun); // 엔진까지 끝나면 VPN이 닫힌다.
     }
 
-    /** 숨김 Wi-Fi를 켠 적이 있는가. */
-    boolean madeWifi() {
-        return ap != null && searching;
+    /** 켜지 못하고 끝난 것이 아니라 한 번이라도 아이폰을 찾기 시작했는가. */
+    boolean wasUsed() {
+        return searching;
     }
 
     boolean usesSameWifi(LinkSettings other) {
@@ -118,17 +120,18 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     private void startWifi() {
         show(status.withWifi(LinkStatus.Wifi.STARTING));
-        if (tun == null && emptyVpn == null && sharesInterface()) {
+        if (sharesInterface() && tun == null && emptyVpn == null) {
             openEmptyVpn();
         }
-        Log.i(TAG, "동시에 켤 수 있음: " + wifi.isStaApConcurrencySupported() + ", 빈 VPN: " + (emptyVpn != null));
         ap = new HiddenAp(wifi, link, settings, this);
         ap.start();
     }
 
     @Override
     public void onWifiStarted() {
-        clearWifiLabel();
+        if (sharesInterface()) {
+            clearWifiLabel();
+        }
         show(status.withWifi(LinkStatus.Wifi.HIDDEN));
         if (!searching) {
             startSearching();
@@ -208,6 +211,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         } catch (SocketException e) {
             Log.w(TAG, "네트워크 인터페이스를 읽지 못함", e);
         }
+        restartWifiWithoutAddress();
         show(status.withOtherWifi(TabNetworks.onOtherWifi(connectivity)
                 ? LinkStatus.OtherWifi.CONNECTED : LinkStatus.OtherWifi.NONE));
         if (status.vpn()) {
@@ -215,6 +219,19 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
         showSpeed();
         later(this::pollNetworks, status.nets().isEmpty() ? POLL_WITHOUT_WIFI_MS : POLL_MS);
+    }
+
+    /**
+     * 켜졌다는 숨김 Wi-Fi에 주소가 없으면 다시 켠다. 일반 Wi-Fi가 쓰던 인터페이스를 숨김 Wi-Fi가 넘겨받을 때, 시스템이 일반
+     * Wi-Fi의 주소를 뒤늦게 지우면서 방금 붙인 주소까지 지우는 일이 있다. 그러면 아이폰이 붙지 못한다.
+     */
+    private void restartWifiWithoutAddress() {
+        if (status.wifi() != LinkStatus.Wifi.HIDDEN || !status.nets().isEmpty()) {
+            pollsWithoutAddress = 0;
+        } else if (++pollsWithoutAddress == POLLS_WITHOUT_ADDRESS) {
+            Log.w(TAG, "숨김 Wi-Fi에 주소가 없어 다시 켬");
+            restartWifi(Problem.WIFI_START_FAILED);
+        }
     }
 
     // 엔진

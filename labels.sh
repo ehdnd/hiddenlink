@@ -45,34 +45,21 @@ root "sh -c 'sed -e \"s#<string name=.phone_address.></string>#<string name=\\\"
 open_app; sleep 2
 adb shell dumpsys wifi | grep -i -E 'concurren' | head -5
 
-say '== A. 일반 Wi-Fi가 끊긴 뒤에 켜기. 탭에 다른 인터넷은 없음'
-adb shell svc wifi enable; wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open; wait_for 40 on_wifi; adb shell svc data disable; sleep 3
-say '일반 Wi-Fi에 붙어 있음'; labels
-adb shell svc wifi disable; wait_for 15 not on_wifi; sleep 3
-base; say '일반 Wi-Fi를 끊은 뒤'; labels
-phone_off; start; wait_for 25 hotspot; sleep 2; say "숨김 Wi-Fi가 $(ap_name)에 켜짐"
-grew '켜진 직후'
-blast; grew '아이폰을 기다리는 동안 700KB'
-phone_on; wait_for 30 connected; sleep 2; grew '연결된 뒤'
-blast; grew '연결된 채로 700KB'
-stop; phone_off
-
-say '== B. 일반 Wi-Fi에 붙은 채로 켜기'
-adb shell svc wifi enable; wait_for 40 on_wifi; sleep 4; labels; base
-start; wait_for 25 hotspot; sleep 2; grew '켜진 직후'
-blast; grew '아이폰을 기다리는 동안 700KB'
-phone_on; wait_for 30 connected; sleep 2; grew '연결된 뒤'
-blast; grew '연결된 채로 700KB'
-
-say '== C. 연결된 채로 숨김 Wi-Fi가 죽고, 그 사이 일반 Wi-Fi가 돌아왔다가 다시 켜짐'
-adb shell ps -A | grep -i -E 'hostapd|wpa_supplicant'
-back=0
-for round in 1 2 3 4 5; do
-  pid=$(root pidof hostapd | tr -d '\r'); root kill -9 $pid; say "hostapd($pid)를 죽임 $round"; sleep 1
-  for _ in $(seq 25); do on_wifi && { back=1; say '  일반 Wi-Fi가 돌아옴'; labels; }; hotspot && break; sleep 0.3; done
-  sleep 2; say "  숨김 Wi-Fi: $(ap_name)"; labels; [ $back = 1 ] && break
+say '== 일반 Wi-Fi에 붙은 채로 켜고 끄기를 되풀이'
+adb shell svc wifi enable; wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open; wait_for 40 on_wifi; adb shell svc data disable; phone_on; sleep 3
+address() { adb shell ip -4 -o addr show dev wlan0 | grep -o -E 'inet [0-9./]+' | cut -d' ' -f2 | tr '\n' ' '; }
+vpn_up() { adb shell dumpsys connectivity | grep 'NetworkAgentInfo{.*VPN:app.hiddenlink.tab' >/dev/null && vpn; }
+bad=0 total=0 until=$((SECONDS + 330))
+while [ $SECONDS -lt $until ]; do
+  total=$((total + 1)); wait_for 40 on_wifi; sleep 2; adb logcat -c; before=$(address)
+  $UI tap '^연결 시작$' 15 >/dev/null; t=$SECONDS; wait_for 25 hotspot; sleep 2; first=$(address); ok=연결됨
+  for _ in $(seq 25); do reached=$(grep -c . /dev/null); see=$(adb shell dumpsys notification --noredact | grep -A 60 "NotificationRecord.*pkg=$PKG.*id=1 " | grep -m1 -o 'android.title=.*'); [[ $see == *연결되었습니다* ]] && break; sleep 1; done
+  [[ $see == *연결되었습니다* ]] || { ok=연결\ 안\ 됨; }
+  say "$total: 전 주소 $before→ 켠 뒤 ${first:-없음 }, $ok ($((SECONDS - t))초) $see"
+  if [ -z "$first" ] || [ "$ok" != 연결됨 ]; then
+    bad=$((bad + 1)); adb shell ip addr show dev wlan0 | head -8; adb logcat -d -v time | grep -E 'HiddenLink|IpServer|IpClient.wlan0|SoftApManager|Tethering|DhcpServer|clearInterfaceAddresses|InterfaceController|netd ' | grep -v -E 'stats|Provisioning' | cut -c1-220 | tail -70
+  fi
+  $UI tap '^연결 끊기$' 15 >/dev/null; wait_for 15 not hotspot
 done
-base; blast; grew '다시 켜진 뒤 700KB'
-wait_for 10 connected; vpn && say 'VPN 열려 있음'
-stop
+say "주소가 없거나 연결되지 않은 것: $bad / $total"
 say '== 앱의 기록'; logs 60

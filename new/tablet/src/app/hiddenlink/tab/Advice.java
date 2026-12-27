@@ -51,8 +51,8 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
             case NONE -> null;
             case CONNECTED -> retryOr(Action.OPEN_WIFI_SETTINGS,
                     R.string.other_wifi, R.string.other_wifi_guide);
-            case MAY_RETURN -> retryOr(Action.OPEN_WIFI_SETTINGS,
-                    R.string.other_wifi_may_return, R.string.other_wifi_may_return_guide);
+            case LEFT_ON -> retryOr(Action.OPEN_WIFI_SETTINGS,
+                    R.string.wifi_left_on, R.string.wifi_left_on_guide);
         };
     }
 

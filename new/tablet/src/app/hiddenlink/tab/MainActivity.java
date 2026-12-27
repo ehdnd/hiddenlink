@@ -76,12 +76,12 @@ public final class MainActivity extends Activity {
         render(StatusHub.current());
     }
 
-    /** 설정이나 빠른 설정에서 탭의 Wi-Fi를 끄고 돌아왔으면, 다시 붙을 수 있다는 안내를 거둔다. */
+    /** Wi-Fi 설정이나 빠른 설정에서 탭의 Wi-Fi를 끄고 돌아왔으면 켜져 있다는 안내를 거둔다. */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         LinkStatus status = StatusHub.current();
-        if (hasFocus && status.otherWifi() == LinkStatus.OtherWifi.MAY_RETURN
+        if (hasFocus && status.otherWifi() == LinkStatus.OtherWifi.LEFT_ON
                 && !TabNetworks.isWifiSwitchOn(this)) {
             StatusHub.publish(status.withOtherWifi(LinkStatus.OtherWifi.NONE));
         }

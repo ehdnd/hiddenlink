@@ -1,4 +1,4 @@
-name: 이름표 실험
+name: 주소 없이 켜지는 일
 on: push
 permissions: { contents: read }
 jobs:

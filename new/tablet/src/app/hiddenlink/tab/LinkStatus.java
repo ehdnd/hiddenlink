@@ -25,8 +25,8 @@ record LinkStatus(Wifi wifi, List<Net> nets, OtherWifi otherWifi, PhoneState pho
         NONE,
         /** 연결 중인데 일반 Wi-Fi에도 붙어 있다. */
         CONNECTED,
-        /** 숨김 Wi-Fi가 꺼졌고 탭의 Wi-Fi는 켜져 있어서, 저장해 둔 Wi-Fi에 저절로 다시 붙을 수 있다. */
-        MAY_RETURN
+        /** 연결이 끝났는데 탭의 Wi-Fi가 켜져 있다. 숨김 Wi-Fi가 꺼지면 저장해 둔 Wi-Fi에 저절로 다시 붙는다. */
+        LEFT_ON
     }
 
     /** 전체 상태를 한마디로 줄인 것. */

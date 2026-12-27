@@ -7,7 +7,6 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.net.ConnectivityManager;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -123,9 +122,8 @@ public final class LinkService extends VpnService {
     void stopBecause(Problem problem) {
         LinkStatus stopped = LinkStatus.stoppedBy(problem);
         if (session != null) {
-            if (session.madeWifi() && TabNetworks.isWifiSwitchOn(this)
-                    && !TabNetworks.onOtherWifi(getSystemService(ConnectivityManager.class))) {
-                stopped = stopped.withOtherWifi(LinkStatus.OtherWifi.MAY_RETURN);
+            if (session.wasUsed() && TabNetworks.isWifiSwitchOn(this)) {
+                stopped = stopped.withOtherWifi(LinkStatus.OtherWifi.LEFT_ON);
             }
             session.close();
             session = null;
@@ -157,25 +155,25 @@ public final class LinkService extends VpnService {
 
     private void showOtherWifi(NotificationManager notifications, LinkStatus status) {
         Advice advice = Advice.of(status.otherWifi());
-        // 연결을 끝낸 뒤의 안내는 지금 보고 있는 화면에 나왔으면 그것으로 됐다.
+        // 연결이 끝났다는 안내는 앱의 화면이 열려 있으면 거기 나온 것으로 됐다.
         if (advice == null || !status.running() && StatusHub.isWatched()) {
             notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
         } else {
-            notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification(advice,
-                    status.running() ? CHANNEL_OTHER_WIFI : CHANNEL));
+            notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification(advice, status.running()));
         }
     }
 
-    private Notification otherWifiNotification(Advice advice, String channel) {
+    /** 연결 중에는 소리를 내며 알리고, 끝난 뒤의 안내는 조용히 띄운다. */
+    private Notification otherWifiNotification(Advice advice, boolean running) {
         String guide = getString(advice.guide());
-        return new Notification.Builder(this, channel)
+        return new Notification.Builder(this, running ? CHANNEL_OTHER_WIFI : CHANNEL)
                 .setSmallIcon(R.drawable.ic_link)
                 .setContentTitle(getString(advice.title()))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
                 .setContentIntent(PendingIntent.getActivity(this, 1,
                         new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE))
-                .setAutoCancel(channel.equals(CHANNEL)) // 끝낸 뒤의 안내는 한 번 보면 된다.
+                .setAutoCancel(!running)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .build();
     }
