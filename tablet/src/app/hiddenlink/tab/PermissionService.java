@@ -41,7 +41,7 @@ public final class PermissionService extends Service {
         CODE_NEEDED(R.string.permission_code_needed, R.string.permission_code_needed_guide),
         CODE_WRONG(R.string.permission_code_wrong, R.string.permission_code_needed_guide),
         /** 무선 디버깅은 Wi-Fi에 연결되어 있어야 켜진다. */
-        WIFI_NEEDED(R.string.permission_wifi_needed, R.string.permission_wifi_needed_guide),
+        WIFI_NEEDED(R.string.wifi_needs_system_permission, R.string.permission_wifi_needed_guide),
         WORKING(R.string.permission_working, R.string.permission_working_guide),
         BORROWED(R.string.permission_borrowed, R.string.permission_borrowed_guide),
         /** 무선 디버깅이 이 앱을 잊었다. 코드로 다시 페어링해야 한다. */
@@ -405,7 +405,7 @@ public final class PermissionService extends Service {
                 .build()).build();
     }
 
-    /** 나중에 Wi-Fi가 없는 곳에서야 알게 되면 권한을 받을 길이 없다. */
+    /** 나중에 PC도 Wi-Fi도 없는 곳에서야 알게 되면 권한을 받을 길이 없다. */
     private Notification gaveUpNotification() {
         String guide = getString(R.string.permission_gave_up_guide);
         return new Notification.Builder(this, CHANNEL_ALONE)

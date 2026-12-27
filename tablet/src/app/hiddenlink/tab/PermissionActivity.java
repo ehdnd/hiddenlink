@@ -130,7 +130,7 @@ public final class PermissionActivity extends Activity {
             advise(stage.title, getString(stage.guide), 0, null);
         } else if (!onWifi) {
             advise(R.string.permission_wifi_needed, getString(R.string.permission_wifi_needed_guide),
-                    R.string.permission_open_wifi, new Intent(Settings.ACTION_WIFI_SETTINGS));
+                    R.string.open_wifi_settings, new Intent(Settings.ACTION_WIFI_SETTINGS));
         } else if (!developerOptions) {
             advise(R.string.permission_developer_needed,
                     getString(R.string.permission_developer_needed_guide),

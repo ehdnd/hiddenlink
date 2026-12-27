@@ -29,9 +29,11 @@ final class UdpSocket {
         guard descriptor >= 0 else { return nil }
         var index = UInt32(interface)
         var size = Int32(Self.largestDatagram) // 기본값으로는 9KB가 넘는 데이터그램을 보낼 수 없다.
+        var on: Int32 = 1 // 앱이 멈춘 동안 시스템이 거둬 간 소켓에 보내면 SIGPIPE로 앱이 죽는다.
         guard index != 0,
               setsockopt(descriptor, Int32(IPPROTO_IP), IP_BOUND_IF, &index, socklen_t(MemoryLayout.size(ofValue: index))) == 0,
               setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout.size(ofValue: size))) == 0,
+              setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout.size(ofValue: on))) == 0,
               fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0
         else {
             Darwin.close(descriptor)

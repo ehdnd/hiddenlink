@@ -213,6 +213,7 @@ public final class MainActivity extends Activity {
             case OPEN_OUR_SETTINGS -> openSettings();
             case GET_SYSTEM_PERMISSION -> askPermissions();
             case OPEN_HOTSPOT_SETTINGS -> open(new Intent("android.settings.TETHER_SETTINGS"));
+            case OPEN_WIFI_SETTINGS -> open(new Intent(Settings.ACTION_WIFI_SETTINGS));
             case OPEN_VPN_SETTINGS -> open(new Intent(Settings.ACTION_VPN_SETTINGS));
             case OPEN_APP_PERMISSIONS -> open(new Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

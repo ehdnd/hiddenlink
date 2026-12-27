@@ -12,7 +12,7 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
 
     enum Action {
         NONE, ENTER_CODE, OPEN_HOTSPOT_SETTINGS, OPEN_APP_PERMISSIONS, OPEN_VPN_SETTINGS,
-        OPEN_OUR_SETTINGS, GET_SYSTEM_PERMISSION
+        OPEN_OUR_SETTINGS, GET_SYSTEM_PERMISSION, OPEN_WIFI_SETTINGS
     }
 
     private static Advice tell(int title, int guide) {

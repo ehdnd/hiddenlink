@@ -48,6 +48,19 @@ final class TabNetworks {
         }
     }
 
+    /** 탭이 공유기 같은 일반 Wi-Fi에도 붙어 있는가. 탭이 직접 만든 Wi-Fi는 치지 않는다. */
+    static boolean onOtherWifi(ConnectivityManager connectivity) {
+        for (Network network : connectivity.getAllNetworks()) {
+            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+            if (capabilities != null && !madeByTab(capabilities)
+                    && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 탭 쪽 주소가 {@code address}인 VPN. 방금 열어서 아직 시스템에 등록되지 않았으면 null이다. */
     static Network findVpn(ConnectivityManager connectivity, String address) {
         for (Network network : connectivity.getAllNetworks()) {
@@ -69,13 +82,16 @@ final class TabNetworks {
         for (Network network : connectivity.getAllNetworks()) {
             LinkProperties link = connectivity.getLinkProperties(network);
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
-            // Android 15부터는 탭이 직접 만든 Wi-Fi도 '로컬 네트워크'로 이 목록에 나올 수 있다.
-            boolean madeByTab = capabilities != null && capabilities.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK);
-            if (link != null && link.getInterfaceName() != null && !madeByTab) {
+            if (link != null && link.getInterfaceName() != null
+                    && !(capabilities != null && madeByTab(capabilities))) {
                 names.add(link.getInterfaceName());
             }
         }
         return names;
+    }
+
+    /** Android 15부터는 탭이 직접 만든 Wi-Fi도 '로컬 네트워크'로 시스템의 목록에 나올 수 있다. */
+    private static boolean madeByTab(NetworkCapabilities capabilities) {
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK);
     }
 }
