@@ -103,7 +103,7 @@ struct ContentView: View {
                 Button("결과 복사하기") { UIPasteboard.general.string = report }
             }
         } footer: {
-            Text("탭에 ‘셀룰러 인터넷 없음’이 나오면 탭의 Wi-Fi에 연결된 채로 눌러 주세요. 7초쯤 걸립니다. 결과에 IP 주소와 연결 코드는 들어가지 않습니다.")
+            Text("탭에 ‘셀룰러 인터넷 없음’이 나올 때 씁니다. 설정에서 Wi-Fi를 끄고 한 번, 탭의 Wi-Fi에 연결하고 한 번 눌러 결과를 견줘 보세요. 7초쯤 걸리고, IP 주소와 연결 코드는 적지 않습니다.")
         }
     }
 

@@ -7,13 +7,11 @@ final class Egress {
     var localSubnets: [Subnet] = []
     /// UDP 소켓을 묶을 인터페이스의 번호. 셀룰러가 잠들었거나 IPv4 주소가 없으면 nil이고, 그때는 NWConnection이 알아서 한다.
     var interface: Int?
-    /// 시스템이 셀룰러 길이 없다고 할 때 대신 쓸, 직접 찾은 셀룰러 인터페이스.
-    var detour: NWInterface?
-
-    private let cellularOnly: Bool
+    /// nil이면 어디로든 내보낸다. 시험할 때만 그렇게 한다.
+    var way: CellularWay?
 
     init(cellularOnly: Bool) {
-        self.cellularOnly = cellularOnly
+        way = cellularOnly ? .system : nil
     }
 
     /// 허용하지 않는 목적지면 nil.
@@ -54,11 +52,7 @@ final class Egress {
               let port = NWEndpoint.Port(rawValue: destination.port),
               let host = endpointHost(destination.host)
         else { return nil }
-        if let detour {
-            parameters.requiredInterface = detour
-        } else if cellularOnly {
-            parameters.requiredInterfaceType = .cellular
-        }
+        way?.apply(to: parameters)
         parameters.preferNoProxies = true
         return NWConnection(host: host, port: port, using: parameters)
     }

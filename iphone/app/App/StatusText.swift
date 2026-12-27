@@ -44,10 +44,13 @@ extension ServerStatus {
                                  advice: "아래 ‘설정 열기’를 눌러 ‘셀룰러 데이터’를 켜 주세요.")
         case (.unavailable, _) where hasVpn:
             return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
-                                 advice: "VPN이 켜져 있습니다. SideStore용 VPN이나 광고 차단 앱을 끄고 기다려 주세요. 그래도 안 되면 설정 > 셀룰러에서 ‘셀룰러 데이터’와 앱 목록의 ‘히든링크’가 켜져 있는지 봐 주세요.")
+                                 advice: "VPN이 켜져 있습니다. SideStore용 VPN이나 광고 차단 앱을 끄고 기다려 주세요. 그래도 안 되면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
         case (.unavailable, _):
             return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
-                                 advice: "에어플레인 모드를 끄고, 설정 > 셀룰러에서 ‘셀룰러 데이터’와 앱 목록의 ‘히든링크’를 켜 주세요. 모두 켜져 있으면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
+                                 advice: "에어플레인 모드를 끄고 설정 > 셀룰러에서 ‘셀룰러 데이터’를 켜 주세요. 앱 목록에 ‘히든링크’가 있으면 그것도 켜 주세요. 없거나 이미 켜져 있으면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
+        case (.silent, _):
+            return StatusSummary(mood: .problem, title: "셀룰러에서 아무 답이 없습니다",
+                                 advice: "신호가 잡히는지, 다른 앱은 셀룰러로 되는지 봐 주세요. 다른 앱이 된다면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
         case (_, .absent):
             return StatusSummary(mood: .waiting, title: "탭을 기다리고 있습니다",
                                  advice: "탭 앱에서 ‘연결 시작’을 눌러 주세요. 그래도 연결되지 않으면 iPhone이 탭의 Wi-Fi에 연결되어 있는지 확인해 주세요.")
@@ -74,6 +77,7 @@ extension ServerStatus {
         switch cellular {
         case .available: return "사용 가능"
         case .detour: return "직접 찾아서 사용"
+        case .silent: return "답 없음"
         case .unavailable: return "없음"
         case .denied: return "이 앱에서 꺼져 있음"
         }

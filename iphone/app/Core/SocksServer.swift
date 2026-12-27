@@ -23,6 +23,12 @@ final class SocksServer: @unchecked Sendable {
     private var cellular = ServerStatus.Cellular.unavailable
     private var cellularPath: NWPath?
     private var hasVpn = false
+    /// 정말 답을 받은 방법의 이름.
+    private var provenWay: String?
+    private var failedTrials = 0
+    private var isTrying = false
+    /// 다음에 시험할 때. nil이면 바로 한다.
+    private var nextTrial: ContinuousClock.Instant?
     private var wifi: WifiAddress?
 
     private var listener: NWListener?
@@ -67,7 +73,9 @@ final class SocksServer: @unchecked Sendable {
             wifi = nil
             cellular = .unavailable
             cellularPath = nil
-            egress.detour = nil
+            provenWay = nil
+            failedTrials = 0
+            nextTrial = nil
             publish(.now)
         }
     }
@@ -135,33 +143,83 @@ final class SocksServer: @unchecked Sendable {
     private func cellularDidChange(to path: NWPath) {
         guard timer != nil else { return }
         cellularPath = path
+        failedTrials = 0
+        nextTrial = nil
         checkCellular()
         publish(.now)
     }
 
-    /// 시스템이 셀룰러 길을 주지 않는 동안에는 1초마다 직접 찾아본다. 그때는 바뀌었다는 알림도 믿을 수 없다.
+    /// 나갈 방법을 고른다. 시스템의 판단이 틀릴 수 있어서 1초마다 다시 보고, 답을 받아 본 방법만 된다고 말한다.
     private func checkCellular() {
         guard let path = cellularPath else { return }
         hasVpn = InterfaceAddress.vpnName() != nil
-        guard path.status == .unsatisfied else {
-            // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
-            let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
-            let exit = path.availableInterfaces.first { !configuration.cellularOnly || $0.type == .cellular }
-            egress.interface = path.status == .satisfied && hasIPv4 ? exit?.index : nil
-            egress.detour = nil
-            cellular = .available
+        let isOffered = path.status != .unsatisfied
+        let isDenied = !isOffered && path.unsatisfiedReason == .cellularDenied
+        guard configuration.cellularOnly, !isDenied else {
+            provenWay = nil
+            use(isDenied ? .system : nil, udpInterface: systemInterface(on: path))
+            cellular = isDenied ? .denied : isOffered ? .available : .unavailable
             return
         }
-        egress.interface = nil
-        egress.detour = nil
-        cellular = path.unsatisfiedReason == .cellularDenied ? .denied : .unavailable
-        guard configuration.cellularOnly, cellular == .unavailable,
-              let found = CellularInterface.all(alias: configuration.cellularAlias).first(where: \.hasRoute),
-              let detour = found.nwInterface
-        else { return }
-        egress.interface = found.hasIPv4 ? found.index : nil
-        egress.detour = detour
-        cellular = .detour
+
+        let found = CellularInterface.all(alias: configuration.cellularAlias).filter(\.hasRoute)
+        let isStillThere = provenWay == CellularWay.system.name ? isOffered : found.contains { $0.name == provenWay }
+        if provenWay != nil && !isStillThere {
+            provenWay = nil
+            nextTrial = nil
+        }
+
+        if let direct = found.first(where: { $0.name == provenWay }) ?? (isOffered ? nil : found.first) {
+            use(CellularWay(interface: direct.nwInterface), udpInterface: direct.hasIPv4 ? direct.index : nil)
+        } else {
+            use(.system, udpInterface: systemInterface(on: path))
+        }
+        if let provenWay {
+            cellular = provenWay == CellularWay.system.name ? .available : .detour
+        } else {
+            cellular = !isOffered ? .unavailable : failedTrials > 0 ? .silent : .available
+        }
+        tryWays((isOffered ? [.system] : []) + found.compactMap { $0.nwInterface.map { CellularWay(interface: $0) } })
+    }
+
+    /// 방법이 바뀌면 옛 인터페이스에 묶인 연결은 끊는다. 탭이 바로 다시 연결한다.
+    private func use(_ way: CellularWay?, udpInterface: Int?) {
+        let hasMoved = egress.way?.interface?.name != way?.interface?.name
+        egress.way = way
+        egress.interface = udpInterface
+        if hasMoved { sessions.values.forEach { $0.end(broken: true) } }
+    }
+
+    private func systemInterface(on path: NWPath) -> Int? {
+        // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
+        let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
+        let exit = path.availableInterfaces.first { !configuration.cellularOnly || $0.type == .cellular }
+        return path.status == .satisfied && hasIPv4 ? exit?.index : nil
+    }
+
+    /// 통하는 방법이 있으면 탭이 쓰는 동안 그것만 1분마다 다시 보고, 없으면 모두 해 본다.
+    private func tryWays(_ ways: [CellularWay]) {
+        let now = ContinuousClock.now
+        guard !isTrying, !ways.isEmpty, nextTrial.map({ now >= $0 }) ?? true else { return }
+        if provenWay != nil && nextTrial != nil && published.tablet != .connected { return }
+        isTrying = true
+        let tested = provenWay
+        CellularCheck.firstWorking(of: tested == nil ? ways : ways.filter { $0.name == tested }, on: queue) { [weak self] name in
+            guard let self else { return }
+            self.isTrying = false
+            guard self.timer != nil else { return }
+            if let name {
+                self.provenWay = name
+                self.failedTrials = 0
+            } else {
+                self.failedTrials += 1
+                // 큰 파일을 올리는 동안에는 답이 늦을 수 있어서 한 번은 봐준다.
+                if self.failedTrials > 1 { self.provenWay = nil }
+            }
+            self.nextTrial = .now + .seconds(name != nil ? 60 : self.failedTrials > 10 ? 30 : 5)
+            self.checkCellular()
+            self.publish(.now)
+        }
     }
 
     private func wifiDidChange() {

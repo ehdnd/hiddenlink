@@ -275,6 +275,8 @@ func testStatusText() {
     expect(status.summary.advice == advice, false)
     status.cellular = .detour
     expect(status.summary.mood, .waiting)
+    status.cellular = .silent
+    expect(status.summary.title, "셀룰러에서 아무 답이 없습니다")
     status.cellular = .denied
     expect(status.summary.title, "이 앱의 셀룰러 사용이 꺼져 있습니다")
     status.cellular = .available

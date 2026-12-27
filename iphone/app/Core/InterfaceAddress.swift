@@ -51,8 +51,10 @@ struct InterfaceAddress {
         return range.map { $0 < raw.count ? raw[$0] : 0 }
     }
 
-    /// 이름보다 기능을 먼저 본다. TN3179가 권하는 방법이다.
+    /// 이름보다 기능을 먼저 본다. TN3179가 권하는 방법이다. 터널은 밑에 깔린 인터페이스의 기능을 대답하므로 이름으로 가린다.
     private static func kind(of name: String, control: Int32) -> Kind? {
+        if name.hasPrefix("utun") { return .vpn }
+        if name.hasPrefix("ipsec") { return nil }  // VPN이 없어도 통화용으로 있을 수 있다.
         // struct ifreq: 이름 16바이트, 이어지는 16바이트의 앞 4바이트로 종류가 돌아온다.
         var request = [UInt8](repeating: 0, count: 32)
         request.replaceSubrange(0..<name.utf8.count, with: name.utf8)
@@ -65,7 +67,6 @@ struct InterfaceAddress {
         default: break
         }
         if name == "en0" { return .wifi }  // iPhone의 Wi-Fi는 언제나 en0이다.
-        if name.hasPrefix("pdp_ip") { return .cellular }
-        return name.hasPrefix("utun") ? .vpn : nil
+        return name.hasPrefix("pdp_ip") ? .cellular : nil
     }
 }

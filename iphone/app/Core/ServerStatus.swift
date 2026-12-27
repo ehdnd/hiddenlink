@@ -24,8 +24,10 @@ struct ServerStatus: Equatable {
 
     enum Cellular {
         case available
-        /// 시스템은 없다고 하지만 직접 찾은 셀룰러 인터페이스로 내보낸다.
+        /// 시스템이 주는 길은 통하지 않지만, 직접 찾은 셀룰러 인터페이스로 답을 받았다.
         case detour
+        /// 시스템은 길이 있다는데 아무도 답하지 않는다.
+        case silent
         case unavailable
         /// 설정에서 이 앱의 셀룰러 사용을 껐다.
         case denied

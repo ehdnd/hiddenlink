@@ -1,7 +1,7 @@
 import Darwin
 import Network
 
-/// 직접 찾아본 셀룰러 인터페이스. 시스템이 셀룰러 길이 없다고 할 때 쓴다.
+/// 직접 찾아본 셀룰러 인터페이스. 길이 있어도 시스템이 막거나 통화용일 수 있어서, 답을 받아 보기 전에는 되는지 알 수 없다.
 struct CellularInterface {
     let name: String
     let index: Int
