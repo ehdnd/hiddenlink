@@ -57,7 +57,7 @@ public final class PermissionActivity extends Activity {
         this.<TextView>findViewById(R.id.permission_command).setText(command);
         findViewById(R.id.copy_permission_command).setOnClickListener(v ->
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(null, command)));
-        if (state == null && PermissionService.stage().isOver() && PermissionService.canBorrowAlone(this)) {
+        if (state == null && !PermissionService.isPairing() && PermissionService.canBorrowAlone(this)) {
             PermissionService.startAlone(this);
         }
     }
@@ -90,7 +90,7 @@ public final class PermissionActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (isFinishing()) {
+        if (isFinishing() && PermissionService.isPairing()) { // 혼자서 빌리는 일은 화면이 없어도 계속한다.
             PermissionService.cancel(this);
         }
         super.onDestroy();

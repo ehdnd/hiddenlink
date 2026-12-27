@@ -64,9 +64,9 @@ final class Engine {
         }
     }
 
-    /** tun을 엔진에 넘긴다. 넘긴 뒤의 주인은 엔진이므로 이쪽 디스크립터는 닫는다. */
+    /** 엔진에 tun의 사본을 준다. */
     void sendTun(ParcelFileDescriptor tun, int mtu) {
-        try (tun) {
+        try {
             control.setFileDescriptorsForSend(new FileDescriptor[] {tun.getFileDescriptor()});
             write(EngineProtocol.tun(mtu));
             control.setFileDescriptorsForSend(null); // 다음 메시지에 또 붙지 않게 한다.

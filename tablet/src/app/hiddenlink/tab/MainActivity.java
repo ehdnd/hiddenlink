@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        PermissionService.keepPairing(this);
         StatusHub.setListener(this::render);
         render(StatusHub.current());
     }

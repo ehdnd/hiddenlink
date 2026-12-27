@@ -42,7 +42,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
     private SpeedMeter speedMeter;
     private PhoneState reportedPhone = PhoneState.IDLE;
-    private boolean everConnected; // 한 번 연결된 뒤에는 아이폰을 다시 찾는 동안에도 VPN을 유지한다
+    /** 처음 연결될 때 연 VPN. 쥐고 있는 동안에는 엔진이 죽어도 닫히지 않아 앱들이 다른 네트워크로 새지 않는다. */
+    private ParcelFileDescriptor tun;
     private Network declaredVpn; // declareVpn이 이미 알린 네트워크
     private final Runnable showReportedPhone = () -> show(status.withPhone(reportedPhone));
 
@@ -75,8 +76,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             ap.close();
         }
         if (engine != null) {
-            engine.stop(); // 엔진이 끝나면서 VPN도 닫힌다.
+            engine.stop();
             engine = null;
+        }
+        if (tun != null) {
+            closeTun(); // 엔진까지 끝나면 VPN이 닫힌다.
         }
     }
 
@@ -192,7 +196,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         engine = null;
         engineReady = false;
         reportedPhone = PhoneState.IDLE;
-        show(status.withPhone(PhoneState.IDLE).withVpn(false).withSpeed(SpeedMeter.Speed.ZERO));
+        show(status.withPhone(PhoneState.IDLE).withSpeed(SpeedMeter.Speed.ZERO));
         long delay = engineRestarts.nextDelay(SystemClock.elapsedRealtime());
         if (delay == RestartBudget.GIVE_UP) {
             service.stopBecause(Problem.ENGINE_FAILED);
@@ -210,16 +214,15 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             engineReady = true;
             engine.send(EngineProtocol.config(settings));
             engine.send(EngineProtocol.nets(status.nets()));
-            if (everConnected) {
-                openVpn();
+            if (tun != null) {
+                useVpn();
             }
         } else if (event instanceof EngineProtocol.Event.State state) {
             if (!state.hint().isEmpty()) {
                 Log.i(TAG, "엔진 상태: " + state.hint());
             }
             showPhone(state.phone());
-            if (reportedPhone.kind() == PhoneState.Kind.UP && !status.vpn()) {
-                everConnected = true;
+            if (reportedPhone.kind() == PhoneState.Kind.UP && tun == null) {
                 openVpn();
             }
         } else if (event instanceof EngineProtocol.Event.Stats stats) {
@@ -233,7 +236,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     // VPN
 
     private void openVpn() {
-        ParcelFileDescriptor tun;
         try {
             tun = service.new Builder()
                     .setSession(service.getString(R.string.app_name))
@@ -252,10 +254,21 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             service.stopBecause(Problem.VPN_NEEDS_CONSENT);
             return;
         }
+        useVpn();
+        later(this::declareVpn, VPN_REGISTRATION_MS);
+    }
+
+    private void useVpn() {
         engine.sendTun(tun, MTU);
         show(status.withVpn(true));
-        declaredVpn = null;
-        later(this::declareVpn, VPN_REGISTRATION_MS);
+    }
+
+    private void closeTun() {
+        try {
+            tun.close();
+        } catch (IOException e) {
+            Log.w(TAG, "tun을 닫지 못함", e);
+        }
     }
 
     /**

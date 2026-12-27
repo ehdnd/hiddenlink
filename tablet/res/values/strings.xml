@@ -25,6 +25,7 @@
     <string name="wifi_starting">숨김 Wi-Fi를 켜는 중입니다</string>
     <string name="hotspot_off">숨김 핫스팟을 켜 주세요</string>
     <string name="hotspot_off_guide">탭의 핫스팟 설정에서 이름과 비밀번호를 앱에 나온 값으로 바꾸고, 네트워크를 숨기도록 설정한 뒤 핫스팟을 켜세요.</string>
+    <string name="hotspot_lost_guide">핫스팟을 다시 켜면 이어집니다. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
     <string name="searching">아이폰을 기다리는 중입니다</string>
     <string name="searching_guide">아이폰을 탭의 숨김 Wi-Fi에 연결하고, 아이폰에서 히든링크를 켜 주세요.</string>
     <string name="code_needed">연결 코드를 입력해 주세요</string>
@@ -36,13 +37,13 @@
     <string name="connected">연결되었습니다</string>
     <string name="connected_guide">이 탭의 모든 앱이 아이폰의 셀룰러 인터넷을 씁니다.</string>
     <string name="lost">아이폰과 연결이 끊겼습니다</string>
-    <string name="lost_guide">다시 찾는 중입니다. 아이폰이 탭의 숨김 Wi-Fi에 연결되어 있고 히든링크가 켜져 있는지 확인해 주세요.</string>
+    <string name="lost_guide">다시 찾는 중입니다. 아이폰이 탭의 숨김 Wi-Fi에 연결되어 있고 히든링크가 켜져 있는지 확인해 주세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
 
     <!-- 멈춘 이유와 해결 방법 -->
     <string name="wifi_no_channel">숨김 Wi-Fi를 켤 채널이 없습니다</string>
     <string name="wifi_no_channel_guide">탭이 다른 Wi-Fi에 연결되어 있으면 연결을 끊고 다시 시작하세요. 설정에서 주파수를 ‘자동’으로 두면 2.4 GHz로도 켜 봅니다.</string>
     <string name="wifi_start_failed">숨김 Wi-Fi를 켜지 못했습니다</string>
-    <string name="wifi_start_failed_guide">탭의 Wi-Fi를 껐다가 켠 뒤 다시 시작하세요. 그래도 안 되면 탭을 다시 켜거나, 설정에서 ‘다른 핫스팟 사용’을 고르세요.</string>
+    <string name="wifi_start_failed_guide">탭의 Wi-Fi를 껐다가 켠 뒤 다시 시작하세요. 그래도 안 되면 탭을 다시 켜 보세요. LTE/5G 탭이면 설정에서 ‘다른 핫스팟 사용’을 골라 탭의 모바일 핫스팟을 쓸 수 있습니다.</string>
     <string name="wifi_other_hotspot_on">다른 핫스팟이 켜져 있습니다</string>
     <string name="wifi_other_hotspot_on_guide">탭의 모바일 핫스팟과 테더링을 모두 끈 뒤, 이 앱을 열어 둔 채로 다시 시작하세요.</string>
     <string name="wifi_not_allowed">이 탭은 핫스팟을 쓸 수 없게 되어 있습니다</string>
@@ -50,15 +51,15 @@
     <string name="wifi_needs_permission">‘근처 기기’ 권한이 필요합니다</string>
     <string name="wifi_needs_permission_guide">숨김 Wi-Fi를 만드는 데만 쓰고, 위치는 알아내지 않습니다. 앱 권한에서 ‘근처 기기’를 허용한 뒤 다시 시작하세요.</string>
     <string name="wifi_unsupported">이 탭에서는 앱이 숨김 Wi-Fi를 만들 수 없습니다</string>
-    <string name="wifi_unsupported_guide">설정에서 ‘다른 핫스팟 사용’을 고르고, 탭의 모바일 핫스팟을 숨김으로 켜서 쓰세요.</string>
+    <string name="wifi_unsupported_guide">LTE/5G 탭이면 설정에서 ‘다른 핫스팟 사용’을 고르고, 탭의 모바일 핫스팟을 숨김으로 켜서 쓰세요. Wi-Fi 전용 탭이면 아이폰과 블루투스 테더링으로 연결하세요.</string>
     <string name="wifi_name_visible">이름을 숨길 수 없어 Wi-Fi를 껐습니다</string>
-    <string name="wifi_name_visible_guide">이 탭의 Android는 앱이 만든 Wi-Fi의 이름을 숨겨 주지 않습니다. 설정에서 ‘다른 핫스팟 사용’을 고르고, 탭의 모바일 핫스팟을 숨김으로 켜서 쓰세요.</string>
+    <string name="wifi_name_visible_guide">이 탭의 Android는 앱이 만든 Wi-Fi의 이름을 숨겨 주지 않습니다. LTE/5G 탭이면 설정에서 ‘다른 핫스팟 사용’을 고르고, 탭의 모바일 핫스팟을 숨김으로 켜서 쓰세요. Wi-Fi 전용 탭이면 아이폰과 블루투스 테더링으로 연결하세요.</string>
     <string name="wifi_stopped">숨김 Wi-Fi가 자꾸 꺼집니다</string>
     <string name="wifi_stopped_guide">탭의 모바일 핫스팟, 비행기 모드, 절전 모드를 끈 뒤 다시 시작하세요.</string>
     <string name="engine_failed">연결 프로그램이 멈췄습니다</string>
     <string name="engine_failed_guide">다시 시작해 보세요. 계속 멈추면 앱을 지우고 다시 설치하세요.</string>
     <string name="vpn_needs_consent">VPN 연결을 허용해 주세요</string>
-    <string name="vpn_needs_consent_guide">탭의 앱들이 아이폰의 인터넷을 쓰려면 VPN 기능이 필요합니다. 다시 시작하고, 나오는 창에서 ‘확인’을 누르세요.</string>
+    <string name="vpn_needs_consent_guide">탭의 앱들이 아이폰의 인터넷을 쓰려면 VPN 기능이 필요합니다. 다시 시작하고, 나오는 창에서 ‘확인’을 누르세요. 창이 나오지 않으면 VPN 설정에서 다른 VPN 앱의 ‘연결 유지’(항상 켜기)를 끄세요.</string>
     <string name="vpn_failed">VPN을 열지 못했습니다</string>
     <string name="vpn_failed_guide">다른 VPN 앱이 항상 켜지도록 설정되어 있으면 끄고 다시 시작하세요.</string>
     <string name="vpn_taken_over">VPN이 꺼져 연결을 끊었습니다</string>
@@ -112,7 +113,7 @@
     <string name="network_password">비밀번호</string>
     <string name="manual_ip_show">Wi-Fi에는 연결됐는데 찾지 못하나요?</string>
     <string name="manual_ip_hide">IP 직접 입력 접기</string>
-    <string name="manual_ip_guide">아이폰의 설정 &gt; Wi-Fi에서 연결된 네트워크 옆의 정보(i) 버튼을 누르고, IP 구성을 ‘수동’으로 바꿔 아래 값을 넣으세요.</string>
+    <string name="manual_ip_guide">아이폰의 설정 &gt; Wi-Fi에서 연결된 네트워크 옆의 정보(i) 버튼을 누르고, IP 구성을 ‘수동’으로 바꿔 아래 값을 넣으세요. 이 값은 탭을 다시 켜면 바뀔 수 있습니다. 그때는 IP 구성을 ‘자동’으로 되돌리세요.</string>
     <string name="manual_ip_address">IP 주소</string>
     <string name="manual_ip_mask">서브넷 마스크</string>
     <string name="manual_ip_router">라우터</string>
@@ -150,7 +151,7 @@
 
     <!-- 숨김 Wi-Fi 권한 (Android 16 이상) -->
     <string name="permission">숨김 Wi-Fi 권한 받기</string>
-    <string name="permission_why">Android 16부터는 이 권한이 있어야 앱이 Wi-Fi 이름을 숨길 수 있습니다. 탭을 다시 켜면 권한이 사라지지만, 한 번 페어링해 두면 탭이 Wi-Fi에 연결될 때 앱이 스스로 다시 받습니다.</string>
+    <string name="permission_why">Android 16부터는 이 권한이 있어야 앱이 Wi-Fi 이름을 숨길 수 있습니다. 탭을 다시 켜거나 앱을 강제 종료하면 권한이 사라지지만, 한 번 페어링해 두면 탭이 Wi-Fi에 연결될 때 앱이 스스로 다시 받습니다. 페어링이 7일 뒤에 지워지지 않도록 개발자 옵션의 ‘adb 권한 타임아웃 해제’도 켭니다.</string>
     <string name="permission_channel_pairing">페어링 코드 입력</string>
     <string name="permission_channel_alone">숨김 Wi-Fi 권한 다시 받기</string>
     <string name="permission_step_wifi">탭의 Wi-Fi</string>
@@ -162,7 +163,7 @@
     <string name="permission_developer_off">꺼짐</string>
     <string name="permission_pairing_off">페어링 필요</string>
     <string name="permission_pairing_on">접속하는 중</string>
-    <string name="permission_pairing_steps">① ‘무선 디버깅’을 켜고, 그 글자를 눌러 들어갑니다.\n② ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 코드 창은 그대로 두고, 위에 뜨는 히든링크 알림의 ‘코드 입력’에 숫자 6자리를 넣습니다. 버튼이 안 보이면 알림을 아래로 펼치세요.</string>
+    <string name="permission_pairing_steps">① ‘무선 디버깅’을 켭니다. 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누릅니다. 스위치가 회색이거나 켜자마자 꺼지면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’을 먼저 끄세요.\n② ‘무선 디버깅’ 글자를 눌러 들어가 ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 나온 숫자 6자리를 적어 두고, 코드 창은 그대로 둔 채 위에 뜨는 히든링크 알림의 ‘코드 입력’에 넣습니다. 알림이 사라졌으면 화면 맨 위에서 아래로 쓸어내려 찾고, 버튼이 안 보이면 알림을 펼치세요.</string>
     <string name="permission_open_wifi">Wi-Fi 설정 열기</string>
     <string name="permission_open_about">태블릿 정보 열기</string>
     <string name="permission_open_debugging">무선 디버깅 열기</string>
@@ -176,26 +177,27 @@
     <string name="permission_code_window_needed">페어링 코드를 기다리는 중입니다</string>
     <string name="permission_code_window_needed_guide">무선 디버깅 화면에서 ‘페어링 코드로 기기 페어링’을 누르세요.</string>
     <string name="permission_code_needed">페어링 코드를 입력하세요</string>
-    <string name="permission_code_needed_guide">코드 창은 닫지 마세요. 이 알림을 펼쳐 ‘코드 입력’을 누르고 숫자 6자리를 넣으세요.</string>
+    <string name="permission_code_needed_guide">코드 창은 닫지 마세요. 숫자 6자리를 외운 뒤, 이 알림을 펼쳐 ‘코드 입력’을 누르고 넣으세요.</string>
     <string name="permission_code_wrong">코드가 맞지 않습니다</string>
     <string name="permission_type_code">코드 입력</string>
     <string name="permission_code_hint">숫자 6자리</string>
     <string name="permission_wifi_needed">탭을 Wi-Fi에 연결해 주세요</string>
-    <string name="permission_wifi_needed_guide">무선 디버깅은 Wi-Fi에 연결되어 있을 때만 켜집니다. 아무 Wi-Fi나 되고, 권한을 받은 뒤에는 끊어도 됩니다.</string>
+    <string name="permission_wifi_needed_guide">무선 디버깅은 Wi-Fi에 연결되어 있을 때만 켜집니다. 아무 Wi-Fi나 되고, 권한을 받은 뒤에는 끊어도 됩니다. 주변에 Wi-Fi가 없으면 아이폰의 개인용 핫스팟을 잠깐 켜서 연결하세요. 그동안은 아이폰 이름이 주변에 보입니다.</string>
     <string name="permission_working">권한을 받는 중입니다</string>
-    <string name="permission_working_guide">무선 디버깅을 허용할지 묻는 창이 나오면 ‘허용’을 누르세요.</string>
+    <string name="permission_working_guide">무선 디버깅을 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누르세요.</string>
     <string name="permission_borrowed">숨김 Wi-Fi 권한을 받았습니다</string>
     <string name="permission_borrowed_guide">히든링크로 돌아가 ‘연결 시작’을 누르세요.</string>
     <string name="permission_forgotten">다시 페어링해 주세요</string>
     <string name="permission_forgotten_guide">무선 디버깅이 이 앱을 잊었습니다. 새 페어링 코드가 필요합니다.</string>
     <string name="permission_failed">권한을 받지 못했습니다</string>
-    <string name="permission_failed_guide">무선 디버깅을 껐다가 켠 뒤 다시 페어링해 보세요.</string>
+    <string name="permission_failed_guide">삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’이 꺼져 있는지 먼저 확인하세요. 그다음 무선 디버깅을 껐다가 켠 뒤 다시 페어링해 보세요.</string>
+    <string name="permission_gave_up_guide">탭을 다시 켜면서 사라진 권한을 앱이 혼자 받지 못했습니다. Wi-Fi가 있는 지금 눌러서 받아 두세요.</string>
     <string name="permission_pc">PC로 받기</string>
     <string name="permission_pc_guide">PC에 adb가 있으면 탭의 USB 디버깅을 켜고 USB로 연결한 뒤 이 명령을 실행하세요. 앱이 다시 열리면 끝난 것입니다. 탭을 다시 켜면 또 실행해야 합니다.</string>
     <string name="permission_copy">명령 복사</string>
 
     <string name="wifi_needs_system_permission">숨김 Wi-Fi 권한이 필요합니다</string>
-    <string name="wifi_needs_system_permission_guide">이 권한이 없으면 Android가 Wi-Fi 이름을 숨겨 주지 않습니다. 탭을 다시 켰다면 다시 받아야 합니다.</string>
+    <string name="wifi_needs_system_permission_guide">이 권한이 없으면 Android가 Wi-Fi 이름을 숨겨 주지 않습니다. 탭을 다시 켰거나 앱을 강제 종료했다면 다시 받아야 합니다.</string>
     <string name="get_system_permission">권한 받기</string>
 
     <string name="notification_channel">연결 상태</string>

@@ -32,8 +32,8 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
             case STOPPED -> tell(R.string.stopped, R.string.stopped_guide);
             case FAILED -> of(status.problem());
             case WIFI_STARTING -> tell(R.string.wifi_starting, R.string.please_wait);
-            case HOTSPOT_OFF -> first(Action.OPEN_HOTSPOT_SETTINGS,
-                    R.string.hotspot_off, R.string.hotspot_off_guide);
+            case HOTSPOT_OFF -> first(Action.OPEN_HOTSPOT_SETTINGS, R.string.hotspot_off,
+                    status.vpn() ? R.string.hotspot_lost_guide : R.string.hotspot_off_guide);
             case SEARCHING -> tell(R.string.searching, R.string.searching_guide);
             case CODE_NEEDED -> first(Action.ENTER_CODE,
                     R.string.code_needed, R.string.code_needed_guide);
@@ -66,7 +66,7 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
                     R.string.wifi_name_visible, R.string.wifi_name_visible_guide);
             case WIFI_STOPPED -> tell(R.string.wifi_stopped, R.string.wifi_stopped_guide);
             case ENGINE_FAILED -> tell(R.string.engine_failed, R.string.engine_failed_guide);
-            case VPN_NEEDS_CONSENT -> tell(
+            case VPN_NEEDS_CONSENT -> retryOr(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_needs_consent, R.string.vpn_needs_consent_guide);
             case VPN_FAILED -> first(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_failed, R.string.vpn_failed_guide);

@@ -76,9 +76,14 @@ public final class PermissionService extends Service {
     private static final String CHANNEL_PAIRING = "pairing";
     private static final String CHANNEL_ALONE = "alone";
     private static final int NOTIFICATION_ID = 2;
-    private static final String WIRELESS_DEBUGGING = "adb_wifi_enabled"; // Settings.Global에 있는 숨은 이름
+    private static final int GAVE_UP_NOTIFICATION_ID = 3;
+    // Settings.Global에 있는 숨은 이름
+    private static final String WIRELESS_DEBUGGING = "adb_wifi_enabled";
+    private static final String PAIRING_LIFETIME = "adb_allowed_connection_time";
     /** 이 네트워크에서 무선 디버깅을 허용할지 시스템이 사용자에게 물을 수 있으므로 넉넉히 기다린다. */
     private static final long CONNECT_TIMEOUT_MS = 60_000;
+    /** 탭을 다시 켠 뒤처럼 이 앱의 화면을 보고 있지 않으면 그 물음에 늦게 답할 수 있다. */
+    private static final long UNATTENDED_TIMEOUT_MS = 600_000;
     private static final long RETRY_MS = 1_000;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -117,8 +122,14 @@ public final class PermissionService extends Service {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** 이미 혼자서 빌리는 중이면 처음부터 다시 한다. */
     static void startAlone(Context context) {
         context.startForegroundService(command(context, ACTION_ALONE));
+    }
+
+    /** 사용자가 페어링하고 있는가. */
+    static boolean isPairing() {
+        return running != null && running.pairing;
     }
 
     static void cancel(Context context) {
@@ -127,9 +138,20 @@ public final class PermissionService extends Service {
         }
     }
 
+    /**
+     * 시스템은 페어링한 지 7일이 지나면 그 뒤에 접속했더라도 페어링을 지운다. 개발자 옵션의 'adb 승인 시간 제한 사용
+     * 중지'를 켜서 막는다. 개발자 옵션을 끄면 이 설정도 꺼지므로 기회가 있을 때마다 부른다.
+     */
+    static void keepPairing(Context context) {
+        if (canBorrowAlone(context)) {
+            Settings.Global.putLong(context.getContentResolver(), PAIRING_LIFETIME, 0);
+        }
+    }
+
     /** {@link SystemPermission}이 권한을 빌린 직후에 부른다. PC에서 명령을 실행했으면 이 서비스는 없다. */
     static void onBorrowed(Context context) {
         MAIN.post(() -> {
+            keepPairing(context);
             // 설정 앱이나 PC 앞에 있는 사용자를 이 앱으로 데려온다. 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
             boolean userIsElsewhere = running == null || running.pairing;
             if (running != null) {
@@ -165,6 +187,7 @@ public final class PermissionService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannels(List.of(pairingChannel,
                 new NotificationChannel(CHANNEL_ALONE, getString(R.string.permission_channel_alone),
                         NotificationManager.IMPORTANCE_LOW)));
+        getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
     }
 
     @Override
@@ -177,7 +200,10 @@ public final class PermissionService extends Service {
         switch (intent.getAction()) {
             case ACTION_PAIR -> waitForCodeWindow();
             case ACTION_CODE -> pair(typedCode(intent));
-            case ACTION_ALONE -> waitForWifi();
+            case ACTION_ALONE -> {
+                cleanUp();
+                waitForWifi();
+            }
             default -> finish(Stage.IDLE);
         }
         return START_NOT_STICKY;
@@ -242,6 +268,7 @@ public final class PermissionService extends Service {
     }
 
     private void turnOnWirelessDebugging() {
+        keepPairing(this); // 켤 때 오래된 페어링이 지워진다.
         if (Settings.Global.getInt(getContentResolver(), WIRELESS_DEBUGGING, 0) == 0) {
             Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 1);
             turnedOn = true;
@@ -253,7 +280,8 @@ public final class PermissionService extends Service {
 
     private void connect() {
         show(Stage.WORKING);
-        MAIN.postDelayed(() -> finish(Stage.FAILED), this, CONNECT_TIMEOUT_MS);
+        MAIN.postDelayed(() -> finish(Stage.FAILED), this,
+                pairing || listener != null ? CONNECT_TIMEOUT_MS : UNATTENDED_TIMEOUT_MS);
         searchFor(OwnAdb.CONNECT, port -> {
             connectPort = port;
             borrow();
@@ -298,6 +326,10 @@ public final class PermissionService extends Service {
         publish(last);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+        boolean unnoticed = !pairing && listener == null;
+        if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.FAILED)) {
+            getSystemService(NotificationManager.class).notify(GAVE_UP_NOTIFICATION_ID, gaveUpNotification());
+        }
     }
 
     private void cleanUp() {
@@ -345,5 +377,20 @@ public final class PermissionService extends Service {
         return builder.addAction(new Notification.Action.Builder(null, getString(R.string.cancel),
                 PendingIntent.getService(this, 0, command(this, ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE))
                 .build()).build();
+    }
+
+    /** 나중에 Wi-Fi가 없는 곳에서야 알게 되면 권한을 받을 길이 없다. */
+    private Notification gaveUpNotification() {
+        String guide = getString(R.string.permission_gave_up_guide);
+        return new Notification.Builder(this, CHANNEL_ALONE)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(R.string.wifi_needs_system_permission))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(PendingIntent.getActivity(this, 1,
+                        new Intent(this, PermissionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build();
     }
 }
