@@ -11,7 +11,6 @@ final class Report {
     private final StringBuilder text = new StringBuilder();
     private final long started = SystemClock.elapsedRealtime();
     private volatile Consumer<String> listener = line -> { };
-    private boolean device;
 
     void listen(Consumer<String> newListener) {
         listener = newListener;
@@ -28,11 +27,10 @@ final class Report {
         listener.accept(entry);
     }
 
-    /** 이 탭이 어떤 기기인지는 한 번만 적는다. 처음 부를 때만 false다. */
-    boolean hasDevice() {
-        boolean had = device;
-        device = true;
-        return had;
+    boolean isEmpty() {
+        synchronized (text) {
+            return text.length() == 0;
+        }
     }
 
     void title(String line) {

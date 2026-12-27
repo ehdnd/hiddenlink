@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.pm.FeatureInfo;
 import android.content.pm.PackageManager;
 import android.net.wifi.WifiManager;
-import android.net.wifi.aware.Characteristics;
 import android.net.wifi.aware.WifiAwareManager;
 import android.os.Build;
 
@@ -27,7 +26,7 @@ final class DeviceInfo {
 
     static void write(Context context, Report report) {
         report.title("이 탭");
-        report.add(Build.MODEL + ", 칩 " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE)
+        report.add(Build.MODEL + ", 칩 " + Build.SOC_MODEL
                 + ", Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), One UI "
                 + property("ro.build.version.oneui") + ", 보안 패치 " + Build.VERSION.SECURITY_PATCH);
         PackageManager packages = context.getPackageManager();
@@ -64,12 +63,8 @@ final class DeviceInfo {
 
     private static void wifi(Context context, Report report) {
         WifiManager wifi = context.getSystemService(WifiManager.class);
-        StringBuilder line = new StringBuilder("와이파이: 켜짐 " + wifi.isWifiEnabled() + ", 5GHz " + wifi.is5GHzBandSupported());
-        if (Build.VERSION.SDK_INT >= 30) {
-            line.append(", 6GHz ").append(wifi.is6GHzBandSupported())
-                    .append(", 접속과 핫스팟 함께 ").append(wifi.isStaApConcurrencySupported());
-        }
-        report.add(line.toString());
+        report.add("와이파이: 켜짐 " + wifi.isWifiEnabled() + ", 5GHz " + wifi.is5GHzBandSupported() + ", 6GHz "
+                + wifi.is6GHzBandSupported() + ", 접속과 핫스팟 함께 " + wifi.isStaApConcurrencySupported());
     }
 
     private static void aware(Context context, Report report) {
@@ -78,21 +73,8 @@ final class DeviceInfo {
             return;
         }
         WifiAwareManager manager = context.getSystemService(WifiAwareManager.class);
-        Characteristics can = manager == null ? null : manager.getCharacteristics();
-        if (can == null) {
-            report.add("Wi-Fi Aware: 있다고 하지만 정보를 주지 않음");
-            return;
-        }
-        StringBuilder line = new StringBuilder("Wi-Fi Aware: 지금 쓸 수 있음 " + manager.isAvailable()
-                + ", 암호 " + can.getSupportedCipherSuites());
-        if (Build.VERSION.SDK_INT >= 31) {
-            line.append(", 바로 연결 ").append(can.isInstantCommunicationModeSupported());
-        }
-        if (Build.VERSION.SDK_INT >= 34) {
-            line.append(", 짝짓기 ").append(can.isAwarePairingSupported())
-                    .append(", 짝짓기 암호 ").append(can.getSupportedPairingCipherSuites());
-        }
-        report.add(line.toString());
+        report.add("Wi-Fi Aware: 있음, 지금 쓸 수 있음 " + manager.isAvailable());
+        AwareTest.describe(manager.getCharacteristics(), report);
     }
 
     private static String property(String name) {

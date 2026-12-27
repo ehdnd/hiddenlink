@@ -36,6 +36,11 @@
         android:name=".LabRunner"
         android:targetPackage="app.hiddenlink.lab" />
 
+    <!-- 설정에 블루투스 테더링이 없는 탭에서 켜기: adb shell am instrument -w app.hiddenlink.lab/.ShareRunner -->
+    <instrumentation
+        android:name=".ShareRunner"
+        android:targetPackage="app.hiddenlink.lab" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"

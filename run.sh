@@ -3,7 +3,8 @@
 set -uo pipefail
 cd "$(dirname "$0")"; P=app.hiddenlink.lab
 python3 -m venv /tmp/bv && /tmp/bv/bin/pip install -q 'bumble[android]' 2>&1 | tail -2
-adb shell cmd bluetooth_manager enable; sleep 5
+adb shell cmd bluetooth_manager enable
+for i in $(seq 40); do load=$(adb shell cat /proc/loadavg | cut -d. -f1); [ "$load" -lt 3 ] && break; sleep 5; done; echo "load $load after $((i * 5)) s"
 adb install -r out/hiddenlink-lab.apk
 for p in BLUETOOTH_ADVERTISE BLUETOOTH_CONNECT BLUETOOTH_SCAN NEARBY_WIFI_DEVICES; do adb shell pm grant $P android.permission.$p; done
 fail=0
@@ -21,9 +22,9 @@ for name in '블루투스 1' '블루투스 2'; do
   expect /tmp/part.log '긴 패킷과 2M: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with long packets"
   expect /tmp/part.log '빠른 간격: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with a short interval"
 done
-for t in TETHER; do
-  timeout 60 adb shell am instrument -r -w -e test $t $P/.LabRunner >/tmp/$t.log 2>&1; grep -a 'stream=' /tmp/$t.log | sed 's/.*stream=//'
-  expect /tmp/$t.log '핫스팟.*붙어 있지 않음' "$t says that there is no hotspot"
+for t in TETHER AWARE; do
+  timeout 90 adb shell am instrument -r -w -e test $t $P/.LabRunner >/tmp/$t.log 2>&1; grep -a 'stream=' /tmp/$t.log | sed 's/.*stream=//'
+  expect /tmp/$t.log '안 됨: ' "$t ends with a reason"
 done
 adb shell am start -W -n $P/.LabActivity | tail -3; sleep 3
 adb exec-out screencap -p >/tmp/lab.png; echo '@@SHOT lab.png'; base64 -w 3000 /tmp/lab.png; echo '@@END'

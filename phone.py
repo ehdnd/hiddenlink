@@ -1,6 +1,6 @@
 """Plays the iPhone app's experiment page on the emulator's virtual Bluetooth: scans and advertises at the same time and
-answers the commands of LabResponder.swift. The emulated radio loses data when it is fed faster than a real one, so
-everything is paced.  usage: phone.py <transport>"""
+answers the commands of LabResponder.swift. Android's side of the emulated radio takes about 210 kbit/s and drops what
+comes faster while the emulator is busy, so everything is paced below that.  usage: phone.py <transport>"""
 import asyncio, sys, time
 from bumble import hci
 from bumble.core import AdvertisingData, UUID
@@ -13,7 +13,7 @@ TABLET = UUID('7a1c0001-5d2b-4e0a-9c57-3f4b8b2d9e10')
 PHONE = UUID('7a1c0011-5d2b-4e0a-9c57-3f4b8b2d9e10')
 PSM = UUID('abdd3056-28fa-441d-a470-55a75a52553a')
 SPEC = dict(mtu=2048, mps=1004, max_credits=64)
-KBITS = 900
+KBITS = 160
 UNIT = 240
 
 def say(*a): print(f'{time.strftime("%H:%M:%S")} phone:', *a, flush=True)
