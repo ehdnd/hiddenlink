@@ -77,6 +77,7 @@ RECEIVE_BUFFER = 512 * 1024  # of a connection from the tablet
 UNSENT_LIMIT = 128 * 1024  # of a connection to the internet
 CACHE_SIZE = 1000
 WRONG_CODES, WRONG_CODE_MEMORY = 10, 600  # so many different wrong codes in so many seconds
+REFUSAL_SHOWN = 30
 HANDSHAKE_TIMEOUT = 30
 CONNECT_TIMEOUT = 10
 DNS_TIMEOUT = 2
@@ -518,6 +519,7 @@ class Server:
         self.settling = None  # task that looks for a way out that works
         self.guests = set()  # devices whose last code was right
         self.wrong = {}  # wrong code -> when it was tried first
+        self.refused = None  # when a code was last not looked at because of them
         self.listener = None
         self.accepting = None
         self._look_around()
@@ -650,7 +652,6 @@ class Server:
         password = await stream.read((await stream.read(1))[0])
         right = self._judge(stream.sock.getpeername()[0], password if user == USER else b"")
         if right is None:
-            self.log("too many wrong codes")
             return None
         if not right:
             self.log("wrong code")
@@ -675,6 +676,7 @@ class Server:
         now = time.monotonic()
         self.wrong = {code: since for code, since in self.wrong.items() if now - since < WRONG_CODE_MEMORY}
         if peer not in self.guests and code not in self.wrong and len(self.wrong) >= WRONG_CODES:
+            self.refused = now
             return None
         if hmac.compare_digest(code, self.code):
             self.guests.add(peer)
@@ -960,6 +962,16 @@ def describe_egress(egress):
     ]
 
 
+def describe_guard(server):
+    if server.refused is None or time.monotonic() - server.refused > REFUSAL_SHOWN:
+        return []
+    return [
+        "틀린 코드가 너무 많이 들어왔습니다",
+        "  Ctrl-C로 끄고 다시 실행한 뒤",
+        "  탭에 연결 코드를 다시 넣어 주세요.",
+    ]
+
+
 # ---------------------------------------------------------------- start
 
 
@@ -1049,7 +1061,7 @@ async def serve(options, screen):
         )
         return 1
 
-    shown = describe_wifi(server), describe_egress(egress)
+    shown = describe_wifi(server), describe_egress(egress), []
     screen.line("", "히든링크 아이폰 서버", "-" * 36, *shown[0], *shown[1])
     screen.line("포트        %d" % options.port, "연결 코드   %s" % code, "-" * 36)
     screen.line("태블릿 앱에 연결 코드를 넣어 주세요.", "쓰는 동안 이 화면을 켜 두세요.")
@@ -1062,9 +1074,9 @@ async def serve(options, screen):
             server.restart()
         wall_clock = time.time()
         server.refresh()
-        now = describe_wifi(server), describe_egress(egress)
+        now = describe_wifi(server), describe_egress(egress), describe_guard(server)
         for before, after in zip(shown, now):
-            if after != before:
+            if after and after != before:
                 screen.line(*after)
         shown = now
         seconds, clock = time.monotonic() - clock, time.monotonic()

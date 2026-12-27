@@ -972,6 +972,8 @@ class ScreenTest(unittest.TestCase):
         for known, wifi in ((False, None), (True, None), (True, "169.254.3.4/16"), (True, "192.168.249.250/24")):
             server.wifi_known, server.wifi = known, wifi and ipaddress.ip_interface(wifi)
             texts += hl.describe_wifi(server)
+        server.refused = time.monotonic()
+        texts += hl.describe_guard(server)
         for text in texts:
             self.assertLessEqual(hl.width(text), 40, text)
 
@@ -1050,6 +1052,22 @@ class ProgramTest(unittest.TestCase):
             self.assertEqual(process.returncode, 0)
         with socket.create_server(("127.0.0.1", int(port))):
             pass
+
+    def test_too_many_wrong_codes_are_shown(self):
+        port = self.free_port()
+        process, _ = self.run_script("--port", port, "--egress", "lo", "--code", "123456")
+        self.wait_until_ready(process)
+        clients = []
+        for number in range(hl.WRONG_CODES + 3):
+            clients.append(socket.create_connection(("127.0.0.1", int(port)), 5))
+            clients[-1].sendall(HELLO + b"\x01\x03tab\x06%06d" % number)
+        for client in clients:
+            with client, client.makefile("rb") as answers:
+                self.assertIn(answers.read(), (b"\x05\x02\x01\x01", b"\x05\x02"))
+        time.sleep(2 * hl.TICK + 1)
+        process.send_signal(signal.SIGINT)
+        output = process.communicate(timeout=10)[0].decode()
+        self.assertEqual(output.count("틀린 코드가 너무 많이 들어왔습니다"), 1, output)
 
     def test_bad_arguments(self):
         for arguments in (["--code", "12345"], ["--code", "abcdef"], ["--port", "0"], ["--listen", "phone"]):
