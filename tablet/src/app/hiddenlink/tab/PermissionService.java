@@ -102,6 +102,7 @@ public final class PermissionService extends Service {
     private boolean pairing; // 사용자가 설정 앱에서 페어링하고 있다. 아니면 혼자서 빌리는 중이다.
     private WifiWatch wifiWatch;
     private boolean turnedOn; // 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다
+    private int lastStartId; // 마지막으로 받은 명령. 아직 하나도 받지 못했으면 0이다
 
     static Stage stage() {
         return stage;
@@ -237,6 +238,7 @@ public final class PermissionService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         switch (intent.getAction()) {
             case ACTION_PAIR -> waitForCodeWindow();
             case ACTION_CODE -> pair(typedCode(intent));
@@ -256,7 +258,7 @@ public final class PermissionService extends Service {
     public void onDestroy() {
         cleanUp();
         running = null;
-        if (!stage.isOver()) { // 끝나던 참에 받은 명령은 더 진행되지 않는다.
+        if (!stage.isOver()) { // 시스템이 서비스를 끝냈으면 하던 일은 더 진행되지 않는다.
             publish(Stage.IDLE);
         }
         super.onDestroy();
@@ -369,8 +371,12 @@ public final class PermissionService extends Service {
     private void finish(Stage last) {
         cleanUp();
         publish(last);
+        // 시작 명령이 오는 중이면 끝내지 않고 그 명령을 마저 받는다. startForegroundService로 시작한 서비스를
+        // startForeground도 부르기 전에 끝내면 시스템이 앱을 죽인다.
+        if (!stopSelfResult(lastStartId)) {
+            return;
+        }
         stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
         boolean unnoticed = !pairing && listener == null;
         if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.FAILED)) {
             getSystemService(NotificationManager.class).notify(GAVE_UP_NOTIFICATION_ID, gaveUpNotification());
