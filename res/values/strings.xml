@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">히든링크 실험</string>
+    <string name="intro">아이폰의 히든링크 앱에서 맨 아래 ‘와이파이 없는 연결 실험’을 열고 ‘실험 켜기’를 켠 다음, 아래 시험을 누르세요. 히든링크 연결은 끊어 두고, 두 기기를 가까이 두세요.</string>
+    <string name="copy">결과 복사하기</string>
+    <string name="copied">복사했습니다</string>
+    <string name="needs_permission">권한을 허용해야 시험할 수 있습니다. 시험을 다시 누르거나, 설정 > 애플리케이션 > 히든링크 실험 > 권한에서 허용해 주세요.</string>
+</resources>

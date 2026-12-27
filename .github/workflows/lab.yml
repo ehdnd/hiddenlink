@@ -1,4 +1,4 @@
-name: 블루투스 실험
+name: 실험 앱
 on: push
 permissions: { contents: read }
 concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
