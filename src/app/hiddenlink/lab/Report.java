@@ -19,9 +19,17 @@ final class Report {
     private final StringBuilder text = new StringBuilder();
     private Path file;
     private volatile Consumer<String> listener = line -> { };
+    private volatile Consumer<String> tasks = task -> { };
 
-    void listen(Consumer<String> newListener) {
+    void listen(Consumer<String> newListener, Consumer<String> newTasks) {
         listener = newListener;
+        tasks = newTasks;
+    }
+
+    /** 사람이 지금 할 일. 바뀔 때마다 화면 맨 위에 크게 보이고 소리가 난다. */
+    void task(String task) {
+        add("▶ " + task);
+        tasks.accept(task);
     }
 
     /** 앱이 죽어도 남도록 파일에도 적는다. 전에 적어 둔 것이 있으면 이어서 쓴다. */

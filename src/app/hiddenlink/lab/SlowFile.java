@@ -62,7 +62,7 @@ public final class SlowFile extends ContentProvider {
         Intent send = new Intent(Intent.ACTION_SEND).setType(TYPE).putExtra(Intent.EXTRA_STREAM, ADDRESS)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         send.setClipData(ClipData.newRawUri(NAME, ADDRESS));
-        return Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return Intent.createChooser(send, null);
     }
 
     @Override

@@ -1,29 +1,95 @@
-// Command fakephone stands in for the iPhone app on the far side of a virtual AirDrop link: it answers Bonjour questions
-// for _hiddenlink._tcp, serves the experiment's rules on ports 7898 and 7899, connects to a tablet that announces its TCP
-// service, and pours UDP into one that announces its UDP service.
+// Command fakephone stands in for the iPhone's experiment page on the far side of a virtual AirDrop link: it answers
+// Bonjour questions for _hiddenlink._tcp, connects to a tablet that announces itself, and obeys its orders. What it sends
+// to the tablet alone takes a fixed time per datagram, like a radio that never hears that a frame has arrived.
 package main
 
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net"
-	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+)
+
+var (
+	slow     = flag.Duration("slow", 0, "time per datagram of 1200 bytes to the tablet alone; half of it is there for an empty one")
+	everyone = flag.Bool("everyone", false, "let the app send to everybody")
+	lost     = flag.Int("lost", 0, "lose every n-th datagram to everybody")
+	inFile   = flag.Duration("file", 0, "after this time pour a file into the tablet, as AirDrop does")
 )
 
 func pattern(i uint32) byte { return byte(i*31 + i>>8) }
 
-func respond(c net.Conn) {
+type order struct {
+	Do, Group, Way                      string
+	ID, Count, Size, Service, Port, Tag int
+}
+
+func say(c io.Writer, answer any) {
+	text, _ := json.Marshal(answer)
+	c.Write(append(binary.BigEndian.AppendUint32([]byte{'J'}, uint32(len(text))), text...))
+}
+
+func burst(o order, tablet *net.TCPAddr) map[string]any {
+	to := &net.UDPAddr{IP: tablet.IP, Zone: tablet.Zone, Port: o.Port}
+	pace := *slow/2 + *slow*time.Duration(o.Size)/2400
+	if o.Service == 4 {
+		pace /= 2 // one class that is clearly better
+	}
+	if o.Group != "" {
+		if !*everyone {
+			return map[string]any{"sent": 0, "full": 0, "ms": 0, "error": "65 No route to host"}
+		}
+		to.IP, pace = net.ParseIP(o.Group), 200*time.Microsecond
+	}
+	u, err := net.DialUDP("udp6", nil, to)
+	if err != nil {
+		return map[string]any{"sent": 0, "full": 0, "ms": 0, "error": err.Error()}
+	}
+	defer u.Close()
+	start, data := time.Now(), make([]byte, o.Size)
+	binary.BigEndian.PutUint16(data, uint16(o.ID))
+	for i := 0; i < o.Count; i++ {
+		binary.BigEndian.PutUint32(data[2:], uint32(i))
+		for time.Since(start) < time.Duration(i)*pace {
+			time.Sleep(50 * time.Microsecond)
+		}
+		if o.Group == "" || *lost == 0 || i%*lost != 1 {
+			u.Write(data)
+		}
+	}
+	return map[string]any{"sent": o.Count, "full": 3, "ms": time.Since(start).Milliseconds()}
+}
+
+func enter(tablet string, tag, tries int) {
+	var c net.Conn
+	for i := 0; ; i++ { // A fresh interface has no usable address for a second or two.
+		var err error
+		if c, err = net.DialTimeout("tcp6", tablet, 5*time.Second); err == nil {
+			break
+		}
+		fmt.Println("phone: entering the tablet:", err)
+		if i == tries {
+			return
+		}
+		time.Sleep(time.Second)
+	}
 	defer c.Close()
+	fmt.Println("phone: entered the tablet, tag", tag)
+	say(c, map[string]string{"tag": strconv.Itoa(tag), "app": "fake", "os": "0", "clock": time.Now().Format("15:04:05")})
 	in := bufio.NewReaderSize(c, 65536)
 	size := func() uint32 { var b [4]byte; io.ReadFull(in, b[:]); return binary.BigEndian.Uint32(b[:]) }
+	packets := 0
 	for {
 		kind, err := in.ReadByte()
 		if err != nil {
-			fmt.Println("phone: closed", c.RemoteAddr() != nil, err)
+			fmt.Println("phone: tag", tag, "closed:", err)
 			return
 		}
 		switch kind {
@@ -31,8 +97,13 @@ func respond(c net.Conn) {
 			b, _ := in.ReadByte()
 			c.Write([]byte{b})
 		case 'D':
-			n, out := size(), bufio.NewWriterSize(c, 65536)
-			for i := uint32(0); i < n; i++ {
+			n, out := size(), bufio.NewWriterSize(c, 1400)
+			for start, i := time.Now(), uint32(0); i < n; i++ {
+				if i%1400 == 0 {
+					for time.Since(start) < time.Duration(i/1400)**slow {
+						time.Sleep(100 * time.Microsecond)
+					}
+				}
 				out.WriteByte(pattern(i))
 			}
 			out.Flush()
@@ -44,25 +115,33 @@ func respond(c net.Conn) {
 				}
 			}
 			c.Write(binary.BigEndian.AppendUint32([]byte{'K'}, wrong))
+		case 'J':
+			text := make([]byte, size())
+			io.ReadFull(in, text)
+			var o order
+			if err := json.Unmarshal(text, &o); err != nil {
+				fmt.Println("phone: bad order", string(text), err)
+				return
+			}
+			switch o.Do {
+			case "burst":
+				packets += o.Count
+				say(c, burst(o, c.RemoteAddr().(*net.TCPAddr)))
+			case "dial":
+				for i := 0; i < o.Count; i++ {
+					go enter(tablet, o.Tag, 0)
+				}
+				say(c, map[string]int{"dialing": o.Count})
+			case "look":
+				say(c, map[string]any{"interfaces": []any{map[string]any{"name": "awdl0", "mtu": 1450, "보냄": packets, "보내기 실패": packets / 2}}})
+			default:
+				fmt.Println("phone: unknown order", string(text))
+				return
+			}
 		default:
 			fmt.Println("phone: unknown command", kind)
 			return
 		}
-	}
-}
-
-func serve(port int) {
-	l, err := net.Listen("tcp6", fmt.Sprintf("[::]:%d", port))
-	if err != nil {
-		panic(err)
-	}
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			panic(err)
-		}
-		fmt.Println("phone: accepted on", port)
-		go respond(c)
 	}
 }
 
@@ -86,83 +165,27 @@ func answer(own net.IP) []byte {
 	return b
 }
 
-// enter connects to the tablet. A fresh interface has no usable address for a second or two, so it tries again.
-func enter(tablet string) {
-	for i := 0; i < 5; i++ {
-		c, err := net.DialTimeout("tcp6", tablet, 5*time.Second)
-		if err == nil {
-			fmt.Println("phone: entered the tablet")
-			respond(c)
-			return
-		}
-		fmt.Println("phone: entering the tablet:", err)
-		time.Sleep(time.Second)
-	}
-}
-
-// flood sends 5, 20 and 60 Mbit/s for two seconds each. The first byte of a datagram tells which.
-func flood(tablet string) {
+// file pours 24 Mbit/s for ten seconds into a port where nobody listens, as if AirDrop were sending something.
+func file(tablet string) {
+	time.Sleep(*inFile)
 	u, err := net.Dial("udp6", tablet)
 	if err != nil {
-		fmt.Println("phone: flood:", err)
 		return
 	}
 	defer u.Close()
-	data, sent, refused := make([]byte, 1200), 0, 0
-	for step, mbits := range []int{5, 20, 60} {
-		data[0] = byte(step + 1)
-		for start, bytes := time.Now(), 0; time.Since(start) < 2*time.Second; time.Sleep(time.Millisecond) {
-			for due := int(time.Since(start).Seconds() * float64(mbits) * 1e6 / 8); bytes < due; bytes += len(data) {
-				if _, err := u.Write(data); err != nil {
-					refused++
-				}
-				sent += len(data)
-			}
-		}
-	}
-	fmt.Println("phone: poured", sent, "bytes, refused", refused)
-}
-
-// everyone counts what the tablet sends to multicast groups and answers the tablet alone, like LabShout.swift.
-func everyone(nif *net.Interface) {
-	c, err := net.ListenMulticastUDP("udp6", nif, &net.UDPAddr{IP: net.ParseIP("ff12::686c"), Port: 7899, Zone: nif.Name})
-	if err != nil {
-		fmt.Println("phone: everyone:", err)
-		return
-	}
-	defer c.Close()
-	c.SetReadBuffer(4 << 20)
-	var counts [3]uint32
-	buf := make([]byte, 2048)
-	for {
-		if _, err := net.InterfaceByIndex(nif.Index); err != nil {
-			return
-		}
-		c.SetReadDeadline(time.Now().Add(time.Second))
-		n, from, err := c.ReadFromUDP(buf)
-		if err != nil {
-			continue
-		}
-		if n == 2 && (buf[0] == 'Q' || buf[0] == 'Z') {
-			answer := []byte{'A', buf[1]}
-			for _, count := range counts {
-				answer = binary.BigEndian.AppendUint32(answer, count)
-			}
-			c.WriteToUDP(answer, from)
-			if buf[0] == 'Z' {
-				fmt.Println("phone: starts over, had", counts)
-				counts = [3]uint32{}
-			}
-		} else if n > 2 && buf[0] >= 1 && buf[0] <= 3 {
-			counts[buf[0]-1] += uint32(n)
+	fmt.Println("phone: sends a file")
+	data := make([]byte, 1200)
+	for start, sent := time.Now(), 0; time.Since(start) < 10*time.Second; time.Sleep(time.Millisecond) {
+		for ; sent < int(time.Since(start).Seconds()*3e6); sent += len(data) {
+			u.Write(data)
 		}
 	}
 }
 
 func main() {
-	name := os.Args[1]
-	go serve(7898)
-	go serve(7899)
+	flag.Parse()
+	name := flag.Arg(0)
+	var once sync.Once
 	for {
 		nif, err := net.InterfaceByName(name)
 		if err != nil {
@@ -188,8 +211,7 @@ func main() {
 			time.Sleep(time.Second)
 			continue
 		}
-		go everyone(nif)
-		entered, flooded, answers := false, false, 0
+		entered := false
 		buf := make([]byte, 9000)
 		for {
 			if _, err := net.InterfaceByIndex(nif.Index); err != nil {
@@ -202,25 +224,17 @@ func main() {
 			}
 			text := string(buf[:n])
 			if n > 12 && buf[2]&0x80 == 0 && strings.Contains(text, "\x0b_hiddenlink\x04_tcp") {
-				to := group
-				if buf[n-2]&0x80 != 0 || from.Port != 5353 { // wants a direct answer
-					to = from
-				}
-				if _, err := c.WriteToUDP(answer(own), to); err != nil {
+				if _, err := c.WriteToUDP(answer(own), group); err != nil {
 					fmt.Println("phone:", err)
 				}
-				answers++
-				continue
 			}
-			tablet := fmt.Sprintf("[%s%%%s]:7897", from.IP, name)
 			if n > 12 && buf[2]&0x80 != 0 && strings.Contains(text, "\x0f_hiddenlink-tab\x04_tcp") && !entered {
 				entered = true
-				fmt.Println("phone: found the tablet after", answers, "answers")
-				go enter(tablet)
-			}
-			if n > 12 && buf[2]&0x80 != 0 && strings.Contains(text, "\x0f_hiddenlink-tab\x04_udp") && !flooded {
-				flooded = true
-				go flood(tablet)
+				tablet := fmt.Sprintf("[%s%%%s]:", from.IP, name)
+				go enter(tablet+"7897", 0, 4)
+				if *inFile != 0 {
+					once.Do(func() { go file(tablet + "9") })
+				}
 			}
 		}
 		c.Close()

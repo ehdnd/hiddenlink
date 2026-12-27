@@ -36,18 +36,33 @@ final class Meter implements Closeable {
 
     /** 왕복 시간, 받기, 보내기를 차례로 재서 한 줄로 돌려준다. */
     String all(long targetMs) throws IOException {
-        return roundTrips(12) + ", 받기 " + speed(watched(() -> rate(this::download, targetMs)))
-                + ", 보내기 " + speed(watched(() -> rate(this::upload, targetMs)));
+        return roundTrips(12) + ", 받기 " + speed(receive(targetMs)) + ", 보내기 " + speed(send(targetMs));
     }
 
     String roundTrips(int count) throws IOException {
+        double[] times = times(count);
+        return String.format(Locale.ROOT, "왕복 %.0fms(%.0f~%.0f)", times[count / 2], times[0], times[count - 1]);
+    }
+
+    /** 왕복 시간을 짧은 것부터 늘어놓는다. */
+    double[] times(int count) throws IOException {
         double[] times = new double[count];
         for (int i = 0; i < count; i++) {
             byte id = (byte) i;
             times[i] = watched(() -> roundTrip(id));
         }
         Arrays.sort(times);
-        return String.format(Locale.ROOT, "왕복 %.0fms(%.0f~%.0f)", times[count / 2], times[0], times[count - 1]);
+        return times;
+    }
+
+    /** 아이폰 → 탭. 초당 바이트를 돌려준다. */
+    double receive(long targetMs) throws IOException {
+        return watched(() -> rate(this::download, targetMs));
+    }
+
+    /** 탭 → 아이폰. 초당 바이트를 돌려준다. */
+    double send(long targetMs) throws IOException {
+        return watched(() -> rate(this::upload, targetMs));
     }
 
     private double roundTrip(byte id) throws IOException {

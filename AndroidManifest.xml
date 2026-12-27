@@ -1,48 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.hiddenlink.lab"
-    android:versionCode="1"
-    android:versionName="0.1">
+    android:versionCode="2"
+    android:versionName="0.2">
 
     <uses-sdk
         android:minSdkVersion="33"
         android:targetSdkVersion="36" />
 
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
-    <uses-permission
-        android:name="android.permission.NEARBY_WIFI_DEVICES"
-        android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
-    <!-- 퀵쉐어의 판과 adb 셸의 권한을 읽는다. -->
+    <!-- 퀵쉐어의 판을 읽는다. -->
     <queries>
         <package android:name="com.google.android.gms" />
         <package android:name="com.samsung.android.app.sharelive" />
-        <package android:name="com.samsung.android.aware.service" />
-        <package android:name="com.samsung.android.mdx.quickboard" />
         <package android:name="com.google.android.mosey" />
-        <package android:name="com.android.shell" />
     </queries>
 
-    <!-- 화면 없이 시험을 돌린다: adb shell am instrument -w -e test BLUETOOTH app.hiddenlink.lab/.LabRunner -->
+    <!-- 화면 없이 시험을 돌린다: adb shell am instrument -w -e test SENDING app.hiddenlink.lab/.LabRunner -->
     <instrumentation
         android:name=".LabRunner"
-        android:targetPackage="app.hiddenlink.lab" />
-
-    <!-- 설정에 블루투스 테더링이 없는 탭에서 켜기: adb shell am instrument -w app.hiddenlink.lab/.ShareRunner -->
-    <instrumentation
-        android:name=".ShareRunner"
         android:targetPackage="app.hiddenlink.lab" />
 
     <application

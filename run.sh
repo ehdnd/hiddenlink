@@ -1,82 +1,74 @@
 #!/usr/bin/env bash
-# Runs the experiment app on the emulator against a fake iPhone on the emulator's virtual Bluetooth.
+# Runs the experiment app on the emulator against a fake iPhone at the other end of a virtual AirDrop link.
 set -uo pipefail
-cd "$(dirname "$0")"; P=app.hiddenlink.lab
-python3 -m venv /tmp/bv && /tmp/bv/bin/pip install -q 'bumble[android]' 2>&1 | tail -2
-adb shell cmd bluetooth_manager enable
-for i in $(seq 40); do load=$(adb shell cat /proc/loadavg | cut -d. -f1); [ "$load" -lt 3 ] && break; sleep 5; done; echo "load $load after $((i * 5)) s"
-adb install -r out/hiddenlink-lab.apk
-for p in BLUETOOTH_ADVERTISE BLUETOOTH_CONNECT BLUETOOTH_SCAN NEARBY_WIFI_DEVICES; do adb shell pm grant $P android.permission.$p; done
-fail=0
+cd "$(dirname "$0")"; P=app.hiddenlink.lab; fail=0
 expect() { if grep -aqE "$2" "$1"; then echo "PASS $3"; else echo "FAIL $3"; fail=1; fi; }
-adb logcat -c
-/tmp/bv/bin/python phone.py android-netsim >/tmp/phone.log 2>&1 & phone=$!
-timeout 400 adb shell am instrument -r -w -e test BLUETOOTH $P/.LabRunner >/tmp/1.log 2>&1
-grep -a 'stream=' /tmp/1.log | sed 's/.*stream=//'
-echo '--- fake iPhone'; grep -a ' phone: ' /tmp/phone.log | tail -30; grep -av ' phone: ' /tmp/phone.log | sort | uniq -c | sort -rn | head -8
-kill $phone
-expect /tmp/1.log '시스템이 핫스팟에 허락하는 채널: 5GHz \[' 'asks the system for the channels of a hotspot'
-for name in '블루투스 1' '블루투스 2'; do
-  sed -n "/$name/,/블루투스 2\|끝/p" /tmp/1.log >/tmp/part.log
-  [ "$name" = '블루투스 2' ] && sed -n '/블루투스 2/,$p' /tmp/1.log >/tmp/part.log
-  expect /tmp/part.log '처음 그대로: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured as it is"
-  expect /tmp/part.log '긴 패킷과 2M: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with long packets"
-  expect /tmp/part.log '빠른 간격: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' "$name: measured with a short interval"
-done
-for t in TETHER AWARE; do
-  timeout 90 adb shell am instrument -r -w -e test $t $P/.LabRunner >/tmp/$t.log 2>&1; grep -a 'stream=' /tmp/$t.log | sed 's/.*stream=//'
-  expect /tmp/$t.log '안 됨: |쓸 수 없음' "$t ends with a reason"
-done
-
-# A virtual AirDrop link: a cable to a network of its own, in which a fake iPhone answers. Android does not know this
-# interface, so at first no app may send over it. Then it gets a rule for the shell alone, and last one for everybody.
-adb root; sleep 3; adb wait-for-device
-(cd fakephone && CGO_ENABLED=0 go build -o /tmp/fakephone .) && adb push /tmp/fakephone /data/local/tmp/ >/dev/null
-adb shell 'chmod 755 /data/local/tmp/fakephone; setsid unshare -n /data/local/tmp/fakephone awdl0 >/data/local/tmp/phone.log 2>&1 </dev/null &'
-sleep 1; pid=$(adb shell pidof fakephone | tr -d '\r'); echo "fake iPhone $pid"
-link_up() { adb shell "ip link add wondertap0 type veth peer name awdl0 netns $pid; nsenter -t $pid -n ip link set awdl0 up; ip link set wondertap0 up; $1"; }
-link_down() { adb shell "ip link del wondertap0; ip -6 rule del pref 14000 2>/dev/null"; sleep 4; }
-rule='ip -6 route add fe80::/64 dev wondertap0 table 1077; ip -6 rule add from all oif wondertap0 lookup 1077 pref 14000'
-timeout 330 adb shell su shell am instrument -r -w -e test AIRDROP $P/.LabRunner >/tmp/air.log 2>&1 & test=$!
-sleep 24; adb exec-out screencap -p >/tmp/share.png; echo '@@SHOT share.png'; base64 -w 3000 /tmp/share.png; echo '@@END'
-read_file() { start=$(date +%s); got=$(adb shell "content read --uri content://$P.file/test 2>/dev/null | head -c 2097152 | wc -c" | tr -d '\r'); took=$(($(date +%s) - start)); echo "$1 file: $got bytes in $took s"; }
-read_file slow; slow=$took
-sleep 28; read_file hurried  # half a minute after the first read without an answer from an iPhone
-[ "$slow" -ge 6 ] && [ "$took" -le 4 ] && echo 'PASS the file is slow at first and fast when that does not help' || { echo 'FAIL the speed of the file'; fail=1; }
-link_up true; sleep 35; link_down
-link_up "$rule uidrange 2000-2000"; sleep 25; link_down
-link_up "$rule"
-wait $test; grep -a 'stream=' /tmp/air.log | sed 's/.*stream=//'; echo '--- fake iPhone'; adb shell cat /data/local/tmp/phone.log
-grep -a 'stream=' /tmp/air.log | awk '/새 통로/ { part++ } { print > ("/tmp/air" (part + 0) ".log") }'
-expect /tmp/air0.log '공유 창을 띄움' 'the share window opens after a quiet time'
-expect /tmp/air1.log '보낼 길: 없음, ENETUNREACH' 'closed link: sees that there is no way'
-expect /tmp/air1.log '이름에 답함: \[_hiddenlink' 'closed link: the iPhone answers all the same'
-expect /tmp/air1.log '7898에 연결: ENETUNREACH' 'closed link: cannot connect'
-expect /tmp/air1.log '셸이 1번 기기의 7899에 연결: nc:connect:Networkisunreachable' 'closed link: the shell cannot connect either'
-expect /tmp/air1.log '5Mbit/s로 쏟은 UDP: 1250KB 가운데 1[12][0-9][0-9]KB가 닿음' 'closed link: datagrams arrive'
-for group in '모든 기기' '히든링크의 모임' '봉주르의 모임'; do
-  expect /tmp/air1.log "모두에게 보내기\($group\): 10번 가운데 ([89]|10)번 답이 옴" "closed link: a question to everybody is answered ($group)"
-done
-expect /tmp/air1.log '모두에게 1Mbit/s로 쏟음: 250KB 가운데 2[3-5][0-9]KB가 닿음' 'closed link: the tablet can send to everybody'
-expect /tmp/air2.log '7898에 연결: ENETUNREACH' 'link for the shell alone: the app cannot connect'
-expect /tmp/air2.log '셸이 1번 기기의 7899에 연결: 이어짐' 'link for the shell alone: the shell connects'
-expect /tmp/air3.log '보낼 길: 있음' 'open link: sees the way'
-expect /tmp/air3.log '^.*왕복 .*받기 [0-9]+.*보내기 [0-9]+' 'open link: measured'
-expect /tmp/air3.log '아이폰 → 탭 연결: 왕복 .*받기 [0-9]+.*보내기 [0-9]+' 'open link: the other direction measured'
-expect /tmp/air.log '파일 보내기를 멈춤' 'the slow file ends'
-adb unroot; sleep 3; adb wait-for-device
-
-# The page as the person uses it. A test that ends at once must not make the system kill the app, and the record must
-# outlive the app.
 shot() { adb exec-out screencap -p >/tmp/$1.png; echo "@@SHOT $1.png"; base64 -w 3000 /tmp/$1.png; echo '@@END'; }
+(cd fakephone && CGO_ENABLED=0 go build -o /tmp/fakephone .)
+for i in $(seq 40); do load=$(adb shell cat /proc/loadavg | cut -d. -f1); [ "$load" -lt 3 ] && break; sleep 5; done; echo "load $load after $((i * 5)) s"
+adb root; sleep 3; adb wait-for-device; adb install -r out/hiddenlink-lab.apk
+adb push /tmp/fakephone /data/local/tmp/ >/dev/null; adb shell chmod 755 /data/local/tmp/fakephone; adb logcat -c
+
+# The link is a cable to a network of its own. Like Android does with the real one, it lets the app answer whoever comes
+# in, but gives it no way to speak first: only sockets that carry the mark of an arriving connection find the route.
+phone() { adb shell pkill fakephone; adb shell "setsid unshare -n /data/local/tmp/fakephone $1 awdl0 >/data/local/tmp/phone.log 2>&1 </dev/null &"; sleep 1; pid=$(adb shell pidof fakephone | tr -d '\r'); echo "fake iPhone $pid, $1"; }
+adb shell 'sysctl net.ipv4.tcp_fwmark_accept; ip6tables -w -t mangle -A INPUT -i wondertap0 -j MARK --set-xmark 0x30999/0xffefffff; ip -6 rule add fwmark 0x10999/0x1ffff lookup 1077 pref 14000'
+link_up() { adb shell "ip link add wondertap0 type veth peer name awdl0 netns $pid; nsenter -t $pid -n ip link set awdl0 up; ip link set wondertap0 up; ip -6 route add fe80::/64 dev wondertap0 table 1077"; }
+link_down() { adb shell ip link del wondertap0; }
+
+echo '=== ① as the person runs it, with an iPhone that is slow towards the tablet and may not send to everybody'
+phone '-slow 19ms'
+adb shell am start -W -n $P/.LabActivity | grep -E 'Error|Status'; sleep 2; shot page
+python3 ui.py tap '^① ' 10; sleep 1; shot steps; python3 ui.py tap '^시작$' 10; sleep 8; shot share
+link_up; sleep 5; adb shell ip -6 addr show dev wondertap0 | grep -c fe80
+record() { adb shell cat /data/data/$P/files/report2.txt >/tmp/1.log 2>/dev/null; }
+until_said() { for _ in $(seq "$2"); do record; grep -aqE "$1" /tmp/1.log && return; sleep 1; done; echo "FAIL not said within $2 s: $1"; fail=1; }
+until_said '이대로 기다려 주세요|돌아와 주세요' 200; sleep 1; shot back
+until_said '옆 버튼을 눌러' 120; sleep 20; link_down; sleep 8; link_up
+until_said '끝났습니다|하지 못했습니다' 120; shot done; cat /tmp/1.log; echo '--- fake iPhone'; adb shell cat /data/local/tmp/phone.log
+expect /tmp/1.log '새 통로 wondertap0' 'sees the link'
+expect /tmp/1.log '아이폰이 들어옴: wondertap0, 앱 fake' 'the iPhone enters'
+expect /tmp/1.log '왕복 [0-9.]+( [0-9.]+){29}ms' 'thirty round trips'
+expect /tmp/1.log '탭에게만, 100바이트 60개: 60개 닿음, .*하나에 1[01]\.' 'a small datagram takes 10 ms'
+expect /tmp/1.log '탭에게만, 1200바이트 60개: 60개 닿음, .*하나에 1[89]\.|하나에 19\.' 'a large datagram takes 19 ms'
+expect /tmp/1.log '탭에게만, 통화, 1200바이트 60개: 60개 닿음, .*하나에 9\.' 'the better class is seen'
+expect /tmp/1.log '모두에게 ff02::1 socket, .*아이폰이 0개만 보냄\(65 No route to host\)' 'the iPhone says that it may not send to everybody'
+[ "$(grep -c '^.*모두에게 .*개만 보냄' /tmp/1.log)" = 9 ] && echo 'PASS all nine ways to everybody were tried' || { echo 'FAIL not all nine ways to everybody were tried'; fail=1; }
+expect /tmp/1.log '연결 하나로 받기: [4-6][0-9][0-9]kbit/s' 'one connection is slow'
+expect /tmp/1.log '연결 하나로 받기\(통화\): ' 'the better class is used for a connection too'
+expect /tmp/1.log '연결 네 개로 함께 받기: [0-9]+[kM]bit/s' 'four connections'
+expect /tmp/1.log '보내면서 탭에게만, 1200바이트 60개: 60개 닿음' 'both ways at once'
+expect /tmp/1.log '그동안 탭 → 아이폰: [0-9]+Mbit/s' 'the fast direction'
+expect /tmp/1.log '아이폰의 awdl0\(한 번에 1450바이트\)가 센 것: ' "the iPhone's counters"
+expect /tmp/1.log '앱이 스스로 공유 창을 치움' 'the app closes the share window itself'
+expect /tmp/1.log '공유 창을 닫은 뒤 90초 동안: [0-9]+번 물어 [0-9]+번 답함, 답이 없던 가장 긴 시간 [0-9.]+초, 통로는 아직 있음' 'watches the link without the window'
+expect /tmp/1.log '초째: 왕복 [0-9]+ms.*탭에게만 .*연결로 ' 'measures again in between'
+expect /tmp/1.log '사라진 통로 wondertap0' 'sees that the link is gone'
+[ "$(grep -c '아이폰이 들어옴' /tmp/1.log)" -ge 2 ] && echo 'PASS the iPhone comes back' || { echo 'FAIL the iPhone did not come back'; fail=1; }
+expect /tmp/1.log '아이폰 화면을 끄라고 한 뒤 90초 동안: ' 'watches the link with the screen off'
+expect /tmp/1.log '▶ 끝났습니다' 'comes to the end'
+link_down; sleep 3
+
+echo '=== ② with an iPhone that may send to everybody, and a file'
+phone '-slow 1ms -everyone -lost 50 -file 75s'
+timeout 400 adb shell am instrument -r -w -e test RECEIVING $P/.LabRunner >/tmp/2.raw 2>&1 & test=$!
+sleep 8; link_up; wait $test; grep -a 'stream=' /tmp/2.raw | sed 's/.*stream=//' | tee /tmp/2.log; echo '--- fake iPhone'; adb shell cat /data/local/tmp/phone.log
+expect /tmp/2.log '모두에게 ff02::1 socket, 1200바이트 60개: 5[89]개 닿음' 'some of what went to everybody is lost'
+expect /tmp/2.log '모두에게 많이, 보통, 1200바이트 2000개: 19[0-9][0-9]개 닿음, .*[3-4][0-9]Mbit/s' 'to everybody is fast'
+expect /tmp/2.log '보내면서 모두에게, 1200바이트 500개: ' 'to everybody while the tablet sends'
+expect /tmp/2.log '통로로 들어온 파일: 2[0-9]\.[0-9]MB, 1[0-1]초, 평균 2[0-9]Mbit/s' 'the file is measured'
+expect /tmp/2.log '파일이 끝난 뒤: 왕복 .*모두에게 ' 'measures again after the file'
+link_down
+
+echo '=== what stands in the way is said at once, and the record outlives the app'
 page() { adb shell am force-stop $P; adb shell am start -W -n $P/.LabActivity | grep -E 'Error|Status'; sleep 2; }
-adb shell svc wifi disable; sleep 3; page; shot page; alive=0
+adb shell svc wifi disable; sleep 3; alive=0
 for n in 1 2 3; do
-  page; python3 ui.py tap '^① ' 10; sleep 1; [ $n = 1 ] && shot steps; python3 ui.py tap '^시작$' 10; sleep 3
-  adb shell pidof $P >/dev/null && alive=$((alive + 1))
+  page; python3 ui.py tap '^① ' 10; sleep 1; python3 ui.py tap '^시작$' 10; sleep 3; adb shell pidof $P >/dev/null && alive=$((alive + 1))
 done
 [ $alive = 3 ] && echo 'PASS the app outlives a test that ends at once' || { echo "FAIL the app outlived a test that ends at once $alive times of 3"; fail=1; }
-page; python3 ui.py find '켜고 다시 눌러 주세요' 10 >/tmp/kept.txt; n=$(grep -c '켜고 다시 눌러 주세요' /tmp/kept.txt); shot kept
+page; record; shot kept; n=$(grep -ac '▶ .*켜고 다시 눌러 주세요' /tmp/1.log)
 [ "$n" = 3 ] && echo 'PASS the record outlives the app' || { echo "FAIL the record holds $n of 3 tests"; fail=1; }
+python3 ui.py find '끝났습니다' 10 >/dev/null && echo 'PASS the old record is on the page' || { echo 'FAIL the old record is not on the page'; fail=1; }
 adb logcat -d -b crash | grep -A 20 "Process: $P" >/tmp/crash.txt; [ -s /tmp/crash.txt ] && { echo 'FAIL the app crashed'; cat /tmp/crash.txt; fail=1; }
 exit $fail
