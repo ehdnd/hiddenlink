@@ -24,7 +24,7 @@ public final class LinkService extends VpnService {
     private static final String CHANNEL = "link";
     private static final String CHANNEL_OTHER_WIFI = "other_wifi";
     private static final int NOTIFICATION_ID = 1;
-    private static final int OTHER_WIFI_NOTIFICATION_ID = 4; // 2와 3은 PermissionService가 쓴다
+    static final int OTHER_WIFI_NOTIFICATION_ID = 4; // 2와 3은 PermissionService가 쓴다
 
     /**
      * 서비스가 끝나도 멈추지 않는다. 켜는 도중에 끊으면 Wi-Fi가 켜졌다는 시스템의 응답이 나중에 오는데,
@@ -63,7 +63,6 @@ public final class LinkService extends VpnService {
                 getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL_OTHER_WIFI,
                 getString(R.string.other_wifi_channel), NotificationManager.IMPORTANCE_HIGH));
-        notifications.cancel(OTHER_WIFI_NOTIFICATION_ID); // 앱이 갑자기 죽었으면 남아 있을 수 있다.
     }
 
     @Override

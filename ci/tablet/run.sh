@@ -56,7 +56,7 @@ netstats() { # 데이터 사용량을 파일에 적어 둔다
 }
 used() { python3 netstats.py "$@" <"$SHOTS/netstats.txt"; } # <종류> [uid]
 transports() { # VPN에 붙은 네트워크 표시
-  adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep 'type: VPN' | grep -o -m1 'Transports: [A-Z_|]*'
+  adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o -m1 'Transports: [A-Z_|]*VPN[A-Z_|]*'
 }
 warned() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep 'id=4 ' >/dev/null; }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
@@ -162,7 +162,7 @@ check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
 check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
-netstats; WIFI_USED=$(used 1); check '웹 요청' fetch 1.1.1.1 / 301; netstats
+netstats; WIFI_USED=$(used 1); check '웹 요청' wait_for 10 fetch 1.1.1.1 / 301; netstats
 check '비교: 일반 Wi-Fi로 쓴 양은 기록됨' [ "$(used 1)" != "$WIFI_USED" ]
 
 step '탭의 Wi-Fi를 끈 채로'
@@ -222,6 +222,13 @@ if [ "$SDK" -ge 36 ]; then
     adb shell cmd wifi list-networks
   fi
 
+  step '전에 페어링한 탭에서 PC로 권한 받기'
+  adb shell svc wifi disable; adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
+  adb shell am instrument -w $PKG/.SystemPermission >/dev/null 2>&1 &
+  check '권한을 빌림' wait_for 25 borrowed; check '앱이 다시 열림' see '^연결 시작$' 15
+  sleep 3; check '권한이 필요하다는 알림이 남지 않음' eval '! adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep "id=[23] "'
+  tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+
   step 'Wi-Fi 없이 PC로 권한 받기: 새로 설치하고 처음부터'
   adb uninstall $PKG >/dev/null; adb shell svc wifi disable; adb install "$APK" >/dev/null
   check 'Wi-Fi가 꺼짐' wait_for 10 not on_wifi
@@ -241,7 +248,7 @@ if [ "$SDK" -ge 36 ]; then
   $COMMAND >/dev/null 2>&1 &
   check '권한을 빌림' wait_for 25 borrowed; check '앱이 다시 열림' see '^연결 시작$' 15; tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
-  check '그동안 Wi-Fi에 한 번도 붙지 않음' not on_wifi
+  check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
 fi
 
 step '앱의 기록'

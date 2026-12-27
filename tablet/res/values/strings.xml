@@ -193,13 +193,14 @@
     <string name="permission_borrowed">숨김 Wi-Fi 권한을 받았습니다</string>
     <string name="permission_borrowed_guide">히든링크로 돌아가 ‘연결 시작’을 누르세요.</string>
     <string name="left_iphone_hotspot">탭을 아이폰 핫스팟에서 끊고 지웠습니다. 이제 아이폰의 개인용 핫스팟을 꺼 주세요.</string>
+    <string name="still_on_iphone_hotspot">탭을 아이폰 핫스팟에서 끊지 못했습니다. Wi-Fi 설정에서 직접 끊어 주세요.</string>
     <string name="permission_forgotten">다시 페어링해 주세요</string>
     <string name="permission_forgotten_guide">무선 디버깅이 이 앱을 잊었습니다. 새 페어링 코드가 필요합니다.</string>
     <string name="permission_failed">권한을 받지 못했습니다</string>
     <string name="permission_failed_guide">삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’이 꺼져 있는지 먼저 확인하세요. 그다음 무선 디버깅을 껐다가 켠 뒤 다시 페어링해 보세요.</string>
     <string name="permission_gave_up_guide">탭을 다시 켜면서 사라진 권한을 앱이 혼자 받지 못했습니다. 눌러서 다시 받아 두세요.</string>
     <string name="permission_pc">PC로 받기 (권장)</string>
-    <string name="permission_pc_guide">탭을 Wi-Fi에 연결하지 않으므로 탭의 Wi-Fi 사용량에 남지 않습니다.\n① 태블릿 정보 &gt; 소프트웨어 정보에서 ‘빌드번호’를 7번 눌러 개발자 옵션을 켭니다. 삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’도 끕니다.\n② 개발자 옵션에서 ‘USB 디버깅’을 켜고 탭을 PC에 USB로 연결합니다. 탭이 물으면 ‘허용’을 누릅니다.\n③ adb가 있는 PC에서 아래 명령을 실행합니다. 명령은 저절로 끝나지 않습니다. 히든링크가 다시 열리면 다 된 것이니, 케이블을 뽑고 ‘연결 시작’을 누르세요.</string>
+    <string name="permission_pc_guide">탭을 Wi-Fi에 연결하지 않으므로 탭의 Wi-Fi 사용량에 남지 않습니다.\n① 태블릿 정보 &gt; 소프트웨어 정보에서 ‘빌드번호’를 7번 눌러 개발자 옵션을 켭니다. 삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’도 끕니다.\n② 개발자 옵션에서 ‘USB 디버깅’을 켜고 탭을 PC에 USB로 연결합니다.\n③ adb가 있는 PC에서 아래 명령을 실행합니다. 탭이 USB 디버깅을 허용할지 물으면 ‘허용’을 누르고 명령을 한 번 더 실행하세요. 제대로 실행되면 명령은 저절로 끝나지 않습니다. 히든링크가 다시 열리면 다 된 것이니, 케이블을 뽑고 ‘연결 시작’을 누르세요.</string>
     <string name="permission_copy">명령 복사</string>
     <string name="permission_alone">PC 없이 Wi-Fi로 받기</string>
     <string name="permission_alone_guide">탭을 일반 Wi-Fi에 잠깐 연결해야 해서, 그동안의 접속 시간과 용량이 탭의 Wi-Fi 사용량에 남습니다. 한 번 페어링해 두면 다음부터는 탭이 Wi-Fi에 연결될 때 앱이 스스로 받습니다. 앱을 강제 종료했다면 이 앱을 한 번 열어 주세요. 페어링이 7일 뒤에 지워지지 않도록 개발자 옵션의 ‘adb 권한 타임아웃 해제’도 켭니다.</string>
