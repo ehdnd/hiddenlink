@@ -7,6 +7,9 @@
 # SDK가 없는 곳에서는 도구를 환경 변수로 직접 지정한다.
 #   ANDROID_JAR, AAPT(aapt2), D8(명령줄 전체), ZIPALIGN, APKSIGNER, ZXING_JAR
 #   ENGINE_LIBS: 미리 빌드한 엔진이 <abi>/libhlengine.so로 들어 있는 폴더. 주면 엔진을 새로 빌드하지 않는다.
+#
+# SIGNING_KEY: 서명 키(PKCS12, 별칭과 암호는 hiddenlink)를 base64로 바꾼 것. 같은 키로 서명해야 설치된 앱 위에
+#   덮어 설치할 수 있다. 주지 않으면 이 폴더에서만 쓰는 키를 만든다.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -67,11 +70,16 @@ find "$out/classes" -name '*.class' -print0 | xargs -0 \
 (cd "$out/apk" && zip -q -r "$out/unsigned.apk" classes.dex lib)
 "$ZIPALIGN" -f 4 "$out/unsigned.apk" "$out/aligned.apk"
 
-key="$out/debug.p12"
-if [[ ! -f "$key" ]]; then
-    keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -alias debug \
-        -keyalg RSA -keysize 2048 -validity 10000 -dname CN=HiddenLink
+if [[ -n "${SIGNING_KEY:-}" ]]; then
+    key=$(mktemp)
+    trap 'rm -f "$key"' EXIT
+    base64 --decode <<<"$SIGNING_KEY" >"$key"
+else
+    key="$out/local.p12"
+    [[ -f "$key" ]] || keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass hiddenlink \
+        -alias hiddenlink -keyalg RSA -keysize 2048 -validity 10000 -dname CN=HiddenLink
 fi
-"$APKSIGNER" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false \
+"$APKSIGNER" sign --ks "$key" --ks-key-alias hiddenlink --ks-pass pass:hiddenlink --v4-signing-enabled false \
     --out "$out/hiddenlink.apk" "$out/aligned.apk"
+"$APKSIGNER" verify --print-certs "$out/hiddenlink.apk" | grep 'SHA-256 digest' | head -1
 ls -l "$out/hiddenlink.apk"
