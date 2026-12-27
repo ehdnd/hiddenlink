@@ -14,6 +14,8 @@ import android.bluetooth.BluetoothSocket;
 import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
 import android.bluetooth.le.AdvertiseSettings;
+import android.bluetooth.le.BluetoothLeAdvertiser;
+import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
@@ -74,8 +76,9 @@ final class BleTest {
                 report.add("긴 패킷과 2M: " + meter.all(MEASURE_MS));
                 gatt.askShortInterval();
                 report.add("빠른 간격: " + meter.all(MEASURE_MS));
-                gatt.askInterval(12, 600); // 아이폰이 받아 주는 가장 짧은 간격
-                report.add("15ms: " + meter.all(MEASURE_MS));
+                if (gatt.askInterval(12, 600)) { // 아이폰이 받아 주는 가장 짧은 간격
+                    report.add("15ms: " + meter.all(MEASURE_MS));
+                }
             }
         }
     }
@@ -96,8 +99,9 @@ final class BleTest {
                     report.add("긴 패킷과 2M: " + meter.all(MEASURE_MS));
                     gatt.askShortInterval();
                     report.add("빠른 간격: " + meter.all(MEASURE_MS));
-                    gatt.askInterval(6, 500);
-                    report.add("7.5ms: " + meter.all(MEASURE_MS));
+                    if (gatt.askInterval(6, 500)) {
+                        report.add("7.5ms: " + meter.all(MEASURE_MS));
+                    }
                 }
             }
         }
@@ -213,7 +217,8 @@ final class BleTest {
                 report.add("  알리지 못함, 오류 " + error);
             }
         };
-        adapter.getBluetoothLeAdvertiser().startAdvertising(new AdvertiseSettings.Builder()
+        BluetoothLeAdvertiser advertiser = adapter.getBluetoothLeAdvertiser();
+        advertiser.startAdvertising(new AdvertiseSettings.Builder()
                         .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                         .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
                         .setConnectable(true).setTimeout(0).build(),
@@ -224,7 +229,8 @@ final class BleTest {
         } catch (IOException e) {
             throw new IOException("아이폰이 " + FIND_SECONDS + "초 동안 오지 않음, " + e.getMessage(), e);
         } finally {
-            adapter.getBluetoothLeAdvertiser().stopAdvertising(advertising);
+            advertiser.stopAdvertising(advertising);
+            gatt[0].close(); // 남겨 두면 다음 시험에서 아이폰이 옛 통로 번호를 읽는다.
         }
     }
 
@@ -241,11 +247,12 @@ final class BleTest {
                 report.add("  찾기를 시작하지 못함, 오류 " + error);
             }
         };
-        adapter.getBluetoothLeScanner().startScan(
+        BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+        scanner.startScan(
                 List.of(new ScanFilter.Builder().setServiceUuid(new ParcelUuid(PHONE_SERVICE)).build()),
                 new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scan);
         ScanResult result = found.poll(FIND_SECONDS, TimeUnit.SECONDS);
-        adapter.getBluetoothLeScanner().stopScan(scan);
+        scanner.stopScan(scan);
         if (result == null) {
             throw new IOException("아이폰을 " + FIND_SECONDS + "초 동안 찾지 못함");
         }

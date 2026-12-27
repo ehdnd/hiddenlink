@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -35,6 +36,8 @@ final class AirDropTest {
     /** 파일을 보내는 동안과, 보내기를 끝낸 뒤 통로가 사라지는지 보는 동안. */
     private static final int SEND_SECONDS = 150;
     private static final int AFTER_SECONDS = 60;
+    /** 파일을 읽기 시작하고 이만큼 지나도 아이폰의 답이 없으면 빨리 읽게 한다. */
+    private static final int PATIENCE_SECONDS = 30;
 
     /** 링크 로컬 주소가 있어도 옆 기기와 이어진 것이 아닌 인터페이스. */
     private static final Pattern ORDINARY = Pattern.compile("(lo|dummy|ifb|tun|rmnet|r_rmnet|ccmni|v4-).*");
@@ -69,10 +72,15 @@ final class AirDropTest {
             spawn("datagrams", () -> count(udp));
             context.startActivity(SlowFile.share());
             started = System.nanoTime();
-            watch(SEND_SECONDS);
+            watch(PATIENCE_SECONDS, () -> SlowFile.read() == 0 && System.nanoTime() - started < SEND_SECONDS * 1_000_000_000L);
+            if (probes.values().stream().noneMatch(LinkProbe::hasPhone)) {
+                report.add("파일을 " + SlowFile.read() / 1024 + "KB 읽어 갔지만 통로에서 아이폰이 답하지 않음. 남은 것은 빨리 읽게 함");
+                SlowFile.hurry();
+            }
+            watch(SEND_SECONDS - PATIENCE_SECONDS, () -> false);
             SlowFile.end();
             report.add("파일 보내기를 멈춤, 읽어 간 양 " + SlowFile.read() / 1024 + "KB. 통로가 언제 사라지는지 봄");
-            watch(AFTER_SECONDS);
+            watch(AFTER_SECONDS, () -> false);
         } finally {
             SlowFile.end();
             probes.values().forEach(LinkProbe::close);
@@ -86,9 +94,13 @@ final class AirDropTest {
         }
     }
 
-    private void watch(int seconds) throws InterruptedException {
-        long end = System.nanoTime() + seconds * 1_000_000_000L;
-        while (System.nanoTime() < end) {
+    /** @param notYet 이것이 참인 동안은 시간을 세지 않는다. */
+    private void watch(int seconds, BooleanSupplier notYet) throws InterruptedException {
+        long end = 0;
+        while (end == 0 || System.nanoTime() < end) {
+            if (end == 0 && !notYet.getAsBoolean()) {
+                end = System.nanoTime() + seconds * 1_000_000_000L;
+            }
             try {
                 look();
             } catch (SocketException e) {

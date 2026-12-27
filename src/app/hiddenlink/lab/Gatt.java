@@ -78,14 +78,16 @@ final class Gatt extends BluetoothGattCallback implements Closeable {
     }
 
     /** 공개되지 않은 함수라 막혀 있을 수 있다. 단위는 1.25ms와 10ms이다. */
-    void askInterval(int interval, int timeout) throws InterruptedException {
+    boolean askInterval(int interval, int timeout) throws InterruptedException {
         String name = String.format(Locale.ROOT, "간격 %.2fms 요청", interval * 1.25);
         try {
             Object asked = BluetoothGatt.class.getMethod("requestLeConnectionUpdate", int.class, int.class, int.class,
                     int.class, int.class, int.class).invoke(gatt, interval, interval, 0, timeout, 0, 0);
             showInterval(name + " " + asked);
+            return true;
         } catch (ReflectiveOperationException e) {
-            report.add("  " + name + ": 이 기기에서는 막혀 있음, " + e.getClass().getSimpleName());
+            report.add("  " + name + ": 앱에는 막혀 있음, " + e.getClass().getSimpleName());
+            return false;
         }
     }
 

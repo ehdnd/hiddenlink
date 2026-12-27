@@ -36,7 +36,7 @@ final class LinkProbe extends Thread implements Closeable {
     private final Inet6Address own;
     private final Report report;
     private final Shell shell;
-    private final Map<Inet6Address, Set<String>> answers = new LinkedHashMap<>();
+    private final Map<Inet6Address, Set<String>> answers = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Set<String> talked = Collections.synchronizedSet(new TreeSet<>());
     private volatile boolean closed;
     private volatile String speed;
@@ -53,6 +53,10 @@ final class LinkProbe extends Thread implements Closeable {
     @Override
     public void close() {
         closed = true;
+    }
+
+    boolean hasPhone() {
+        return !answers.isEmpty();
     }
 
     String summary() {
