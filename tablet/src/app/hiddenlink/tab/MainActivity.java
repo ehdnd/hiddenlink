@@ -327,7 +327,7 @@ public final class MainActivity extends Activity {
         }
         settingsOpen = show;
         findViewById(R.id.page_main).setVisibility(show ? View.GONE : View.VISIBLE);
-        findViewById(R.id.page_settings).setVisibility(show ? View.VISIBLE : View.GONE);
+        settingsPage.show(show);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (show) {
                 closeSettingsOnBack = () -> showSettings(false);
