@@ -7,10 +7,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.database.ContentObserver;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +15,8 @@ import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
+
+import java.util.function.Consumer;
 
 /** {@link SystemPermission}을 받는 화면. 받으면 RESULT_OK로 저절로 닫힌다. */
 public final class PermissionActivity extends Activity {
@@ -31,6 +29,7 @@ public final class PermissionActivity extends Activity {
             render();
         }
     };
+    private final Consumer<PermissionService.Stage> stageWatch = stage -> render();
     private TextView headline;
     private TextView guide;
     private Button action;
@@ -38,7 +37,7 @@ public final class PermissionActivity extends Activity {
     private StepCard developer;
     private StepCard pairing;
     private boolean onWifi;
-    private ConnectivityManager.NetworkCallback wifiWatch;
+    private WifiWatch wifiWatch;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -47,9 +46,9 @@ public final class PermissionActivity extends Activity {
         headline = findViewById(R.id.headline);
         guide = findViewById(R.id.guide);
         action = findViewById(R.id.permission_action);
-        wifi = new StepCard(findViewById(R.id.step_permission_wifi), 1, R.string.permission_step_wifi);
-        developer = new StepCard(findViewById(R.id.step_permission_developer), 2,
+        developer = new StepCard(findViewById(R.id.step_permission_developer), 1,
                 R.string.permission_step_developer);
+        wifi = new StepCard(findViewById(R.id.step_permission_wifi), 2, R.string.permission_step_wifi);
         pairing = new StepCard(findViewById(R.id.step_permission_pairing), 3,
                 R.string.permission_step_pairing);
         findViewById(R.id.close_permission).setOnClickListener(v -> finish());
@@ -65,10 +64,14 @@ public final class PermissionActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        PermissionService.setListener(stage -> render());
+        PermissionService.setListener(stageWatch);
         getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED), false, developerWatch);
-        watchWifi();
+        onWifi = false;
+        wifiWatch = new WifiWatch(this, connected -> {
+            onWifi = connected;
+            render();
+        });
         render();
     }
 
@@ -82,9 +85,9 @@ public final class PermissionActivity extends Activity {
 
     @Override
     protected void onStop() {
-        PermissionService.setListener(null);
+        PermissionService.removeListener(stageWatch);
         getContentResolver().unregisterContentObserver(developerWatch);
-        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiWatch);
+        wifiWatch.close();
         super.onStop();
     }
 
@@ -94,25 +97,6 @@ public final class PermissionActivity extends Activity {
             PermissionService.cancel(this);
         }
         super.onDestroy();
-    }
-
-    private void watchWifi() {
-        onWifi = false;
-        wifiWatch = new ConnectivityManager.NetworkCallback() {
-            @Override
-            public void onAvailable(Network network) {
-                onWifi = true;
-                render();
-            }
-
-            @Override
-            public void onLost(Network network) {
-                onWifi = false;
-                render();
-            }
-        };
-        getSystemService(ConnectivityManager.class).registerNetworkCallback(new NetworkRequest.Builder()
-                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch, main);
     }
 
     private void render() {
@@ -128,9 +112,8 @@ public final class PermissionActivity extends Activity {
         PermissionService.Stage stage = PermissionService.stage();
         if (stage == PermissionService.Stage.WORKING) {
             advise(stage.title, getString(stage.guide), 0, null);
-        } else if (!onWifi) {
-            advise(R.string.permission_wifi_needed, getString(R.string.permission_wifi_needed_guide),
-                    R.string.permission_open_wifi, new Intent(Settings.ACTION_WIFI_SETTINGS));
+        } else if (stage == PermissionService.Stage.WIFI_NEEDED) { // 전에 페어링했으면 Wi-Fi만 있으면 된다.
+            adviseWifi();
         } else if (!developerOptions) {
             advise(R.string.permission_developer_needed,
                     getString(R.string.permission_developer_needed_guide),
@@ -141,6 +124,8 @@ public final class PermissionActivity extends Activity {
                     R.string.permission_open_notifications,
                     new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } else if (!onWifi) { // Wi-Fi에 붙어 있는 시간을 줄이려고 준비가 다 된 뒤에 시킨다.
+            adviseWifi();
         } else {
             String next = getString(stage.guide);
             advise(stage.title, stage.isOver()
@@ -150,14 +135,24 @@ public final class PermissionActivity extends Activity {
     }
 
     private void renderSteps(boolean developerOptions) {
-        wifi.show(onWifi ? LinkStatus.Step.DONE : LinkStatus.Step.NEEDS_USER,
-                onWifi ? R.string.permission_wifi_on : R.string.permission_wifi_off, "");
-        developer.show(developerOptions ? LinkStatus.Step.DONE : LinkStatus.Step.NEEDS_USER,
-                developerOptions ? R.string.permission_developer_on : R.string.permission_developer_off, "");
+        boolean onlyWifiNeeded = PermissionService.stage() == PermissionService.Stage.WIFI_NEEDED;
         boolean working = PermissionService.stage() == PermissionService.Stage.WORKING;
+        wifi.show(onWifi ? LinkStatus.Step.DONE
+                        : developerOptions || onlyWifiNeeded ? LinkStatus.Step.NEEDS_USER : LinkStatus.Step.OFF,
+                onWifi ? R.string.permission_wifi_on : R.string.permission_wifi_off, "");
+        developer.show(developerOptions ? LinkStatus.Step.DONE
+                        : onlyWifiNeeded || working ? LinkStatus.Step.OFF : LinkStatus.Step.NEEDS_USER,
+                developerOptions ? R.string.permission_developer_on : R.string.permission_developer_off, "");
         pairing.show(working ? LinkStatus.Step.WORKING
-                        : onWifi && developerOptions ? LinkStatus.Step.NEEDS_USER : LinkStatus.Step.OFF,
-                working ? R.string.permission_pairing_on : R.string.permission_pairing_off, "");
+                        : onWifi && developerOptions && !onlyWifiNeeded ? LinkStatus.Step.NEEDS_USER
+                        : LinkStatus.Step.OFF,
+                working ? R.string.permission_pairing_on
+                        : onlyWifiNeeded ? R.string.step_waiting : R.string.permission_pairing_off, "");
+    }
+
+    private void adviseWifi() {
+        advise(R.string.permission_wifi_needed, getString(R.string.permission_wifi_needed_guide),
+                R.string.open_wifi_settings, new Intent(Settings.ACTION_WIFI_SETTINGS));
     }
 
     private void advise(int title, String text, int button, Intent screen) {

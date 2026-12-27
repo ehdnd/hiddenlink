@@ -157,7 +157,7 @@
 
     <!-- 숨김 Wi-Fi 권한 (Android 16 이상) -->
     <string name="permission">숨김 Wi-Fi 권한 받기</string>
-    <string name="permission_why">Android 16부터는 이 권한이 있어야 앱이 Wi-Fi 이름을 숨길 수 있습니다. 탭을 다시 켜면 권한이 사라지지만, 한 번 페어링해 두면 탭이 Wi-Fi에 연결될 때 앱이 스스로 다시 받습니다. 앱을 강제 종료했다면 Wi-Fi가 있는 곳에서 이 앱을 한 번 열면 다시 받습니다. 페어링이 7일 뒤에 지워지지 않도록 개발자 옵션의 ‘adb 권한 타임아웃 해제’도 켭니다.</string>
+    <string name="permission_why">Android 16부터는 이 권한이 있어야 앱이 Wi-Fi 이름을 숨길 수 있습니다. 탭을 다시 켜거나 앱을 강제 종료하면 사라지므로, 그때마다 아래 두 방법 가운데 하나로 다시 받습니다.</string>
     <string name="permission_channel_pairing">페어링 코드 입력</string>
     <string name="permission_channel_alone">숨김 Wi-Fi 권한 다시 받기</string>
     <string name="permission_step_wifi">탭의 Wi-Fi</string>
@@ -170,7 +170,6 @@
     <string name="permission_pairing_off">페어링 필요</string>
     <string name="permission_pairing_on">접속하는 중</string>
     <string name="permission_pairing_steps">① 아래 ‘무선 디버깅 열기’를 눌러 ‘무선 디버깅’을 켭니다. 이 버튼으로 들어가야 코드를 넣을 알림이 뜹니다. 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누릅니다. 스위치가 회색이거나 켜자마자 꺼지면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’을 먼저 끄세요.\n② ‘무선 디버깅’ 글자를 눌러 들어가 ‘페어링 코드로 기기 페어링’을 누릅니다.\n③ 나온 숫자 6자리를 적어 두고, 코드 창은 그대로 둔 채 위에 뜨는 히든링크 알림의 ‘코드 입력’에 넣습니다. 알림이 사라졌으면 화면 맨 위에서 아래로 쓸어내려 찾고, 버튼이 안 보이면 알림을 펼치세요.</string>
-    <string name="permission_open_wifi">Wi-Fi 설정 열기</string>
     <string name="permission_open_about">태블릿 정보 열기</string>
     <string name="permission_open_debugging">무선 디버깅 열기</string>
     <string name="permission_developer_needed">개발자 옵션을 켜 주세요</string>
@@ -188,19 +187,23 @@
     <string name="permission_type_code">코드 입력</string>
     <string name="permission_code_hint">숫자 6자리</string>
     <string name="permission_wifi_needed">탭을 Wi-Fi에 연결해 주세요</string>
-    <string name="permission_wifi_needed_guide">무선 디버깅은 Wi-Fi에 연결되어 있을 때만 켜집니다. 아무 Wi-Fi나 되고, 권한을 받은 뒤에는 끊어도 됩니다. 주변에 Wi-Fi가 없으면 아이폰의 개인용 핫스팟을 잠깐 켜서 연결하세요. 그동안은 아이폰 이름이 주변에 보입니다.</string>
+    <string name="permission_wifi_needed_guide">무선 디버깅은 탭이 일반 Wi-Fi에 연결되어 있을 때만 켜집니다. 주변에 Wi-Fi가 없으면 아이폰의 개인용 핫스팟을 잠깐 켜서 연결하세요. 권한을 받으면 앱이 아이폰 핫스팟에서 바로 끊고 저장된 네트워크에서도 지웁니다. 그동안의 접속 시간과 용량은 탭의 Wi-Fi 사용량에 남습니다. 남기지 않으려면 연결하지 말고 PC로 받으세요.</string>
     <string name="permission_working">권한을 받는 중입니다</string>
     <string name="permission_working_guide">무선 디버깅을 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누르세요.</string>
     <string name="permission_borrowed">숨김 Wi-Fi 권한을 받았습니다</string>
     <string name="permission_borrowed_guide">히든링크로 돌아가 ‘연결 시작’을 누르세요.</string>
+    <string name="left_iphone_hotspot">탭을 아이폰 핫스팟에서 끊고 지웠습니다. 이제 아이폰의 개인용 핫스팟을 꺼 주세요.</string>
+    <string name="still_on_wifi">탭이 아직 Wi-Fi에 연결되어 있습니다. 아이폰 핫스팟이면 Wi-Fi 설정에서 끊고 지워 주세요.</string>
     <string name="permission_forgotten">다시 페어링해 주세요</string>
     <string name="permission_forgotten_guide">무선 디버깅이 이 앱을 잊었습니다. 새 페어링 코드가 필요합니다.</string>
     <string name="permission_failed">권한을 받지 못했습니다</string>
     <string name="permission_failed_guide">삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’이 꺼져 있는지 먼저 확인하세요. 그다음 무선 디버깅을 껐다가 켠 뒤 다시 페어링해 보세요.</string>
-    <string name="permission_gave_up_guide">탭을 다시 켜면서 사라진 권한을 앱이 혼자 받지 못했습니다. Wi-Fi가 있는 지금 눌러서 받아 두세요.</string>
-    <string name="permission_pc">PC로 받기</string>
-    <string name="permission_pc_guide">PC에 adb가 있으면 탭의 USB 디버깅을 켜고 USB로 연결한 뒤 이 명령을 실행하세요. 앱이 다시 열리면 끝난 것입니다. 탭을 다시 켜면 또 실행해야 합니다.</string>
+    <string name="permission_gave_up_guide">탭을 다시 켜면서 사라진 권한을 앱이 혼자 받지 못했습니다. 눌러서 다시 받아 두세요.</string>
+    <string name="permission_pc">PC로 받기 (권장)</string>
+    <string name="permission_pc_guide">탭을 Wi-Fi에 연결하지 않으므로 탭의 Wi-Fi 사용량에 남지 않습니다.\n① 태블릿 정보 &gt; 소프트웨어 정보에서 ‘빌드번호’를 7번 눌러 개발자 옵션을 켭니다. 삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’도 끕니다.\n② 개발자 옵션에서 ‘USB 디버깅’을 켜고 탭을 PC에 USB로 연결합니다.\n③ adb가 있는 PC에서 아래 명령을 실행합니다. 탭이 USB 디버깅을 허용할지 물으면 ‘허용’을 누르고 명령을 한 번 더 실행하세요. 제대로 실행되면 명령은 저절로 끝나지 않습니다. 히든링크가 다시 열리면 다 된 것이니, 케이블을 뽑고 ‘연결 시작’을 누르세요.</string>
     <string name="permission_copy">명령 복사</string>
+    <string name="permission_alone">PC 없이 Wi-Fi로 받기</string>
+    <string name="permission_alone_guide">탭을 일반 Wi-Fi에 잠깐 연결해야 해서, 그동안의 접속 시간과 용량이 탭의 Wi-Fi 사용량에 남습니다. 한 번 페어링해 두면 다음부터는 탭이 Wi-Fi에 연결될 때 앱이 스스로 받습니다. 앱을 강제 종료했다면 이 앱을 한 번 열어 주세요. 페어링이 7일 뒤에 지워지지 않도록 개발자 옵션의 ‘adb 권한 타임아웃 해제’도 켭니다.</string>
 
     <string name="wifi_needs_system_permission">숨김 Wi-Fi 권한이 필요합니다</string>
     <string name="wifi_needs_system_permission_guide">이 권한이 없으면 Android가 Wi-Fi 이름을 숨겨 주지 않습니다. 탭을 다시 켰거나 앱을 강제 종료했다면 다시 받아야 합니다.</string>

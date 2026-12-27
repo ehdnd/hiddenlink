@@ -67,6 +67,14 @@ final class TabNetworks {
         return !otherWifis(connectivity).isEmpty();
     }
 
+    /** 탭이 붙어 있는 일반 Wi-Fi가 아이폰의 개인용 핫스팟 하나뿐인가. */
+    static boolean onIphoneHotspot(ConnectivityManager connectivity) {
+        List<Network> wifis = otherWifis(connectivity);
+        LinkProperties link = wifis.size() == 1 ? connectivity.getLinkProperties(wifis.get(0)) : null;
+        return link != null && link.getLinkAddresses().stream().anyMatch(address ->
+                Ipv4.isIphoneHotspot(address.getAddress().getHostAddress(), address.getPrefixLength()));
+    }
+
     /** 탭 쪽 주소가 {@code address}인 VPN. 방금 열어서 아직 시스템에 등록되지 않았으면 null이다. */
     static Network findVpn(ConnectivityManager connectivity, String address) {
         for (Network network : connectivity.getAllNetworks()) {
