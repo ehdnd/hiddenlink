@@ -12,11 +12,17 @@ import android.os.Build;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** 이 탭이 무엇을 할 수 있는지. 일련번호나 주소처럼 사람을 알아볼 수 있는 것은 적지 않는다. */
 final class DeviceInfo {
@@ -28,9 +34,12 @@ final class DeviceInfo {
             "BLUETOOTH_PRIVILEGED", "TETHER_PRIVILEGED", "NETWORK_SETTINGS", "WIFI_UPDATE_COEX_UNSAFE_CHANNELS"};
 
     // WifiScanner와 WifiAvailableChannel에 있는 값
-    private static final int WIFI_BAND_5_GHZ = 2;
+    private static final int WIFI_BAND_5_GHZ_WITH_DFS = 6;
     private static final int WIFI_BAND_6_GHZ = 8;
     private static final int OP_MODE_SAP = 2;
+    // SoftApConfiguration에 있는 값
+    private static final int BAND_5GHZ = 2;
+    private static final int BAND_6GHZ = 4;
 
     private DeviceInfo() {
     }
@@ -83,7 +92,39 @@ final class DeviceInfo {
         WifiManager wifi = context.getSystemService(WifiManager.class);
         report.add("와이파이: 켜짐 " + wifi.isWifiEnabled() + ", 5GHz " + wifi.is5GHzBandSupported() + ", 6GHz "
                 + wifi.is6GHzBandSupported() + ", 접속과 핫스팟 함께 " + wifi.isStaApConcurrencySupported());
-        report.add("와이파이를 만들 수 있는 채널(MHz): 5GHz " + channels(wifi, WIFI_BAND_5_GHZ) + ", 6GHz " + channels(wifi, WIFI_BAND_6_GHZ));
+        report.add("와이파이를 만들 수 있는 채널(MHz): 5GHz " + channels(wifi, WIFI_BAND_5_GHZ_WITH_DFS) + ", 6GHz " + channels(wifi, WIFI_BAND_6_GHZ));
+        report.add("시스템이 핫스팟에 허락하는 채널: " + hotspotChannels(wifi));
+    }
+
+    /** 핫스팟의 상태를 알려 달라고 하면 무엇을 할 수 있는지부터 온다. 역시 '근처 기기' 권한이면 쓸 수 있다. */
+    private static String hotspotChannels(WifiManager wifi) {
+        LinkedBlockingQueue<Object> abilities = new LinkedBlockingQueue<>();
+        try {
+            Class<?> type = Class.forName("android.net.wifi.WifiManager$SoftApCallback");
+            Object callback = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, arguments) -> {
+                if (method.getName().equals("onCapabilityChanged")) {
+                    abilities.add(arguments[0]);
+                }
+                return method.getReturnType() == String.class ? "lab" : null;
+            });
+            WifiManager.class.getMethod("registerLocalOnlyHotspotSoftApCallback", Executor.class, type)
+                    .invoke(wifi, (Executor) Runnable::run, callback);
+            Object can = abilities.poll(3, TimeUnit.SECONDS);
+            WifiManager.class.getMethod("unregisterLocalOnlyHotspotSoftApCallback", type).invoke(wifi, callback);
+            if (can == null) {
+                return "답이 없음";
+            }
+            Method channels = can.getClass().getMethod("getSupportedChannelList", int.class);
+            return "5GHz " + Arrays.toString((int[]) channels.invoke(can, BAND_5GHZ))
+                    + ", 6GHz " + Arrays.toString((int[]) channels.invoke(can, BAND_6GHZ));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "멈춤";
+        } catch (InvocationTargetException e) {
+            return "확인하지 못함(" + e.getCause() + ")";
+        } catch (ReflectiveOperationException e) {
+            return "확인하지 못함(" + e + ")";
+        }
     }
 
     /** 공개 SDK에 없는 함수라 리플렉션으로 부른다. '근처 기기' 권한이면 쓸 수 있다. */

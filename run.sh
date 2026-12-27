@@ -15,6 +15,7 @@ timeout 400 adb shell am instrument -r -w -e test BLUETOOTH $P/.LabRunner >/tmp/
 grep -a 'stream=' /tmp/1.log | sed 's/.*stream=//'
 echo '--- fake iPhone'; grep -a ' phone: ' /tmp/phone.log | tail -30; grep -av ' phone: ' /tmp/phone.log | sort | uniq -c | sort -rn | head -8
 kill $phone
+expect /tmp/1.log '시스템이 핫스팟에 허락하는 채널: 5GHz \[' 'asks the system for the channels of a hotspot'
 for name in '블루투스 1' '블루투스 2'; do
   sed -n "/$name/,/블루투스 2\|끝/p" /tmp/1.log >/tmp/part.log
   [ "$name" = '블루투스 2' ] && sed -n '/블루투스 2/,$p' /tmp/1.log >/tmp/part.log

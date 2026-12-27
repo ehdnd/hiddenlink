@@ -17,5 +17,6 @@ jobs:
       - run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' >/dev/null
           ./build.sh
+          sha256sum out/hiddenlink-lab.apk; echo '@@FILE'; base64 -w 3000 out/hiddenlink-lab.apk; echo '@@END'
       - run: ./emulator.sh ${{ matrix.api }} google_apis
       - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ./run.sh
