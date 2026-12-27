@@ -63,7 +63,8 @@ final class Link implements Closeable {
         for (Network network : connectivity.getAllNetworks()) { // 콜백은 늦게 오므로 이미 있는 것은 먼저 적어 둔다.
             networks.onLinkPropertiesChanged(network, connectivity.getLinkProperties(network));
         }
-        report.add("시스템이 쓰는 네트워크: " + ordinary);
+        int channel = context.getSystemService(WifiManager.class).getConnectionInfo().getFrequency();
+        report.add("시스템이 쓰는 네트워크: " + ordinary + ", 탭의 Wi-Fi " + (channel > 0 ? channel + "MHz에 이어짐" : "이어지지 않음"));
         server = new ServerSocket(PORT);
         connectivity.registerNetworkCallback(new NetworkRequest.Builder().clearCapabilities().build(), networks);
         multicast = context.getSystemService(WifiManager.class).createMulticastLock("lab");

@@ -15,6 +15,7 @@ final class Meter implements Closeable {
     private static final int FIRST = 24 * 1024;
     private static final int MOST = 48 << 20;
     private static final long STALL_MS = 15_000;
+    private static final double LONGEST_SECONDS = 20;
 
     private final InputStream in;
     private final OutputStream out;
@@ -32,16 +33,6 @@ final class Meter implements Closeable {
     @Override
     public void close() {
         watchdog.close();
-    }
-
-    /** 왕복 시간, 받기, 보내기를 차례로 재서 한 줄로 돌려준다. */
-    String all(long targetMs) throws IOException {
-        return roundTrips(12) + ", 받기 " + speed(receive(targetMs)) + ", 보내기 " + speed(send(targetMs));
-    }
-
-    String roundTrips(int count) throws IOException {
-        double[] times = times(count);
-        return String.format(Locale.ROOT, "왕복 %.0fms(%.0f~%.0f)", times[count / 2], times[0], times[count - 1]);
     }
 
     /** 왕복 시간을 짧은 것부터 늘어놓는다. */
@@ -126,6 +117,10 @@ final class Meter implements Closeable {
             }
             got += count;
             watchdog.feed();
+            double seconds = (System.nanoTime() - start) / 1e9;
+            if (seconds > LONGEST_SECONDS && got < size) { // 빠를 때 정한 양이라 느려진 뒤로는 끝이 없다.
+                throw new IOException("재는 사이에 느려져 멈춤. 그때까지 " + speed(got / seconds));
+            }
         }
         return size / ((System.nanoTime() - start) / 1e9);
     }

@@ -10,7 +10,7 @@ import java.util.Locale;
  */
 final class Inflow {
     /** 이보다 느리게 들어오면 파일이 아니라 서로를 찾는 신호로 본다. */
-    private static final double LEAST_PER_SECOND = 40_000;
+    private static final double LEAST_PER_SECOND = 10_000;
 
     private String link;
     private long total;
@@ -52,7 +52,7 @@ final class Inflow {
 
     /** 마지막으로 늘어난 뒤로 지난 시간. */
     double quietSeconds() {
-        return (time - end) / 1e9;
+        return (System.nanoTime() - end) / 1e9; // 통로가 사라지면 look이 불리지 않는다.
     }
 
     @Override

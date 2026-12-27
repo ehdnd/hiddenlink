@@ -27,7 +27,7 @@ final class Burst extends Thread implements Closeable {
     static final String[] GROUPS = {"ff02::1", "ff12::686c", "ff02::fb"};
 
     private static final int MOST = 20_000;
-    /** 이만큼까지는 어느 것이 닿지 않았는지 하나하나 적는다. */
+    /** 이만큼까지는 간격과 닿지 않은 것을 하나하나 적는다. */
     private static final int SHORT = 100;
     private static final long QUIET_MS = 700;
     private static final long LONGEST_MS = 12_000;
@@ -139,6 +139,8 @@ final class Burst extends Thread implements Closeable {
         int first = -1; // 처음 닿은 것과 마지막으로 닿은 것의 자리
         int last = -1;
         int[] gaps = new int[GAPS.length + 1];
+        StringBuilder all = new StringBuilder();
+        int late = 0;
         for (int i = 0; i < count; i++) {
             if (numbers[i] < 0 || numbers[i] >= seen.length || seen[numbers[i]]) {
                 continue;
@@ -152,6 +154,8 @@ final class Burst extends Thread implements Closeable {
                     place++;
                 }
                 gaps[place]++;
+                all.append(String.format(Locale.ROOT, gap < 100 ? " %.1f" : " %.0f", gap));
+                late += numbers[i] < numbers[last] ? 1 : 0;
             }
             first = first < 0 ? i : first;
             last = i;
@@ -171,7 +175,10 @@ final class Burst extends Thread implements Closeable {
         }
         if (ms > 0) {
             line.append(String.format(Locale.ROOT, ", %.0fms, 하나에 %.2fms, %s", ms, each, Meter.speed(speed / 8)));
-            line.append(", 간격 ").append(histogram(gaps));
+            line.append(", 간격").append(amount <= SHORT ? all : " " + histogram(gaps));
+        }
+        if (late > 0) {
+            line.append(", 순서가 바뀐 것 ").append(late);
         }
         if (unique > 0 && unique < sent && sent <= SHORT) {
             line.append(", 닿은 것은 1: ");

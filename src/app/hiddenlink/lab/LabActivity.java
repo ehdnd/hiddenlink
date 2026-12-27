@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 /** 에어드롭의 통로를 실제 기기에서 재 보는 화면. 맨 위에 지금 할 일이, 그 아래에 단추와 기록이 있다. */
 public final class LabActivity extends Activity implements Page {
     private static final int COME_BACK_MS = 4_000;
+    private static final int HOLD_SECONDS = 90;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Report report = new Report();
@@ -76,9 +77,11 @@ public final class LabActivity extends Activity implements Page {
         report.listen(line -> runOnUiThread(() -> {
             log.append(line + "\n");
             scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
-        }), now -> runOnUiThread(() -> {
+        }), (now, isLoud) -> runOnUiThread(() -> {
             task.setText(now);
-            sound.startTone(ToneGenerator.TONE_PROP_BEEP2, 600);
+            if (isLoud) {
+                sound.startTone(ToneGenerator.TONE_PROP_BEEP2, 600);
+            }
         }));
     }
 
@@ -98,7 +101,12 @@ public final class LabActivity extends Activity implements Page {
     public boolean comeBack() throws InterruptedException {
         runOnUiThread(() -> startActivity(new Intent(this, LabActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)));
-        for (int waited = 0; waited < COME_BACK_MS; waited += 100) {
+        return inFront(COME_BACK_MS);
+    }
+
+    @Override
+    public boolean inFront(long ms) throws InterruptedException {
+        for (long waited = 0; waited < ms; waited += 100) {
             Thread.sleep(100);
             if (hasWindowFocus()) {
                 return true;
@@ -125,8 +133,11 @@ public final class LabActivity extends Activity implements Page {
     private void start(Lab.Test test) {
         starters.forEach(button -> button.setEnabled(false));
         worker.execute(() -> {
-            Lab.run(this, this, test, report, null);
-            runOnUiThread(() -> starters.forEach(button -> button.setEnabled(true)));
+            Lab.run(this, this, test, getIntent().getIntExtra("hold", HOLD_SECONDS), report, null);
+            runOnUiThread(() -> {
+                starters.forEach(button -> button.setEnabled(true));
+                scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_UP)); // 이어서 누를 단추는 위에 있다.
+            });
         });
     }
 }

@@ -1,6 +1,7 @@
 // Command fakephone stands in for the iPhone's experiment page on the far side of a virtual AirDrop link: it answers
 // Bonjour questions for _hiddenlink._tcp, connects to a tablet that announces itself, and obeys its orders. What it sends
-// to the tablet alone takes a fixed time per datagram, like a radio that never hears that a frame has arrived.
+// to the tablet alone takes a fixed time per datagram, like a radio that never hears that a frame has arrived. The person
+// at the iPhone is a signal: USR1 sends the file, USR2 closes the AirDrop window.
 package main
 
 import (
@@ -11,9 +12,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -21,7 +25,10 @@ var (
 	slow     = flag.Duration("slow", 0, "time per datagram of 1200 bytes to the tablet alone; half of it is there for an empty one")
 	everyone = flag.Bool("everyone", false, "let the app send to everybody")
 	lost     = flag.Int("lost", 0, "lose every n-th datagram to everybody")
-	inFile   = flag.Duration("file", 0, "after this time pour a file into the tablet, as AirDrop does")
+	drop     = flag.Bool("drop", false, "hang up once, when the tablet asks for four more connections")
+
+	tablet  atomic.Value // the address of the tablet that was entered last
+	sharing atomic.Bool
 )
 
 func pattern(i uint32) byte { return byte(i*31 + i>>8) }
@@ -67,6 +74,14 @@ func burst(o order, tablet *net.TCPAddr) map[string]any {
 	return map[string]any{"sent": o.Count, "full": 3, "ms": time.Since(start).Milliseconds()}
 }
 
+// stay comes back whenever the connection ends, as the iPhone does while it sees the tablet's name.
+func stay(tablet string, isGone func() bool) {
+	for !isGone() {
+		enter(tablet, 0, 4)
+		time.Sleep(2 * time.Second)
+	}
+}
+
 func enter(tablet string, tag, tries int) {
 	var c net.Conn
 	for i := 0; ; i++ { // A fresh interface has no usable address for a second or two.
@@ -82,7 +97,7 @@ func enter(tablet string, tag, tries int) {
 	}
 	defer c.Close()
 	fmt.Println("phone: entered the tablet, tag", tag)
-	say(c, map[string]string{"tag": strconv.Itoa(tag), "app": "fake", "os": "0", "clock": time.Now().Format("15:04:05")})
+	say(c, map[string]string{"tag": strconv.Itoa(tag), "app": "fake", "os": "0", "wifi": "이어지지 않음", "clock": time.Now().Format("15:04:05")})
 	in := bufio.NewReaderSize(c, 65536)
 	size := func() uint32 { var b [4]byte; io.ReadFull(in, b[:]); return binary.BigEndian.Uint32(b[:]) }
 	packets := 0
@@ -128,12 +143,17 @@ func enter(tablet string, tag, tries int) {
 				packets += o.Count
 				say(c, burst(o, c.RemoteAddr().(*net.TCPAddr)))
 			case "dial":
+				if *drop && o.Count == 4 {
+					*drop = false
+					fmt.Println("phone: hangs up")
+					return
+				}
 				for i := 0; i < o.Count; i++ {
 					go enter(tablet, o.Tag, 0)
 				}
 				say(c, map[string]int{"dialing": o.Count})
 			case "look":
-				say(c, map[string]any{"interfaces": []any{map[string]any{"name": "awdl0", "mtu": 1450, "보냄": packets, "보내기 실패": packets / 2}}})
+				say(c, map[string]any{"sharing": sharing.Load(), "interfaces": []any{map[string]any{"name": "awdl0", "mtu": 1450, "보냄": packets, "보내기 실패": packets / 2}}})
 			default:
 				fmt.Println("phone: unknown order", string(text))
 				return
@@ -166,9 +186,8 @@ func answer(own net.IP) []byte {
 }
 
 // file pours 24 Mbit/s for ten seconds into a port where nobody listens, as if AirDrop were sending something.
-func file(tablet string) {
-	time.Sleep(*inFile)
-	u, err := net.Dial("udp6", tablet)
+func file() {
+	u, err := net.Dial("udp6", tablet.Load().(string)+"9")
 	if err != nil {
 		return
 	}
@@ -185,7 +204,18 @@ func file(tablet string) {
 func main() {
 	flag.Parse()
 	name := flag.Arg(0)
-	var once sync.Once
+	sharing.Store(true)
+	person := make(chan os.Signal, 1)
+	signal.Notify(person, syscall.SIGUSR1, syscall.SIGUSR2)
+	go func() {
+		for what := range person {
+			if what == syscall.SIGUSR1 {
+				go file()
+			} else {
+				sharing.Store(false)
+			}
+		}
+	}()
 	for {
 		nif, err := net.InterfaceByName(name)
 		if err != nil {
@@ -230,11 +260,9 @@ func main() {
 			}
 			if n > 12 && buf[2]&0x80 != 0 && strings.Contains(text, "\x0f_hiddenlink-tab\x04_tcp") && !entered {
 				entered = true
-				tablet := fmt.Sprintf("[%s%%%s]:", from.IP, name)
-				go enter(tablet+"7897", 0, 4)
-				if *inFile != 0 {
-					once.Do(func() { go file(tablet + "9") })
-				}
+				place := fmt.Sprintf("[%s%%%s]:", from.IP, name)
+				tablet.Store(place)
+				go stay(place+"7897", func() bool { _, err := net.InterfaceByIndex(nif.Index); return err != nil })
 			}
 		}
 		c.Close()

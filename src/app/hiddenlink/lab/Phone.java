@@ -45,7 +45,8 @@ final class Phone implements Closeable {
             throw new IOException("아이폰 앱이 인사하지 않음. 전에 받은 1.6이면 이번에 받은 1.7로 바꿔 주세요");
         }
         tag = hello.optInt("tag");
-        about = "앱 " + hello.optString("app") + ", iOS " + hello.optString("os") + ", 아이폰 시계 " + hello.optString("clock");
+        about = "앱 " + hello.optString("app") + ", iOS " + hello.optString("os") + ", 아이폰 시계 " + hello.optString("clock")
+                + ", 아이폰의 Wi-Fi " + hello.optString("wifi");
         socket.setSoTimeout(0);
         meter = new Meter(in, out, 64 * 1024, socket);
     }
