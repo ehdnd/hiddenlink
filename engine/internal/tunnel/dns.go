@@ -67,8 +67,27 @@ type resolver struct {
 	link  Link
 	stats *Stats
 
-	mu  sync.Mutex
-	mux *mux // for queries over UDP; nil until the first one
+	mu       sync.Mutex
+	mux      *mux           // for queries over UDP; nil until the first one
+	answered netip.AddrPort // the DNS server that gave the last answer
+}
+
+// order puts the DNS server that answered last in front. Some carriers let one
+// of the well-known ones answer nothing, and every query would wait for it.
+func (r *resolver) order(servers []netip.AddrPort) []netip.AddrPort {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.Index(servers, r.answered)
+	if i <= 0 {
+		return servers
+	}
+	return slices.Concat(servers[i:i+1], servers[:i], servers[i+1:])
+}
+
+func (r *resolver) prefer(server netip.AddrPort) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.answered = server
 }
 
 // resolve always returns an answer, if only the one that there was a failure.
@@ -82,15 +101,17 @@ func (r *resolver) resolve(ctx context.Context, query []byte, overUDP bool) []by
 	overUDP = overUDP && (path.UDP == socks.UDPOverTCP || path.UDP == socks.UDPAssociate)
 	r.stats.Up.Add(uint64(len(query)))
 	if overUDP {
-		if answer, err := r.muxFor(path).ask(ctx, query); err == nil {
+		if answer, from, err := r.muxFor(path).ask(ctx, query, r.order(path.Resolvers)); err == nil {
+			r.prefer(from)
 			r.stats.Down.Add(uint64(len(answer)))
 			return answer
 		}
 	}
-	answer, err := dns.First(ctx, path.Server, path.Resolvers, query)
+	answer, from, err := dns.First(ctx, path.Server, r.order(path.Resolvers), query)
 	if err != nil {
 		return dns.ServFail(query)
 	}
+	r.prefer(from)
 	if overUDP {
 		r.link.DoubtUDP()
 	}
@@ -135,7 +156,12 @@ type mux struct {
 
 type pendingQuery struct {
 	query  []byte
-	answer chan []byte
+	answer chan reply
+}
+
+type reply struct {
+	msg  []byte
+	from netip.AddrPort
 }
 
 func openMux(path *link.Path) *mux {
@@ -167,12 +193,12 @@ func (m *mux) run() {
 			return
 		}
 		if slices.Contains(m.path.Resolvers, from) {
-			m.deliver(msg)
+			m.deliver(msg, from)
 		}
 	}
 }
 
-func (m *mux) deliver(msg []byte) {
+func (m *mux) deliver(msg []byte, from netip.AddrPort) {
 	if len(msg) < 2 {
 		return
 	}
@@ -182,44 +208,43 @@ func (m *mux) deliver(msg []byte) {
 	if p, ok := m.pending[id]; ok && dns.Answers(msg, p.query) {
 		delete(m.pending, id)
 		m.answers++
-		p.answer <- bytes.Clone(msg)
+		p.answer <- reply{bytes.Clone(msg), from}
 	}
 }
 
 // ask sends the query to one DNS server after the other. An answer from the
 // first one still counts while it waits for the second.
-func (m *mux) ask(ctx context.Context, query []byte) ([]byte, error) {
+func (m *mux) ask(ctx context.Context, query []byte, servers []netip.AddrPort) ([]byte, netip.AddrPort, error) {
 	select {
 	case <-m.opened:
 	case <-time.After(udpTimeout):
-		return nil, errNoAnswer
+		return nil, netip.AddrPort{}, errNoAnswer
 	case <-m.ctx.Done():
-		return nil, errNoAnswer
+		return nil, netip.AddrPort{}, errNoAnswer
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, netip.AddrPort{}, ctx.Err()
 	}
 	renamed, answer, answersBefore := m.register(query)
 	defer m.forget(renamed)
-	servers := m.path.Resolvers
 	for _, server := range servers[:min(len(servers), udpServers)] {
 		if err := m.send(renamed, server); err != nil {
-			return nil, err
+			return nil, netip.AddrPort{}, err
 		}
 		select {
-		case msg := <-answer:
-			copy(msg, query[:2]) // the ID that the app knows
-			return msg, nil
+		case r := <-answer:
+			copy(r.msg, query[:2]) // the ID that the app knows
+			return r.msg, r.from, nil
 		case <-time.After(udpTimeout):
 		case <-m.ctx.Done():
-			return nil, errNoAnswer
+			return nil, netip.AddrPort{}, errNoAnswer
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, netip.AddrPort{}, ctx.Err()
 		}
 	}
 	if m.answered() == answersBefore {
 		m.close() // it seems to be dead; the next query opens a new one
 	}
-	return nil, errNoAnswer
+	return nil, netip.AddrPort{}, errNoAnswer
 }
 
 func (m *mux) answered() int {
@@ -230,8 +255,8 @@ func (m *mux) answered() int {
 
 // register returns a copy of the query with an ID of its own, and the channel
 // for its answer.
-func (m *mux) register(query []byte) (renamed []byte, answer <-chan []byte, answersBefore int) {
-	p := pendingQuery{bytes.Clone(query), make(chan []byte, 1)}
+func (m *mux) register(query []byte) (renamed []byte, answer <-chan reply, answersBefore int) {
+	p := pendingQuery{bytes.Clone(query), make(chan reply, 1)}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for {

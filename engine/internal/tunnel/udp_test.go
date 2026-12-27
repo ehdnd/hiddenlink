@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"strings"
@@ -307,6 +308,49 @@ func TestDNSFallsBackToTCP(t *testing.T) {
 	}
 }
 
+// lossyInternet swallows the datagrams to one address, like a carrier that blocks a DNS server.
+type lossyInternet struct {
+	net.PacketConn
+	blocked netip.Addr
+}
+
+func (c lossyInternet) WriteTo(b []byte, to net.Addr) (int, error) {
+	if to.(*net.UDPAddr).AddrPort().Addr().Unmap() == c.blocked {
+		return len(b), nil
+	}
+	return c.PacketConn.WriteTo(b, to)
+}
+
+// Only the first query waits for a DNS server that never answers.
+func TestDNSServerIsBlocked(t *testing.T) {
+	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPNone} {
+		b := newBed(t, mode)
+		b.phone.SetListenPacket(func() (net.PacketConn, error) {
+			conn, err := fakephone.ListenInternet()
+			return lossyInternet{conn, resolver1.Addr()}, err
+		})
+		dial := b.phone.Dial
+		b.phone.Dial = func(target netip.AddrPort) (net.Conn, error) {
+			if target == resolver1 {
+				near, far := net.Pipe()
+				go io.Copy(io.Discard, far)
+				return near, nil
+			}
+			return dial(target)
+		}
+		for i := range 4 {
+			query := dns.Query("example.org")
+			answer, took := b.ask(query)
+			if !bytes.Equal(answer, fakephone.Answer(query)) {
+				t.Errorf("%q: got %q", mode, answer)
+			}
+			if i > 0 && took > 300*time.Millisecond {
+				t.Errorf("%q: query %d took %v", mode, i+1, took)
+			}
+		}
+	}
+}
+
 func TestDNSWithoutUoT(t *testing.T) {
 	b := newBed(t, socks.UDPOverTCP)
 	b.phone.SetUoT(false) // the phone changed its mind after the link was explored
@@ -371,7 +415,7 @@ func TestDNSStuckStream(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			if _, err := m.ask(t.Context(), dns.Query("example.org")); err == nil {
+			if _, _, err := m.ask(t.Context(), dns.Query("example.org"), m.path.Resolvers); err == nil {
 				t.Error("got an answer")
 			}
 		})
