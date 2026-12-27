@@ -170,8 +170,13 @@ final class HiddenAp {
 
         @Override
         public void onFailed(int reason) {
-            if (!closed) {
-                Log.w(TAG, "숨김 Wi-Fi 시작 실패: 대역 " + bandsToTry.element() + ", 이유 " + reason);
+            if (closed) {
+                return;
+            }
+            Log.w(TAG, "숨김 Wi-Fi 실패: 대역 " + bandsToTry.element() + ", 이유 " + reason);
+            if (reservation != null) { // 시스템은 켜져 있던 Wi-Fi가 죽어도 이것을 부른다.
+                listener.onWifiStopped();
+            } else {
                 tryNextBand(Problem.fromWifiFailure(reason));
             }
         }

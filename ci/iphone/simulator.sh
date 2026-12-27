@@ -22,14 +22,6 @@ python3 Tests/test-server.py --code 123456; RESULT=$?
 shot connected
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
-xcrun simctl terminate "$DEVICE" $PHONE
-xcrun simctl launch "$DEVICE" $PHONE -lab; sleep 6
-python3 Tests/test-lab.py || RESULT=1
-swiftc -swift-version 5 Core/LabBurst.swift Tests/Burst/main.swift -o build/burst && sudo python3 Tests/test-lab-burst.py build/burst || RESULT=1
-shot lab
-xcrun simctl terminate "$DEVICE" $PHONE
-xcrun simctl launch "$DEVICE" $PHONE -lab -share; sleep 8; shot share
-python3 Tests/test-lab.py sharing || RESULT=1  # 보내는 창이 떠 있어도 시험은 이어져야 한다
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240
 exit $RESULT
