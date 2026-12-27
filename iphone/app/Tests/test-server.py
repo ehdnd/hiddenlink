@@ -466,8 +466,9 @@ def test_codes_cannot_be_guessed():
     """Afterwards the server listens to no code for ten minutes, not even to the right one."""
     def answer_to(code):
         with connect() as connection:
-            connection.sendall(b"\5\1\2" + credentials(code))
+            connection.sendall(b"\5\1\2")
             assert receive(connection, 2) == b"\5\2"
+            connection.sendall(credentials(code))
             return connection.recv(2)
 
     wrong = [f"{number:06d}" for number in range(30) if number != int(options.code)]
