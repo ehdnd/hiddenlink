@@ -33,6 +33,12 @@ struct UotCodec {
         return datagrams
     }
 
+    /// 상대를 하나로 정한 스트림은 프레임에 주소가 없으므로 다른 곳에서 온 데이터그램을 넘기면 안 된다.
+    func accepts(from sender: Destination) -> Bool {
+        guard case .fixedRemote(let remote) = mode else { return true }
+        return remote.port == sender.port && remote.host.normalized == sender.host.normalized
+    }
+
     func encode(_ datagram: Datagram) -> Data {
         var frame = Data()
         if case .anyRemote = mode {

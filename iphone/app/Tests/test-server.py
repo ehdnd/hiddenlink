@@ -410,6 +410,69 @@ def test_udp_destinations_see_the_same_source_port():
         assert len(sources) == 1, sources
 
 
+def bare_udp_socket():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind((options.target_ip, 0))
+    sock.settimeout(TIMEOUT)
+    return sock
+
+
+def test_a_peer_can_write_first():
+    """Two peers that learned each other's port from a third one: how calls and games connect directly."""
+    known, stranger = bare_udp_socket(), bare_udp_socket()
+    with known, stranger, open_tunnel(MAGIC_NAME, 0) as connection:
+        connection.sendall(b"\0" + address("0.0.0.0", 0) + frame(options.target_ip, known.getsockname()[1], b"x"))
+        ours = known.recvfrom(100)[1]
+        stranger.sendto(b"hello", ours)
+        expected = frame(options.target_ip, stranger.getsockname()[1], b"hello")
+        assert receive(connection, len(expected)) == expected
+
+
+def test_a_stream_with_one_peer_hears_no_other():
+    known, stranger = bare_udp_socket(), bare_udp_socket()
+    with known, stranger, open_tunnel(MAGIC_NAME, 0) as connection:
+        connection.sendall(b"\1" + address(options.target_ip, known.getsockname()[1]) + struct.pack(">H", 1) + b"x")
+        ours = known.recvfrom(100)[1]
+        stranger.sendto(b"stranger", ours)
+        time.sleep(0.2)
+        known.sendto(b"known", ours)
+        assert receive(connection, 7) == struct.pack(">H", 5) + b"known"
+
+
+def test_large_datagrams():
+    port = udp_target()
+    with open_tunnel(MAGIC_NAME, 0) as connection:
+        connection.sendall(b"\0" + address("0.0.0.0", 0))
+        for size in (1472, 9000):
+            payload = os.urandom(size)
+            connection.sendall(frame(options.target_ip, port, payload))
+            assert receive(connection, 9 + 2 + size)[11:] == payload
+
+
+def test_udp_goes_on_after_the_reader_was_slow():
+    peer = bare_udp_socket()
+    with peer, open_tunnel(MAGIC_NAME, 0) as connection:
+        connection.sendall(b"\1" + address(options.target_ip, peer.getsockname()[1]) + struct.pack(">H", 1) + b"x")
+        ours = peer.recvfrom(100)[1]
+        for number in range(20000):  # 20 MB that nobody reads
+            peer.sendto(bytes(1000), ours)
+            if number % 50 == 0:
+                time.sleep(0.001)
+        time.sleep(0.5)
+        received = 0
+        connection.settimeout(1)
+        try:
+            while data := connection.recv(1 << 20):
+                received += len(data)
+        except TimeoutError:
+            pass
+        print(f"       {received >> 10} of {20000 * 1002 >> 10} KiB were kept for the reader")
+        assert received % 1002 == 0, received
+        connection.settimeout(TIMEOUT)
+        peer.sendto(b"again", ours)
+        assert receive(connection, 7) == struct.pack(">H", 5) + b"again"
+
+
 def test_undeliverable_datagrams_are_dropped():
     port = udp_target()
     with open_tunnel(MAGIC_NAME, 0) as connection:

@@ -1,19 +1,19 @@
 import Foundation
 import Network
 
-/// UoT 스트림 하나, 곧 탭 앱의 UDP 소켓 하나. 목적지마다 NWConnection을 하나씩 쓴다.
+/// UoT 스트림 하나, 곧 탭 앱의 UDP 소켓 하나.
+///
+/// IPv4는 소켓 하나로 주고받는다. 상대가 달라도 같은 포트로 나가야 상대끼리 직접 잇는 통화와 게임이 된다.
+/// 그럴 수 없는 목적지에는 NWConnection을 하나씩 쓴다. 이름을 찾고, IPv6만 있는 셀룰러에서 주소를 바꾸고, 잠든 셀룰러를 깨워 준다.
 final class UdpRelay: @unchecked Sendable {
     private final class Flow: @unchecked Sendable {
         let connection: NWConnection
         var lastUsed = ContinuousClock.now
         var unsentBytes = 0
         var isPaused = false
-        /// 포트를 정해서 열었고 아직 열리지 않았으면, 다른 포트로 다시 보낼 수 있게 보낸 것을 들고 있다.
-        var early: [Data]?
 
-        init(connection: NWConnection, isPinned: Bool) {
+        init(connection: NWConnection) {
             self.connection = connection
-            early = isPinned ? [] : nil
         }
     }
 
@@ -28,9 +28,7 @@ final class UdpRelay: @unchecked Sendable {
     private let queue: DispatchQueue
     private let onEnd: () -> Void
 
-    /// 목적지가 달라도 같은 포트로 나간다. 그래야 상대끼리 직접 잇는 통화와 게임이 된다.
-    /// 이 포트로 나갈 수 없으면 nil로 바꾸고 포트를 시스템에 맡긴다.
-    private var localPort = NWEndpoint.Port(rawValue: .random(in: 49152...65535))
+    private var socket: UdpSocket?
     private var codec = UotCodec()
     private var flows: [Destination: Flow] = [:]
     private var lastDatagram = ContinuousClock.now
@@ -52,6 +50,7 @@ final class UdpRelay: @unchecked Sendable {
 
     func stop() {
         isStopped = true
+        socket?.close()
         flows.keys.forEach(drop)
     }
 
@@ -88,38 +87,59 @@ final class UdpRelay: @unchecked Sendable {
     /// 보낼 수 없는 데이터그램은 UDP답게 조용히 버린다.
     private func send(_ datagram: Datagram) {
         lastDatagram = .now
+        if flows[datagram.remote] == nil && sendFromSocket(datagram) { return }
         guard let flow = flows[datagram.remote] ?? openFlow(to: datagram.remote),
               flow.unsentBytes < Self.bufferLimit else { return }
         let count = datagram.payload.count
         flow.lastUsed = lastDatagram
         flow.unsentBytes += count
-        flow.early?.append(datagram.payload)
         flow.connection.send(content: datagram.payload, completion: .contentProcessed { [weak self, weak flow] error in
             flow?.unsentBytes -= count
             if error == nil { self?.traffic.count(count, .up) }
         })
     }
 
+    /// 소켓으로 보낼 수 없는 목적지면 false.
+    private func sendFromSocket(_ datagram: Datagram) -> Bool {
+        guard egress.allows(datagram.remote), case .ipv4(let address) = datagram.remote.host.normalized,
+              let socket = socket ?? openSocket()
+        else { return false }
+        switch socket.send(datagram.payload, to: address, port: datagram.remote.port) {
+        case .sent: traffic.count(datagram.payload.count, .up)
+        case .lost: break
+        case .unreachable: return false
+        }
+        return true
+    }
+
+    private func openSocket() -> UdpSocket? {
+        socket = egress.udpSocket(queue: queue)
+        socket?.receive({ [weak self] sender, payload in
+            guard let self, self.egress.allows(sender), self.codec.accepts(from: sender) else { return }
+            self.deliver(Datagram(remote: sender, payload: payload))
+            if self.unsentToClient >= Self.bufferLimit { self.socket?.pause() }
+        }, onFailure: { [weak self] in
+            self?.socket?.close()
+            self?.socket = nil
+        })
+        return socket
+    }
+
     private func openFlow(to remote: Destination) -> Flow? {
-        guard let connection = egress.udpConnection(to: remote, from: localPort) else { return nil }
+        guard let connection = egress.udpConnection(to: remote) else { return nil }
         if flows.count >= Self.maximumFlows,
            let oldest = flows.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
             drop(oldest.key)
         }
-        let flow = Flow(connection: connection, isPinned: localPort != nil)
+        let flow = Flow(connection: connection)
         flows[remote] = flow
         connection.stateUpdateHandler = { [weak self, weak flow] state in
             guard let self, let flow, self.flows[remote] === flow else { return }
             switch state {
-            case .ready:
-                flow.early = nil
             case .waiting where flow.connection.isWakingCellular:
                 break
             case .waiting, .failed:
                 self.drop(remote)
-                guard let early = flow.early else { break }
-                self.localPort = nil
-                early.forEach { self.send(Datagram(remote: remote, payload: $0)) }
             default:
                 break
             }
@@ -163,6 +183,7 @@ final class UdpRelay: @unchecked Sendable {
             self.unsentToClient -= frame.count
             self.traffic.count(datagram.payload.count, .down)
             guard self.unsentToClient < Self.bufferLimit else { return }
+            self.socket?.resume()
             for (remote, flow) in self.flows where flow.isPaused {
                 flow.isPaused = false
                 self.receive(from: remote, on: flow)

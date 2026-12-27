@@ -161,6 +161,15 @@ func testUot() {
         expect(codec.encode(wanted[0]), bytes(0, 2, 104, 105), "encode without address")
     }
 
+    for (header, accepted) in [(bytes(0, 1, 9, 9, 9, 9, 0, 53), [true, true, true]),
+                               (bytes(1, 1, 9, 9, 9, 9, 0, 53), [true, false, false]),
+                               (join(bytes(1, 3, 7), text("9.9.9.9"), bytes(0, 53)), [true, false, false])] {
+        var codec = UotCodec()
+        expect(try? codec.decode(header), [], "header")
+        let senders = [([9, 9, 9, 9], 53), ([9, 9, 9, 9], 54), ([9, 9, 9, 8], 53)] as [([UInt8], UInt16)]
+        expect(senders.map { codec.accepts(from: Destination(host: .ipv4($0.0), port: $0.1)) }, accepted, "senders")
+    }
+
     let largest = Data(repeating: 1, count: 65535)
     var codec = UotCodec()
     expect(try? codec.decode(join(bytes(1, 1, 1, 1, 1, 1, 0, 53, 0xff, 0xff), largest)).map(\.payload), [largest], "largest")
