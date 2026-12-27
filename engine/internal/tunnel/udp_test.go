@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -320,7 +321,7 @@ func (c lossyInternet) WriteTo(b []byte, to net.Addr) (int, error) {
 	return c.PacketConn.WriteTo(b, to)
 }
 
-// Only the first query waits for a DNS server that never answers.
+// Only the first queries wait for a DNS server that never answers.
 func TestDNSServerIsBlocked(t *testing.T) {
 	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPNone} {
 		b := newBed(t, mode)
@@ -337,11 +338,98 @@ func TestDNSServerIsBlocked(t *testing.T) {
 			if !bytes.Equal(answer, fakephone.Answer(query)) {
 				t.Errorf("%q: got %q", mode, answer)
 			}
-			if i > 0 && took > 300*time.Millisecond {
+			if i >= tolerated && took > 300*time.Millisecond {
 				t.Errorf("%q: query %d took %v", mode, i+1, took)
 			}
 		}
 	}
+}
+
+func TestDetour(t *testing.T) {
+	other := netip.MustParseAddrPort("9.9.9.9:53")
+	list := []netip.AddrPort{resolver1, resolver2}
+	query := dns.Query("example.org")
+	good, bad := fakephone.Answer(query), dns.ServFail(query)
+	// ask lets one of the servers answer the next query, and says who was asked first.
+	ask := func(d *detour, servers []netip.AddrPort, from netip.AddrPort, answer []byte) netip.AddrPort {
+		asked := d.order(servers)
+		d.learn(asked, from, answer)
+		return asked[0]
+	}
+	onDetour := func(t *testing.T) *detour {
+		d := &detour{}
+		for range tolerated {
+			if first := ask(d, list, resolver2, good); first != resolver1 {
+				t.Fatalf("asked %v too early", first)
+			}
+		}
+		if first := ask(d, list, resolver2, good); first != resolver2 {
+			t.Fatalf("still asks %v", first)
+		}
+		return d
+	}
+
+	t.Run("single losses", func(t *testing.T) {
+		d := &detour{}
+		for range 10 {
+			for _, from := range []netip.AddrPort{resolver2, resolver1} {
+				if first := ask(d, list, from, good); first != resolver1 {
+					t.Fatalf("asked %v", first)
+				}
+			}
+		}
+	})
+	t.Run("a server that refuses", func(t *testing.T) {
+		d := &detour{}
+		for range 10 {
+			if first := ask(d, list, resolver2, bad); first != resolver1 {
+				t.Fatalf("asked %v", first)
+			}
+		}
+	})
+	t.Run("the detour fails", func(t *testing.T) {
+		for _, end := range []struct {
+			from   netip.AddrPort
+			answer []byte
+		}{{resolver1, good}, {resolver2, bad}} {
+			d := onDetour(t)
+			ask(d, list, end.from, end.answer)
+			if first := d.order(list)[0]; first != resolver1 {
+				t.Errorf("asks %v", first)
+			}
+		}
+	})
+	t.Run("another list", func(t *testing.T) {
+		d := onDetour(t)
+		old := d.order(list)
+		changed := []netip.AddrPort{other, resolver2}
+		if first := d.order(changed)[0]; first != other {
+			t.Errorf("asks %v", first)
+		}
+		for range tolerated {
+			d.learn(old, resolver2, good) // answers to queries from before
+		}
+		if first := d.order(changed)[0]; first != other {
+			t.Errorf("asks %v after late answers", first)
+		}
+	})
+	t.Run("another chance", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := onDetour(t)
+			time.Sleep(detourLength)
+			for _, want := range []netip.AddrPort{resolver1, resolver2} { // one miss is enough now
+				if first := ask(d, list, resolver2, good); first != want {
+					t.Errorf("asked %v, want %v", first, want)
+				}
+			}
+			time.Sleep(detourLength)
+			ask(d, list, resolver1, good)
+			ask(d, list, resolver2, good)
+			if first := d.order(list)[0]; first != resolver1 {
+				t.Errorf("asks %v although the first one answers again", first)
+			}
+		})
+	})
 }
 
 func TestDNSWithoutUoT(t *testing.T) {

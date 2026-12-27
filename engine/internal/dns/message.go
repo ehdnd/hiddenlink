@@ -20,6 +20,8 @@ const (
 	flagRecursion = 0x01
 	flagAvailable = 0x80 // recursion available, in byte 3
 	serverFailure = 2
+	noSuchName    = 3
+	codeMask      = 0x0f // in byte 3
 )
 
 // NewID returns an unpredictable message ID.
@@ -57,6 +59,12 @@ func Answers(msg, query []byte) bool {
 		bytes.Equal(msg[4:6], query[4:6]) &&
 		equalNames(msg[headerSize:name], query[headerSize:name]) &&
 		bytes.Equal(msg[name:end], query[name:end])
+}
+
+// IsUseful reports whether a response says something about the name, and not only
+// that the server cannot or does not want to answer.
+func IsUseful(msg []byte) bool {
+	return len(msg) >= headerSize && (msg[3]&codeMask == 0 || msg[3]&codeMask == noSuchName)
 }
 
 // ServFail is the answer when no resolver can be reached.

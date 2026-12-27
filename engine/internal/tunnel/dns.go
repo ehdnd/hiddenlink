@@ -23,6 +23,9 @@ const (
 	queryTimeout = 4500 * time.Millisecond // Android asks again after 5 s
 	udpTimeout   = 1200 * time.Millisecond // for each DNS server
 	udpServers   = 2                       // to ask over UDP, which leaves time for TCP
+
+	tolerated    = 2               // times in a row that the first DNS server may leave the answer to another
+	detourLength = 5 * time.Minute // until the first one gets another chance
 )
 
 var errNoAnswer = errors.New("no answer over UDP")
@@ -67,27 +70,63 @@ type resolver struct {
 	link  Link
 	stats *Stats
 
-	mu       sync.Mutex
-	mux      *mux           // for queries over UDP; nil until the first one
-	answered netip.AddrPort // the DNS server that gave the last answer
+	mu     sync.Mutex
+	mux    *mux // for queries over UDP; nil until the first one
+	detour detour
 }
 
-// order puts the DNS server that answered last in front. Some carriers let one
-// of the well-known ones answer nothing, and every query would wait for it.
-func (r *resolver) order(servers []netip.AddrPort) []netip.AddrPort {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	i := slices.Index(servers, r.answered)
+// detour asks another DNS server first while the one that the user put first
+// answers nothing. Some carriers do that to a well-known one, and every query
+// would wait for it. The order of the user counts again as soon as the detour
+// gives no useful answer, after a while, and when the list changes.
+type detour struct {
+	mu      sync.Mutex
+	servers []netip.AddrPort // the list that the rest is about
+	misses  int              // how often in a row the first one left the answer to another
+	server  netip.AddrPort   // valid during a detour
+	end     time.Time
+}
+
+// order returns the servers in the order to ask them.
+func (d *detour) order(servers []netip.AddrPort) []netip.AddrPort {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !slices.Equal(d.servers, servers) {
+		d.servers, d.misses, d.server = servers, 0, netip.AddrPort{}
+	}
+	if d.server.IsValid() && !time.Now().Before(d.end) {
+		d.server = netip.AddrPort{}
+		d.misses = tolerated - 1 // one more is enough to go on
+	}
+	i := slices.Index(servers, d.server)
 	if i <= 0 {
 		return servers
 	}
 	return slices.Concat(servers[i:i+1], servers[:i], servers[i+1:])
 }
 
-func (r *resolver) prefer(server netip.AddrPort) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.answered = server
+// learn takes note of who answered a query for which the servers were asked in
+// the given order.
+func (d *detour) learn(asked []netip.AddrPort, from netip.AddrPort, answer []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	useful := dns.IsUseful(answer)
+	switch {
+	case len(d.servers) == 0 || !slices.Contains(d.servers, from):
+		// about an older list
+	case d.server.IsValid():
+		if asked[0] == d.server && (from != d.server || !useful) {
+			d.server, d.misses = netip.AddrPort{}, 0
+		}
+	case asked[0] != d.servers[0]:
+		// about a detour that is over
+	case from == asked[0]:
+		d.misses = 0
+	case useful:
+		if d.misses++; d.misses >= tolerated {
+			d.server, d.end = from, time.Now().Add(detourLength)
+		}
+	}
 }
 
 // resolve always returns an answer, if only the one that there was a failure.
@@ -101,17 +140,19 @@ func (r *resolver) resolve(ctx context.Context, query []byte, overUDP bool) []by
 	overUDP = overUDP && (path.UDP == socks.UDPOverTCP || path.UDP == socks.UDPAssociate)
 	r.stats.Up.Add(uint64(len(query)))
 	if overUDP {
-		if answer, from, err := r.muxFor(path).ask(ctx, query, r.order(path.Resolvers)); err == nil {
-			r.prefer(from)
+		servers := r.detour.order(path.Resolvers)
+		if answer, from, err := r.muxFor(path).ask(ctx, query, servers); err == nil {
+			r.detour.learn(servers, from, answer)
 			r.stats.Down.Add(uint64(len(answer)))
 			return answer
 		}
 	}
-	answer, from, err := dns.First(ctx, path.Server, r.order(path.Resolvers), query)
+	servers := r.detour.order(path.Resolvers)
+	answer, from, err := dns.First(ctx, path.Server, servers, query)
 	if err != nil {
 		return dns.ServFail(query)
 	}
-	r.prefer(from)
+	r.detour.learn(servers, from, answer)
 	if overUDP {
 		r.link.DoubtUDP()
 	}
