@@ -27,11 +27,16 @@ final class SocksServer: @unchecked Sendable {
     private var provenWay: String?
     private var failedTrials = 0
     private var isTrying = false
+    /// 셀룰러가 정말 바뀔 때마다 커진다. 그전에 시작한 시험의 결과는 버린다.
+    private var networkNumber = 0
+    /// 지금 나가는 인터페이스의 이름. 시스템이 고른 길도 실제로는 이런 인터페이스 하나다.
+    private var outgoing: String?
     /// 다음에 시험할 때. nil이면 바로 한다.
     private var nextTrial: ContinuousClock.Instant?
     /// 직접 연 UDP 소켓으로 답을 받은 인터페이스.
     private var provenUdpInterface: Int?
-    private var triedUdpInterface: Int?
+    private var failedUdpTrials = 0
+    private var nextUdpTrial: ContinuousClock.Instant?
     private var udpTrial: UdpTrial?
     private var wifi: WifiAddress?
 
@@ -78,9 +83,8 @@ final class SocksServer: @unchecked Sendable {
             cellular = .unavailable
             cellularPath = nil
             provenWay = nil
-            failedTrials = 0
-            nextTrial = nil
-            forgetUdpTrial()
+            outgoing = nil
+            forgetTrials()
             publish(.now)
         }
     }
@@ -147,12 +151,11 @@ final class SocksServer: @unchecked Sendable {
 
     private func cellularDidChange(to path: NWPath) {
         guard timer != nil else { return }
-        // 신호 세기만 달라져도 불리므로 정말 다른 길일 때만 UDP를 다시 본다.
-        if path.status != cellularPath?.status || path.supportsIPv4 != cellularPath?.supportsIPv4
-            || path.availableInterfaces != cellularPath?.availableInterfaces { forgetUdpTrial() }
+        // 신호 세기만 달라지거나 셀룰러가 잠들고 깰 때도 불린다. 정말 다른 길일 때만 처음부터 다시 시험한다.
+        let old = cellularPath
+        if (path.status == .unsatisfied) != (old?.status == .unsatisfied) || path.supportsIPv4 != old?.supportsIPv4
+            || path.availableInterfaces != old?.availableInterfaces { forgetTrials() }
         cellularPath = path
-        failedTrials = 0
-        nextTrial = nil
         checkCellular()
         publish(.now)
     }
@@ -165,14 +168,14 @@ final class SocksServer: @unchecked Sendable {
         guard configuration.cellularOnly else {
             // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
             let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
-            use(nil, udpInterface: path.status == .satisfied && hasIPv4 ? path.availableInterfaces.first?.index : nil)
+            use(nil, through: nil, udpInterface: path.status == .satisfied && hasIPv4 ? path.availableInterfaces.first?.index : nil)
             egress.isUp = isOffered
             cellular = isOffered ? .available : .unavailable
             return
         }
         guard isOffered || path.unsatisfiedReason != .cellularDenied else {
             provenWay = nil
-            use(.system, udpInterface: nil)
+            use(.system, through: nil, udpInterface: nil)
             egress.isUp = false
             cellular = .denied
             return
@@ -186,16 +189,20 @@ final class SocksServer: @unchecked Sendable {
         }
 
         let way: CellularWay
+        let name: String?
         var udpInterface: Int?
         if let direct = found.first(where: { $0.name == provenWay }) ?? (isOffered ? nil : found.first) {
             way = CellularWay(interface: direct.nwInterface)
+            name = direct.name
             udpInterface = direct.index
         } else {
+            let offered = path.availableInterfaces.filter { $0.type == .cellular }
             way = .system
-            udpInterface = path.availableInterfaces.first { $0.type == .cellular }?.index
+            name = (offered.first { $0.name == outgoing } ?? offered.first)?.name
+            udpInterface = offered.first?.index
         }
         if !found.contains(where: { $0.index == udpInterface && $0.hasIPv4 }) { udpInterface = nil }
-        use(way, udpInterface: udpInterface == provenUdpInterface ? udpInterface : nil)
+        use(way, through: name, udpInterface: udpInterface == provenUdpInterface ? udpInterface : nil)
         if let provenWay {
             cellular = provenWay == CellularWay.system.name ? .available : .detour
         } else {
@@ -206,32 +213,41 @@ final class SocksServer: @unchecked Sendable {
         if let udpInterface { tryUdp(through: udpInterface) }
     }
 
-    private func forgetUdpTrial() {
+    private func forgetTrials() {
+        networkNumber += 1
+        failedTrials = 0
+        nextTrial = nil
         udpTrial?.cancel()
         udpTrial = nil
-        triedUdpInterface = nil
+        failedUdpTrials = 0
+        nextUdpTrial = nil
         provenUdpInterface = nil
     }
 
-    /// 방법이 바뀌면 옛 인터페이스에 묶인 연결은 끊는다. 탭이 바로 다시 연결한다.
-    private func use(_ way: CellularWay?, udpInterface: Int?) {
-        let hasMoved = egress.way?.interface?.name != way?.interface?.name
+    /// 나가는 인터페이스가 바뀌면 옛 인터페이스에 묶인 연결은 끊는다. 탭이 바로 다시 연결한다.
+    /// 같은 인터페이스를 시스템이 고르느냐 직접 고르느냐만 바뀌었으면 그대로 둔다.
+    private func use(_ way: CellularWay?, through name: String?, udpInterface: Int?) {
         egress.way = way
         egress.interface = udpInterface
-        if hasMoved { sessions.values.forEach { $0.end(broken: true) } }
+        guard let name, name != outgoing else { return }
+        if outgoing != nil { sessions.values.forEach { $0.end(broken: true) } }
+        outgoing = name
     }
 
     /// 통하는 방법이 있으면 탭이 쓰는 동안 그것만 1분마다 다시 보고, 없으면 모두 해 본다.
+    /// 탭이 없을 때는 다시 보지 않는다. 시험이 셀룰러를 깨우면 배터리가 닳는다.
     private func tryWays(_ ways: [CellularWay]) {
         let now = ContinuousClock.now
         guard !isTrying, !ways.isEmpty, nextTrial.map({ now >= $0 }) ?? true else { return }
-        if provenWay != nil && nextTrial != nil && published.tablet != .connected { return }
+        if provenWay != nil && published.tablet != .connected { return }
         isTrying = true
         let tested = provenWay
+        let number = networkNumber
         CellularCheck.firstWorking(of: tested == nil ? ways : ways.filter { $0.name == tested }, on: queue) { [weak self] name in
             guard let self else { return }
             self.isTrying = false
             guard self.timer != nil else { return }
+            guard number == self.networkNumber else { return self.checkCellular() }
             if let name {
                 self.provenWay = name
                 self.failedTrials = 0
@@ -247,13 +263,19 @@ final class SocksServer: @unchecked Sendable {
     }
 
     /// 셀룰러에 IPv4 주소가 있어도 통신사가 IPv6만 쓰면 UDP 소켓이 통하지 않을 수 있다. 네트워크가 바뀔 때마다 답을 받아 본다.
+    /// 잠깐 신호가 약했던 것일 수도 있어서, 답이 없으면 점점 드물게 다시 한다.
     private func tryUdp(through interface: Int) {
-        guard udpTrial == nil, triedUdpInterface != interface else { return }
-        triedUdpInterface = interface
+        guard udpTrial == nil, provenUdpInterface != interface, provenWay != nil, published.tablet == .connected,
+              nextUdpTrial.map({ .now >= $0 }) ?? true else { return }
         udpTrial = UdpTrial(interface: interface, queue: queue) { [weak self] isWorking in
             guard let self else { return }
             self.udpTrial = nil
-            guard self.timer != nil, isWorking else { return }
+            guard self.timer != nil else { return }
+            guard isWorking else {
+                self.nextUdpTrial = .now + .seconds(5 << min(self.failedUdpTrials, 6))
+                self.failedUdpTrials += 1
+                return
+            }
             self.provenUdpInterface = interface
             self.checkCellular()
         }

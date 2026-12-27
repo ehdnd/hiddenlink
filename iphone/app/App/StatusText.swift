@@ -44,7 +44,7 @@ extension ServerStatus {
                                  advice: "아래 ‘설정 열기’를 눌러 ‘셀룰러 데이터’를 켜 주세요.")
         case (.unavailable, _) where hasVpn:
             return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
-                                 advice: "VPN이 켜져 있습니다. SideStore용 VPN이나 광고 차단 앱을 끄고 기다려 주세요. 그래도 안 되면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
+                                 advice: "에어플레인 모드가 꺼져 있고 설정 > 셀룰러에서 ‘셀룰러 데이터’가 켜져 있는지 봐 주세요. VPN도 켜져 있으니 SideStore용 VPN이나 광고 차단 앱을 꺼 주세요. 그래도 안 되면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
         case (.unavailable, _):
             return StatusSummary(mood: .problem, title: "셀룰러 인터넷이 없습니다",
                                  advice: "에어플레인 모드를 끄고 설정 > 셀룰러에서 ‘셀룰러 데이터’를 켜 주세요. 앱 목록에 ‘히든링크’가 있으면 그것도 켜 주세요. 없거나 이미 켜져 있으면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
