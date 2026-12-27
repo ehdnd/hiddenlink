@@ -3,6 +3,7 @@ package app.hiddenlink.lab;
 import android.util.Log;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -27,7 +28,7 @@ final class Report {
     void keepIn(Path path) throws IOException {
         synchronized (text) {
             if (Files.exists(path)) {
-                text.append(Files.readString(path));
+                text.append(new String(Files.readAllBytes(path), StandardCharsets.UTF_8)); // readString은 Android 16에 없다.
             }
             file = path;
         }
@@ -50,7 +51,7 @@ final class Report {
             return;
         }
         try {
-            Files.writeString(file, entry, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            Files.write(file, entry.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
             Log.w("HiddenLinkLab", "기록을 파일에 적지 못함", e);
         }
