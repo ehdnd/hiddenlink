@@ -27,6 +27,8 @@ final class Burst extends Thread implements Closeable {
     static final String[] GROUPS = {"ff02::1", "ff12::686c", "ff02::fb"};
 
     private static final int MOST = 20_000;
+    /** 이만큼까지는 어느 것이 닿지 않았는지 하나하나 적는다. */
+    private static final int SHORT = 100;
     private static final long QUIET_MS = 700;
     private static final long LONGEST_MS = 12_000;
     private static final int ASK_MS = 20_000;
@@ -170,6 +172,12 @@ final class Burst extends Thread implements Closeable {
         if (ms > 0) {
             line.append(String.format(Locale.ROOT, ", %.0fms, 하나에 %.2fms, %s", ms, each, Meter.speed(speed / 8)));
             line.append(", 간격 ").append(histogram(gaps));
+        }
+        if (unique > 0 && unique < sent && sent <= SHORT) {
+            line.append(", 닿은 것은 1: ");
+            for (int i = 0; i < sent; i++) {
+                line.append(seen[i] ? '1' : '0');
+            }
         }
         if (answer.optInt("full") > 0) {
             line.append(", 아이폰의 줄이 ").append(answer.optInt("full")).append("번 참");

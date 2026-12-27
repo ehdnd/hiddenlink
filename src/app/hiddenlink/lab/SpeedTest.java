@@ -26,6 +26,8 @@ final class SpeedTest {
     private static final int SOME = 60;
     private static final int MANY = 2_000;
 
+    /** 아이폰이 보내는 방법: 소켓, 받는 곳을 먼저 정한 소켓, Network 프레임워크. 막는 규칙이 서로 다를 수 있다. */
+    private static final String[] WAYS = {"socket", "connected", "network"};
     /** 아이폰의 SO_NET_SERVICE_TYPE. 급할수록 전파를 잡으려고 기다리는 시간이 짧다. */
     private static final Map<Integer, String> SERVICES = new LinkedHashMap<>();
 
@@ -45,7 +47,9 @@ final class SpeedTest {
     private final Report report;
     private final Burst burst;
     private int lastTag;
-    /** 모두에게 보낸 것이 닿은 방법. 닿은 것이 없으면 null */
+    /** 탭에게만 보낸 것이 닿은 방법. */
+    private String alone = WAYS[0];
+    /** 모두에게 보낸 것이 닿은 주소와 방법. 닿은 것이 없으면 null */
     private String[] everyone;
 
     SpeedTest(Phone phone, Link link, Report report, Burst burst) {
@@ -58,9 +62,16 @@ final class SpeedTest {
     void full() throws IOException, InterruptedException {
         JSONObject before = look();
         report.add("왕복 " + list(phone.meter.times(30)) + "ms");
-        for (int size : new int[] {100, 500, FULL}) {
-            tell(burst.run(phone, "탭에게만", null, 0, size, SOME, "socket"));
+        for (String way : WAYS) {
+            Burst.Result small = burst.run(phone, "탭에게만 " + way, null, 0, 100, SOME, way);
+            tell(small);
+            if (small.arrived() > 0) {
+                alone = way;
+                break;
+            }
         }
+        tell(toTablet("탭에게만", 0, 500));
+        tell(toTablet("탭에게만", 0, FULL));
         int best = services();
         everybody();
         report.add("연결 하나로 받기: " + Meter.speed(phone.meter.receive(4_000)));
@@ -76,9 +87,9 @@ final class SpeedTest {
     /** 이어져 있는 동안 가끔 재는 것. */
     String brief() throws IOException, InterruptedException {
         double[] times = phone.meter.times(10);
-        Burst.Result alone = burst.run(phone, "", null, 0, FULL, SOME, "socket");
+        Burst.Result one = toTablet("", 0, FULL);
         String line = String.format(Locale.ROOT, "왕복 %.0fms(~%.0f), 탭에게만 %s(%d/%d)", times[5], times[9],
-                Meter.speed(alone.bitsPerSecond() / 8), alone.arrived(), alone.sent());
+                Meter.speed(one.bitsPerSecond() / 8), one.arrived(), one.sent());
         if (everyone != null) {
             Burst.Result all = burst.run(phone, "", everyone[0], 0, FULL, 300, everyone[1]);
             line += String.format(Locale.ROOT, ", 모두에게 %s(%d/%d)", Meter.speed(all.bitsPerSecond() / 8), all.arrived(), all.sent());
@@ -87,7 +98,12 @@ final class SpeedTest {
     }
 
     void learnFrom(SpeedTest earlier) {
+        alone = earlier.alone;
         everyone = earlier.everyone;
+    }
+
+    private Burst.Result toTablet(String name, int service, int size) throws IOException, InterruptedException {
+        return burst.run(phone, name, null, service, size, SOME, alone);
     }
 
     private void tell(Burst.Result result) {
@@ -96,11 +112,11 @@ final class SpeedTest {
 
     /** @return 보통보다 뚜렷이 빠른 것이 있으면 그 번호, 없으면 0 */
     private int services() throws IOException, InterruptedException {
-        double usual = burst.run(phone, "", null, 0, FULL, SOME, "socket").bitsPerSecond();
+        double usual = toTablet("", 0, FULL).bitsPerSecond();
         int best = 0;
         double most = usual * 1.3;
         for (Map.Entry<Integer, String> service : SERVICES.entrySet()) {
-            Burst.Result result = burst.run(phone, "탭에게만, " + service.getValue(), null, service.getKey(), FULL, SOME, "socket");
+            Burst.Result result = toTablet("탭에게만, " + service.getValue(), service.getKey(), FULL);
             tell(result);
             if (result.bitsPerSecond() > most && result.arrived() > SOME / 2) {
                 most = result.bitsPerSecond();
@@ -112,7 +128,7 @@ final class SpeedTest {
 
     /** 모두에게 보낸 것은 받았다는 신호를 기다리지 않는다. 아이폰이 앱에게 허락한다면 이쪽이 훨씬 빠를 수 있다. */
     private void everybody() throws IOException, InterruptedException {
-        for (String way : new String[] {"socket", "connected", "network"}) {
+        for (String way : WAYS) {
             for (String group : Burst.GROUPS) {
                 Burst.Result result = burst.run(phone, "모두에게 " + group + " " + way, group, 0, FULL, SOME, way);
                 tell(result);
@@ -160,7 +176,7 @@ final class SpeedTest {
         try {
             Future<Double> sending = worker.submit(() -> other.meter.send(6_000));
             Thread.sleep(500);
-            tell(burst.run(phone, "보내면서 탭에게만", null, 0, FULL, SOME, "socket"));
+            tell(toTablet("보내면서 탭에게만", 0, FULL));
             if (everyone != null) {
                 tell(burst.run(phone, "보내면서 모두에게", everyone[0], 0, FULL, 500, everyone[1]));
             }

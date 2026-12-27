@@ -6,7 +6,6 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.TrafficStats;
 import android.net.wifi.WifiManager;
 
 import java.io.IOException;
@@ -19,8 +18,9 @@ import java.util.Locale;
  */
 final class WindowTest {
     private static final int HOLD_SECONDS = 90;
-    /** 이보다 느리게 들어오면 파일이 아니라 서로를 찾는 신호로 본다. */
-    private static final long FILE_BYTES_PER_SECOND = 40_000;
+    private static final int FILE_WAIT_SECONDS = 120;
+    /** 파일이 아주 느리면 끝까지 기다리지 않는다. */
+    private static final int FILE_SECONDS = 100;
 
     private final Context context;
     private final Page page;
@@ -69,16 +69,14 @@ final class WindowTest {
         report.title("받기 상태로 재기");
         begin();
         try {
-            report.task("화면 위를 쓸어내려 Quick Share를 길게 누르고, 나와 공유할 수 있는 사람을 ‘모든 사람’으로 바꾼 뒤 이 화면으로 돌아오세요.");
-            Phone early = link.next(60_000);
-            if (early == null) {
-                report.add("60초 동안: " + link.whatIsMissing());
-            } else {
-                adopt(early);
-                speed.full();
-            }
-            report.task("이제 아이폰에서 100MB가 넘는 동영상을 AirDrop으로 이 탭에 보내고, 탭에서 받아 주세요. 보낸 뒤 아이폰은 히든링크의 실험 화면으로 돌아옵니다.");
+            report.task("1. 탭: 화면 위를 쓸어내려 Quick Share를 길게 누르고, 나와 공유할 수 있는 사람을 ‘모든 사람’으로 바꾼 뒤 이 화면으로 돌아옵니다.\n"
+                    + "2. 아이폰: 실험 화면의 ‘시험 파일 보내기’를 누르고 AirDrop을 눌러 둡니다. 이 탭이 보여도 아직 고르지 마세요.");
+            enter(180);
+            speed.full();
+            report.task("이제 아이폰의 AirDrop 창에서 이 탭을 고르고, 탭에서 받기를 눌러 주세요.");
             watchFile();
+            report.task("아이폰의 AirDrop 창을 닫고 이대로 기다려 주세요. 창 없이도 이어지는지 봅니다.");
+            hold("아이폰의 AirDrop 창을 닫으라고 한 뒤", HOLD_SECONDS);
         } finally {
             end();
         }
@@ -182,64 +180,49 @@ final class WindowTest {
         return (System.nanoTime() - time) / 1e9;
     }
 
-    /** 아이폰이 AirDrop으로 보내는 파일이 통로로 얼마나 빨리 들어오는지. 애플의 앱이 보낼 때와 견주어 보려는 것이다. */
-    private void watchFile() throws IOException, InterruptedException {
-        long start = System.nanoTime();
-        long quietSince = 0;
-        long bytes = 0;
-        long most = 0;
-        double busy = 0;
-        String name = null;
-        long last = 0;
-        long lastTime = start;
-        while (since(start) < 300) {
-            Phone found = link.next(1_000);
-            if (found != null) {
-                adopt(found);
-                report.add("  " + safeBrief());
-                lastTime = System.nanoTime();
-                last = name == null ? 0 : TrafficStats.getRxBytes(name);
+    /** 애플의 앱이 보내는 파일은 얼마나 빨리 들어오는지, 그동안 이 앱의 연결은 어떤지 견주어 본다. */
+    private void watchFile() throws InterruptedException {
+        Inflow file = new Inflow();
+        long asked = System.nanoTime();
+        long begun = 0;
+        boolean compared = false;
+        while (begun == 0 ? since(asked) < FILE_WAIT_SECONDS : since(begun) < FILE_SECONDS && file.quietSeconds() < 8) {
+            adoptIfAny(link.next(1_000));
+            String name = link.newest();
+            if (name == null) {
                 continue;
             }
-            String now = link.newest();
-            if (now == null) {
-                name = null;
-                continue;
+            file.look(name);
+            if (begun == 0 && file.hasBegun()) {
+                begun = System.nanoTime();
+                report.add("파일이 들어오기 시작함");
             }
-            long total = TrafficStats.getRxBytes(now);
-            double seconds = since(lastTime);
-            lastTime = System.nanoTime();
-            if (now.equals(name) && total >= last) {
-                long perSecond = Math.round((total - last) / seconds);
-                if (perSecond > FILE_BYTES_PER_SECOND) {
-                    bytes += total - last;
-                    busy += seconds;
-                    most = Math.max(most, perSecond);
-                    quietSince = 0;
-                    if (Math.round(busy) % 5 == 0) {
-                        report.add("  들어오는 중: " + Meter.speed(perSecond));
-                    }
-                } else if (bytes > 0 && quietSince == 0) {
-                    quietSince = System.nanoTime();
-                }
-            } else {
-                report.add("  " + now + "으로 들어온 양을 셀 수 있음: " + (total != TrafficStats.UNSUPPORTED));
-            }
-            name = now;
-            last = total;
-            if (bytes > 1_000_000 && quietSince != 0 && since(quietSince) > 10) {
-                break;
+            if (!compared && begun != 0 && since(begun) > 6) {
+                compared = true;
+                report.add("파일의 앞부분: " + file);
+                report.add("파일이 들어오는 동안 이 앱은: " + safeBrief());
+                file.skip(name);
             }
         }
-        report.add(bytes == 0 ? "통로로 들어온 파일이 없음. " + (link.isUp() ? "통로는 있음" : link.whatIsMissing())
-                : String.format(Locale.ROOT, "통로로 들어온 파일: %.1fMB, %.0f초, 평균 %s, 가장 빠를 때 %s", bytes / 1e6, busy,
-                Meter.speed(bytes / busy), Meter.speed(most)));
-        if (phone != null) {
-            report.add("파일이 끝난 뒤: " + safeBrief());
+        report.add(begun == 0 ? "파일이 들어오지 않음. " + (link.isUp() ? "통로는 있음" : link.whatIsMissing()) : "통로로 들어온 파일: " + file);
+        report.add("파일이 끝난 뒤 이 앱은: " + safeBrief());
+    }
+
+    private void adoptIfAny(Phone found) {
+        if (found == null) {
+            return;
+        }
+        try {
+            adopt(found);
+        } catch (IOException e) {
+            report.add("  들어온 아이폰을 받지 못함: " + e.getMessage());
         }
     }
 
     private String safeBrief() throws InterruptedException {
+        if (phone == null) {
+            return "아이폰과 끊겨 있음";
+        }
         try {
             return speed.brief();
         } catch (IOException e) {
