@@ -26,6 +26,7 @@ open_app() { # 시작 아이콘을 누른 것
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $PKG/.MainActivity | grep -E 'LaunchState|Error'
 }
 on_wifi() { adb shell cmd wifi status | grep 'connected to' >/dev/null; }
+pairing_kept() { [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]; }
 borrowed() { adb shell dumpsys activity processes | grep "ActiveInstrumentation.*$PKG" >/dev/null; }
 hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 Graveyard 아래에 있다
   adb shell dumpsys wifi >"$SHOTS/wifi.txt"
@@ -74,7 +75,7 @@ get_permission() {
   type_text "${code:-0}"; shot typed; adb shell input keyevent 66
   check '권한을 빌림' wait_for 25 borrowed
   check '무선 디버깅은 사용자가 켠 그대로 둠' not debugging_off
-  check '페어링이 7일 뒤에 지워지지 않게 함' [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]
+  check '페어링이 7일 뒤에 지워지지 않게 함' wait_for 10 pairing_kept
   adb shell cmd statusbar collapse; sleep 1; shot borrowed
 }
 

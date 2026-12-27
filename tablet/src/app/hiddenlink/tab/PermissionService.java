@@ -97,8 +97,9 @@ public final class PermissionService extends Service {
     private int pairingPort;
     private int connectPort;
     private final Runnable retry = this::borrow;
+    private final Runnable deadline = () -> finish(Stage.FAILED);
     private boolean pairing; // 사용자가 설정 앱에서 페어링하고 있다. 아니면 혼자서 빌리는 중이다.
-    private ConnectivityManager.NetworkCallback wifiWait;
+    private ConnectivityManager.NetworkCallback wifiWatch;
     private boolean turnedOn; // 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다
 
     static Stage stage() {
@@ -108,6 +109,9 @@ public final class PermissionService extends Service {
     /** 바뀔 때마다 부른다. 그만 받으려면 null을 준다. */
     static void setListener(Consumer<Stage> newListener) {
         listener = newListener;
+        if (running != null && MAIN.hasCallbacks(running.deadline)) {
+            running.limitWork();
+        }
     }
 
     /** 사용자가 페어링 코드를 적으면 권한을 빌린다. */
@@ -152,6 +156,7 @@ public final class PermissionService extends Service {
     static void onBorrowed(Context context) {
         MAIN.post(() -> {
             keepPairing(context);
+            context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
             // 설정 앱이나 PC 앞에 있는 사용자를 이 앱으로 데려온다. 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
             boolean userIsElsewhere = running == null || running.pairing;
             if (running != null) {
@@ -202,7 +207,7 @@ public final class PermissionService extends Service {
             case ACTION_CODE -> pair(typedCode(intent));
             case ACTION_ALONE -> {
                 cleanUp();
-                waitForWifi();
+                watchWifi();
             }
             default -> finish(Stage.IDLE);
         }
@@ -213,6 +218,9 @@ public final class PermissionService extends Service {
     public void onDestroy() {
         cleanUp();
         running = null;
+        if (!stage.isOver()) { // 끝나던 참에 받은 명령은 더 진행되지 않는다.
+            publish(Stage.IDLE);
+        }
         super.onDestroy();
     }
 
@@ -247,24 +255,29 @@ public final class PermissionService extends Service {
 
     // 그다음부터: 혼자서
 
-    private void waitForWifi() {
+    /** 시스템은 Wi-Fi가 끊기거나 바뀌면 무선 디버깅을 끈다. 그래서 새로 연결될 때마다 처음부터 다시 한다. */
+    private void watchWifi() {
         show(Stage.WIFI_NEEDED);
-        wifiWait = new ConnectivityManager.NetworkCallback() {
+        wifiWatch = new ConnectivityManager.NetworkCallback() {
+            private Network current;
+
             @Override
             public void onAvailable(Network network) {
-                stopWaitingForWifi();
+                current = network;
+                stopWork();
                 turnOnWirelessDebugging();
+            }
+
+            @Override
+            public void onLost(Network network) {
+                if (network.equals(current)) {
+                    stopWork();
+                    show(Stage.WIFI_NEEDED);
+                }
             }
         };
         getSystemService(ConnectivityManager.class).registerNetworkCallback(new NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWait, MAIN);
-    }
-
-    private void stopWaitingForWifi() {
-        if (wifiWait != null) {
-            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiWait);
-            wifiWait = null;
-        }
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch, MAIN);
     }
 
     private void turnOnWirelessDebugging() {
@@ -280,12 +293,18 @@ public final class PermissionService extends Service {
 
     private void connect() {
         show(Stage.WORKING);
-        MAIN.postDelayed(() -> finish(Stage.FAILED), this,
-                pairing || listener != null ? CONNECT_TIMEOUT_MS : UNATTENDED_TIMEOUT_MS);
+        limitWork();
         searchFor(OwnAdb.CONNECT, port -> {
             connectPort = port;
             borrow();
         });
+    }
+
+    /** 사용자가 이 앱의 화면을 열거나 닫으면 그때부터 다시 잰다. */
+    private void limitWork() {
+        MAIN.removeCallbacks(deadline, this);
+        MAIN.postDelayed(deadline, this,
+                pairing || listener != null ? CONNECT_TIMEOUT_MS : UNATTENDED_TIMEOUT_MS);
     }
 
     /** 성공하면 {@link #onBorrowed}가 불리고 셸 명령은 끝나지 않는다. 명령이 끝났으면 빌리지 못한 것이다. */
@@ -332,11 +351,18 @@ public final class PermissionService extends Service {
         }
     }
 
-    private void cleanUp() {
+    private void stopWork() {
         MAIN.removeCallbacksAndMessages(this);
-        stopWaitingForWifi();
         stopSearching();
         adb.cancel();
+    }
+
+    private void cleanUp() {
+        stopWork();
+        if (wifiWatch != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiWatch);
+            wifiWatch = null;
+        }
         if (turnedOn) {
             Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 0);
             turnedOn = false;
@@ -387,8 +413,9 @@ public final class PermissionService extends Service {
                 .setContentTitle(getString(R.string.wifi_needs_system_permission))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
-                .setContentIntent(PendingIntent.getActivity(this, 1,
-                        new Intent(this, PermissionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                // 권한을 받으면 권한 화면은 저절로 닫힌다. 그때 첫 화면이 보이게 함께 연다.
+                .setContentIntent(PendingIntent.getActivities(this, 1, new Intent[] {
+                        MainActivity.opening(this), new Intent(this, PermissionActivity.class)},
                         PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(true)
                 .build();
