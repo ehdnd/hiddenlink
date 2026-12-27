@@ -1,19 +1,15 @@
-name: 시스템 코드 확인
-on:
-  push:
-    branches: [inspect-lohs]
-permissions:
-  contents: read
+name: 자바 메서드 확인
+on: push
+permissions: { contents: read }
 jobs:
-  inspect:
-    name: API ${{ matrix.api }}
+  look:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        api: ["36", "37.0"]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - run: ci/emulator.sh ${{ matrix.api }}
-      - run: ci/inspect/run.sh
+      - run: |
+          levels="29 30 31 33 34 35 36"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" $(for n in $levels; do echo "platforms;android-$n"; done) >/dev/null
+          for a in lab tab; do echo "== $a"; python3 -I apicheck.py $a.zip $(for n in $levels; do echo "$ANDROID_HOME/platforms/android-$n/android.jar"; done); done
+          java -version 2>&1 | head -1; ls "$ANDROID_HOME/build-tools"/*/lib/d8.jar
+          java -cp "$(ls -d "$ANDROID_HOME"/build-tools/*/lib/d8.jar | tail -1)" com.android.tools.r8.tracereferences.TraceReferences --check --lib "$ANDROID_HOME/platforms/android-33/android.jar" --source lab.zip 2>&1 | head -30
