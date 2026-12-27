@@ -26,14 +26,14 @@ final class Target {
         var n = socklen_t(16)
         _ = withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &n) } }
         port = UInt16(bigEndian: a.sin_port)
-        let fd = fd
+        let mine = fd
         Thread.detachNewThread {
             var b = [UInt8](repeating: 0, count: 2048); var f = sockaddr_in(); var n = socklen_t(16)
             while true {
-                let c = withUnsafeMutablePointer(to: &f) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &b, 2048, 0, $0, &n) } }
+                let c = withUnsafeMutablePointer(to: &f) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(mine, &b, 2048, 0, $0, &n) } }
                 if c < 0 { return }
                 let text = "\(UInt16(bigEndian: f.sin_port))"
-                _ = withUnsafePointer(to: &f) { q in q.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, text, text.utf8.count, 0, $0, 16) } }
+                _ = withUnsafePointer(to: &f) { q in q.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(mine, text, text.utf8.count, 0, $0, 16) } }
             }
         }
     }
