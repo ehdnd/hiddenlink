@@ -8,8 +8,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: |
-          levels="29 30 31 33 34 35 36"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" $(for n in $levels; do echo "platforms;android-$n"; done) >/dev/null
-          for a in lab tab; do echo "== $a"; python3 -I apicheck.py $a.zip $(for n in $levels; do echo "$ANDROID_HOME/platforms/android-$n/android.jar"; done); done
-          java -version 2>&1 | head -1; ls "$ANDROID_HOME/build-tools"/*/lib/d8.jar
-          java -cp "$(ls -d "$ANDROID_HOME"/build-tools/*/lib/d8.jar | tail -1)" com.android.tools.r8.tracereferences.TraceReferences --check --lib "$ANDROID_HOME/platforms/android-33/android.jar" --source lab.zip 2>&1 | head -30
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-29' 'build-tools;36.0.0' >/dev/null
+          echo '== good'; bash java-api.sh good.zip; echo "exit $?"
+          echo '== bad'; bash java-api.sh bad.zip && echo 'exit 0' || echo "exit $?"
