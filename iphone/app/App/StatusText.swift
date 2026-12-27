@@ -19,7 +19,7 @@ extension ServerStatus {
                                  advice: "켜면 탭이 이 iPhone의 셀룰러 데이터로 인터넷을 씁니다.")
         case .noLink where acceptsTethering:
             return StatusSummary(mood: .problem, title: "탭과 이어져 있지 않습니다",
-                                 advice: "탭의 Wi-Fi에 연결하거나, 탭의 블루투스 테더링이나 USB 케이블로 이어 주세요.")
+                                 advice: "탭의 Wi-Fi에 연결하거나, USB 케이블이나 블루투스로 이어 주세요.")
         case .noLink:
             return StatusSummary(mood: .problem, title: "탭의 Wi-Fi에 연결되어 있지 않습니다",
                                  advice: "탭 앱에 나온 QR 코드를 iPhone 카메라로 찍어 연결해 주세요.")

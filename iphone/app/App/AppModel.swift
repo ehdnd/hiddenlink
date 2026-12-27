@@ -18,7 +18,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 블루투스나 USB로 이어진 탭도 받는다.
+    /// USB나 블루투스로 이어진 탭도 받는다.
     @Published var acceptsTethering: Bool {
         didSet {
             defaults.set(acceptsTethering, forKey: Key.acceptsTethering)
