@@ -7,7 +7,7 @@ final class SocksServer: @unchecked Sendable {
     /// 상태가 달라질 때마다 서버 큐에서 불린다. start() 전에 정한다.
     var onStatus: (@Sendable (ServerStatus) -> Void)?
 
-    private static let maximumSessions = 1024
+    private static let maximumSessions = 2048
     /// 수신이 이만큼 연달아 실패해야 화면에 알린다. 그전에는 조용히 다시 시도한다.
     private static let tolerableFailures = 3
 
@@ -28,11 +28,14 @@ final class SocksServer: @unchecked Sendable {
     private var listenerFailures = 0
 
     private var sessions: [ObjectIdentifier: SocksSession] = [:]
+    private var codeGuard: CodeGuard
     private var lastCorrectCode: ContinuousClock.Instant?
-    private var lastWrongCode: ContinuousClock.Instant?
+    /// 코드가 맞지 않은 탭의 마지막 모습.
+    private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant)?
 
     init(configuration: ServerConfiguration) {
         self.configuration = configuration
+        codeGuard = CodeGuard(code: configuration.code)
         egress = Egress(cellularOnly: configuration.cellularOnly)
         raiseOpenFileLimit()
     }
@@ -68,7 +71,7 @@ final class SocksServer: @unchecked Sendable {
     /// 옛 코드로 들어온 연결은 모두 끊는다.
     func changeCode(to code: String) {
         queue.async { [self] in
-            configuration.code = code
+            codeGuard = CodeGuard(code: code)
             endSessions()
         }
     }
@@ -97,8 +100,8 @@ final class SocksServer: @unchecked Sendable {
         status.connections = sessions.values.filter(\.isRelaying).count
         if status.connections > 0 || isRecent(lastCorrectCode) {
             status.tablet = .connected
-        } else if isRecent(lastWrongCode) {
-            status.tablet = .wrongCode
+        } else if let lastAttempt, isRecent(lastAttempt.time) {
+            status.tablet = lastAttempt.tablet
         }
         status.up = traffic.up
         status.down = traffic.down
@@ -125,6 +128,8 @@ final class SocksServer: @unchecked Sendable {
 
     private func cellularDidChange(to path: NWPath) {
         guard timer != nil else { return }
+        egress.supportsIPv4 = path.supportsIPv4
+        egress.supportsIPv6 = path.supportsIPv6
         if path.status != .unsatisfied {
             cellular = .available
         } else {
@@ -239,8 +244,7 @@ final class SocksServer: @unchecked Sendable {
         guard listener != nil, sessions.count < Self.maximumSessions, isWelcome(connection.endpoint) else {
             return connection.cancel()
         }
-        let session = SocksSession(client: connection, code: configuration.code, egress: egress,
-                                   traffic: traffic, queue: queue, delegate: self)
+        let session = SocksSession(client: connection, egress: egress, traffic: traffic, queue: queue, delegate: self)
         sessions[ObjectIdentifier(session)] = session
         session.start()
     }
@@ -255,20 +259,27 @@ final class SocksServer: @unchecked Sendable {
     private func endSessions() {
         sessions.values.forEach { $0.end(broken: true) }
         lastCorrectCode = nil
+        lastAttempt = nil
     }
 }
 
 extension SocksServer: SocksSessionDelegate {
-    func sessionDidCheckCode(isCorrect: Bool) {
-        if isCorrect {
-            lastCorrectCode = .now
-        } else {
-            lastWrongCode = .now
+    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict {
+        let verdict = codeGuard.judge(code, from: peer.ipv4 ?? [])
+        switch verdict {
+        case .right: lastCorrectCode = .now
+        case .wrong: lastAttempt = (.wrongCode, .now)
+        case .refused: lastAttempt = (.tooManyWrongCodes, .now)
         }
+        return verdict
     }
 
     func sessionDidEnd(_ session: SocksSession) {
         sessions[ObjectIdentifier(session)] = nil
+        guard session.isWaitingForCode else { return }
+        // 코드를 틀린 탭도 새 코드를 기다리는 동안 이렇게 다녀간다. 그때는 틀렸다는 안내를 지우지 않는다.
+        if let lastAttempt, lastAttempt.tablet != .withoutCode, .now - lastAttempt.time < .seconds(30) { return }
+        lastAttempt = (.withoutCode, .now)
     }
 }
 

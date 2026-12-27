@@ -399,6 +399,17 @@ def test_udp_flow_keeps_its_source_port():
         assert len(sources) == 1, sources
 
 
+def test_udp_destinations_see_the_same_source_port():
+    ports = [udp_target() for _ in range(4)]
+    with open_tunnel(MAGIC_NAME, 0) as connection:
+        connection.sendall(b"\0" + address("0.0.0.0", 0))
+        sources = set()
+        for port in ports * 2:
+            connection.sendall(frame(options.target_ip, port, b"x"))
+            sources.add(receive(connection, 9 + 3)[9:11])
+        assert len(sources) == 1, sources
+
+
 def test_undeliverable_datagrams_are_dropped():
     port = udp_target()
     with open_tunnel(MAGIC_NAME, 0) as connection:
@@ -451,7 +462,31 @@ def test_without_cellular_nothing_gets_out():
             pass
 
 
+def test_codes_cannot_be_guessed():
+    """Afterwards the server listens to no code for ten minutes, not even to the right one."""
+    def answer_to(code):
+        with connect() as connection:
+            connection.sendall(b"\5\1\2" + credentials(code))
+            assert receive(connection, 2) == b"\5\2"
+            return connection.recv(2)
+
+    wrong = [f"{number:06d}" for number in range(30) if number != int(options.code)]
+    answers = [None] * len(wrong)
+
+    def guess(place):
+        answers[place] = answer_to(wrong[place])
+
+    guesses = [threading.Thread(target=guess, args=(place,)) for place in range(len(wrong))]
+    for thread in guesses:
+        thread.start()
+    for thread in guesses:
+        thread.join()
+    assert sorted(answers) == [b""] * (len(wrong) - 10) + [b"\1\1"] * 10, answers
+    assert answer_to(options.code) == b""
+
+
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
+GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 
 
@@ -475,14 +510,18 @@ def main():
     parser.add_argument("--slow", action="store_true", help="also run the tests that wait for timeouts")
     parser.add_argument("--no-cellular", action="store_true",
                         help="the server runs with --egress cellular on a machine without cellular")
+    parser.add_argument("--guessing", action="store_true",
+                        help="only try many codes: the server answers nobody new for ten minutes after that")
     options = parser.parse_args()
     options.target_ip = options.target_ip or own_address()
 
     if options.no_cellular:
         tests = NO_CELLULAR
+    elif options.guessing:
+        tests = GUESSING
     else:
         tests = [test for name, test in globals().items()
-                 if name.startswith("test_") and test not in NO_CELLULAR and (options.slow or test not in SLOW)]
+                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING and (options.slow or test not in SLOW)]
     failures = 0
     for test in tests:
         try:

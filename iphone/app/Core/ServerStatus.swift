@@ -29,7 +29,11 @@ struct ServerStatus: Equatable {
 
     enum Tablet {
         case absent
+        /// 서버를 찾았지만 코드를 아직 모른다.
+        case withoutCode
         case wrongCode
+        /// 틀린 코드가 여러 가지 들어와서 코드를 새로 만들기 전에는 받지 않는다.
+        case tooManyWrongCodes
         case connected
     }
 

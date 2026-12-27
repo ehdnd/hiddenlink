@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 protocol SocksSessionDelegate: AnyObject {
-    func sessionDidCheckCode(isCorrect: Bool)
+    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict
     func sessionDidEnd(_ session: SocksSession)
 }
 
@@ -16,6 +16,7 @@ final class SocksSession: @unchecked Sendable {
     static let chunkSize = 64 * 1024
 
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
+    var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
     private let client: NWConnection
     private let egress: Egress
@@ -33,10 +34,12 @@ final class SocksSession: @unchecked Sendable {
     private var openDirections = 2
     private var udpRelay: UdpRelay?
 
-    init(client: NWConnection, code: String, egress: Egress, traffic: Traffic,
+    init(client: NWConnection, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
         self.client = client
-        self.handshake = SocksHandshake(code: code)
+        self.handshake = SocksHandshake { [weak delegate] code in
+            delegate?.session(from: client.endpoint, tried: code) ?? .refused
+        }
         self.egress = egress
         self.traffic = traffic
         self.queue = queue
@@ -107,12 +110,7 @@ final class SocksSession: @unchecked Sendable {
         switch action {
         case .send(let reply):
             send(reply)
-        case .acceptCode(let reply):
-            delegate?.sessionDidCheckCode(isCorrect: true)
-            send(reply)
         case .rejectCode(let reply):
-            delegate?.sessionDidCheckCode(isCorrect: false)
-            // 바로 끊지 않아야 코드를 마구 대입하는 속도가 늦춰진다.
             close(sending: reply, finishing: false)
         case .close(let reply):
             close(sending: reply)

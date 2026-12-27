@@ -37,7 +37,6 @@ struct SocksHandshake {
     /// 딸린 Data는 그대로 보낼 응답이다.
     enum Action: Equatable {
         case send(Data)
-        case acceptCode(Data)
         case rejectCode(Data)
         case close(Data)
         case connect(Destination)
@@ -51,12 +50,15 @@ struct SocksHandshake {
 
     static let username = "tab"
 
-    private let code: String
+    /// 인사말까지만 주고받았다. 코드를 아직 모르는 탭은 여기서 끊고 간다.
+    var isWaitingForCode: Bool { stage == .credentials }
+
+    private let judge: ([UInt8]) -> CodeGuard.Verdict
     private var stage = Stage.greeting
     private var input = ByteBuffer()
 
-    init(code: String) {
-        self.code = code
+    init(judge: @escaping ([UInt8]) -> CodeGuard.Verdict) {
+        self.judge = judge
     }
 
     mutating func feed(_ data: Data) -> [Action] {
@@ -79,8 +81,8 @@ struct SocksHandshake {
         case .greeting:
             return input.attempt(Self.readGreeting)
         case .credentials:
-            let code = code
-            return input.attempt { Self.readCredentials(from: &$0, code: code) }
+            let judge = judge
+            return input.attempt { Self.readCredentials(from: &$0, judge: judge) }
         case .request:
             return input.attempt(Self.readRequest)
         case .finished:
@@ -97,16 +99,18 @@ struct SocksHandshake {
             : (.close(Data([5, 0xff])), .finished)
     }
 
-    private static func readCredentials(from input: inout ByteBuffer, code: String) -> Step? {
+    private static func readCredentials(from input: inout ByteBuffer,
+                                        judge: ([UInt8]) -> CodeGuard.Verdict) -> Step? {
         guard let version = input.readByte() else { return nil }
         guard version == 1 else { return (.close(Data()), .finished) }
         guard let nameLength = input.readByte(), let name = input.readBytes(Int(nameLength)),
               let codeLength = input.readByte(), let password = input.readBytes(Int(codeLength))
         else { return nil }
-        let isCorrect = name.elementsEqual(username.utf8) && password.elementsEqual(code.utf8)
-        return isCorrect
-            ? (.acceptCode(Data([1, 0])), .request)
-            : (.rejectCode(Data([1, 1])), .finished)
+        switch judge(name.elementsEqual(username.utf8) ? Array(password) : []) {
+        case .right: return (.send(Data([1, 0])), .request)
+        case .wrong: return (.rejectCode(Data([1, 1])), .finished)
+        case .refused: return (.close(Data()), .finished)
+        }
     }
 
     private static func readRequest(from input: inout ByteBuffer) -> Step? {

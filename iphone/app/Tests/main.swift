@@ -56,12 +56,12 @@ func testHandshake() {
 
     func check(_ name: String, _ input: Data, _ wanted: [Action], line: Int = #line) {
         for chunks in chunkings(of: input) {
-            var handshake = SocksHandshake(code: "012345")
+            var handshake = SocksHandshake { $0 == Array("012345".utf8) ? .right : .wrong }
             expect(chunks.flatMap { handshake.feed($0) }, wanted, name, line: line)
         }
     }
     func checkRequest(_ name: String, _ request: Data, _ wanted: Action, line: Int = #line) {
-        check(name, join(greeting, login(), request), [greeted, .acceptCode(bytes(1, 0)), wanted], line: line)
+        check(name, join(greeting, login(), request), [greeted, .send(bytes(1, 0)), wanted], line: line)
     }
     func failure(_ reply: UInt8) -> Action {
         .close(bytes(5, reply, 0, 1, 0, 0, 0, 0, 0, 0))
@@ -91,9 +91,39 @@ func testHandshake() {
     check("SOCKS4", bytes(4, 1, 0, 80), [.close(Data())])
     check("HTTP", text("GET / HTTP/1.1\r\n\r\n"), [.close(Data())])
 
-    var handshake = SocksHandshake(code: "012345")
-    _ = handshake.feed(join(greeting, login(), bytes(5, 1, 0, 1, 1, 1, 1, 1, 0, 80), text("GET")))
+    var handshake = SocksHandshake { _ in .right }
+    expect(handshake.isWaitingForCode, false)
+    _ = handshake.feed(greeting)
+    expect(handshake.isWaitingForCode, true)
+    _ = handshake.feed(join(login(), bytes(5, 1, 0, 1, 1, 1, 1, 1, 0, 80), text("GET")))
+    expect(handshake.isWaitingForCode, false)
     expect(handshake.takeRemainder(), text("GET"), "early data")
+
+    var refusing = SocksHandshake { _ in .refused }
+    expect(refusing.feed(join(greeting, login(), bytes(5, 1, 0))), [greeted, .close(Data())], "refused")
+}
+
+func testCodeGuard() {
+    let start = ContinuousClock.now
+    let (tablet, stranger): ([UInt8], [UInt8]) = ([192, 168, 1, 1], [192, 168, 1, 7])
+    func code(_ number: Int) -> [UInt8] { Array(String(format: "%06d", number).utf8) }
+
+    var codes = CodeGuard(code: "012345")
+    expect(codes.judge(code(12345), from: tablet, at: start), .right)
+    for number in 0..<50 {
+        expect(codes.judge(code(number), from: stranger, at: start), number < CodeGuard.limit ? .wrong : .refused)
+    }
+    expect(codes.judge(code(12345), from: stranger, at: start), .refused, "the right code from a stranger")
+    expect(codes.judge(code(0), from: stranger, at: start), .wrong, "a code known to be wrong")
+    expect(codes.judge(code(12345), from: tablet, at: start), .right, "a device that knew the code")
+    expect(codes.judge(code(777), from: tablet, at: start), .wrong, "its one guess")
+    expect(codes.judge(code(12345), from: tablet, at: start), .refused, "now a stranger again")
+    let later = start + CodeGuard.memory
+    expect(codes.judge(code(12345), from: stranger, at: later), .right, "after a while")
+
+    var outdated = CodeGuard(code: "012345")
+    for _ in 0..<50 { expect(outdated.judge(code(9), from: tablet, at: start), .wrong) }
+    expect(outdated.judge(code(12345), from: tablet, at: start), .right, "an outdated code counts once")
 }
 
 func testReplies() {
@@ -230,8 +260,12 @@ func testStatusText() {
     expect(status.summary.title, "이 앱의 셀룰러 사용이 꺼져 있습니다")
     status.cellular = .available
     expect(status.summary.mood, .waiting)
-    status.tablet = .wrongCode
-    expect(status.summary.mood, .problem)
+    status.tablet = .withoutCode
+    expect(status.summary.title, "탭을 찾았습니다")
+    for tablet in [ServerStatus.Tablet.wrongCode, .tooManyWrongCodes] {
+        status.tablet = tablet
+        expect(status.summary.mood, .problem)
+    }
     status.tablet = .connected
     expect(status.summary.mood, .good)
     status.upPerSecond = 1200
@@ -249,6 +283,7 @@ func testSilence() {
 }
 
 testHandshake()
+testCodeGuard()
 testReplies()
 testUot()
 testDestinations()

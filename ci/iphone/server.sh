@@ -7,6 +7,7 @@ build/hiddenlink-cli --port 7890 --code 123456 --egress any >"$LOGS/any.log" 2>&
 build/hiddenlink-cli --port 7891 --code 123456 --egress cellular >"$LOGS/cellular.log" 2>&1 &
 sleep 2
 python3 Tests/test-server.py --server 127.0.0.1:7891 --code 123456 --no-cellular; CELLULAR=$?
+python3 Tests/test-server.py --server 127.0.0.1:7891 --code 123456 --guessing; GUESSING=$?
 python3 Tests/test-server.py --server 127.0.0.1:7890 --code 123456 --slow; ANY=$?
 tail -n 3 "$LOGS"/*.log
-exit $((CELLULAR + ANY))
+exit $((CELLULAR + GUESSING + ANY))

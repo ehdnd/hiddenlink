@@ -147,6 +147,44 @@ class HandshakeTest(ServerCase):
                 self.assertEqual(await within(reader.read()), b"")
                 self.assertGreater(time.monotonic() - started, 0.7)
 
+    async def try_code(self, code, source="127.0.0.1"):
+        """What the server says to this code: 0 right, 1 wrong, None = it hangs up without a word."""
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port, local_addr=(source, 0))
+        writer.write(HELLO + b"\x01\x03tab" + bytes([len(code)]) + code)
+        answer = await within(reader.read(4))
+        while 2 <= len(answer) < 4:
+            more = await within(reader.read(4 - len(answer)))
+            if not more:
+                break
+            answer += more
+        writer.close()
+        self.assertEqual(answer[:3], b"\x05\x02\x01"[: len(answer)])
+        return answer[3] if len(answer) == 4 else None
+
+    async def test_codes_cannot_be_guessed(self):
+        wrong = [b"%06d" % number for number in range(30)]
+        answers = await asyncio.gather(*[self.try_code(code) for code in wrong])
+        self.assertEqual(sorted(map(str, answers)), ["1"] * hl.WRONG_CODES + ["None"] * (30 - hl.WRONG_CODES))
+        self.assertIsNone(await self.try_code(b"123456"))  # not even the right one is answered now
+        with mock.patch.object(hl.time, "monotonic", return_value=time.monotonic() + hl.WRONG_CODE_MEMORY + 1):
+            judged = self.server._judge("127.0.0.1", b"123456")
+        self.assertTrue(judged)
+
+    async def test_an_outdated_code_counts_once(self):
+        for _ in range(3 * hl.WRONG_CODES):
+            self.assertIs(self.server._judge("192.168.1.1", b"000000"), False)
+        self.assertEqual(await self.try_code(b"123456"), 0)
+
+    @unittest.skipIf(sys.platform == "darwin", "127.0.0.2 does not exist on macOS")
+    async def test_a_known_device_is_not_locked_out(self):
+        self.assertEqual(await self.try_code(b"123456", "127.0.0.2"), 0)
+        for number in range(3 * hl.WRONG_CODES):
+            self.server._judge("127.0.0.1", b"%06d" % number)
+        self.assertIsNone(await self.try_code(b"123456"))
+        self.assertEqual(await self.try_code(b"123456", "127.0.0.2"), 0)
+        self.assertEqual(await self.try_code(b"999999", "127.0.0.2"), 1)  # one guess, then it is a stranger again
+        self.assertIsNone(await self.try_code(b"999998", "127.0.0.2"))
+
     async def test_everything_in_one_segment(self):
         port = await self.listen(echo)
         reader, _ = await self.client(HELLO + LOGIN + request("127.0.0.1", port) + b"early data")
@@ -395,6 +433,23 @@ class RelayTest(ServerCase):
             writer.write_eof()
             with self.assertRaises(ConnectionResetError):
                 await within(reader.read())
+
+    async def test_an_upload_does_not_hide_in_buffers(self):
+        target = socket.create_server(("127.0.0.1", 0))  # accepts nothing, so nobody reads
+        self.addCleanup(target.close)
+        target.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        reader, writer = await self.connected("127.0.0.1", target.getsockname()[1])
+        sock = writer.get_extra_info("socket")
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+        writer.transport.set_write_buffer_limits(0)
+        accepted = 0
+        with contextlib.suppress(asyncio.TimeoutError):
+            while accepted < 50_000_000:
+                writer.write(bytes(65536))
+                await within(writer.drain(), 1)
+                accepted += 65536
+        self.assertLess(accepted, 3_000_000)
+        writer.transport.abort()
 
     async def test_slow_reader_stops_the_sender(self):
         async def flood(reader, writer):

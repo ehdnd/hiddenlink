@@ -106,7 +106,7 @@ struct ContentView: View {
         Section {
             Toggle("화면 켜두기", isOn: $model.keepsScreenOn)
         } footer: {
-            Text("화면이 꺼져도 작동합니다. 그래도 자주 끊기면 켜 두고 충전기를 연결해 주세요.")
+            Text("화면이 꺼진 뒤 연결이 끊기면 이 스위치를 켜고 충전기를 연결해 주세요.")
         }
     }
 }
