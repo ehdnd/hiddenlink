@@ -121,9 +121,9 @@ struct ContentView: View {
 
     private var tetheringSection: some View {
         Section {
-            Toggle("USB와 블루투스로도 받기", isOn: $model.acceptsTethering)
+            Toggle("블루투스와 USB로도 받기", isOn: $model.acceptsTethering)
         } footer: {
-            Text("USB 케이블이나 블루투스로 개인용 핫스팟을 나누는 탭도 받습니다. 히든링크 탭 앱은 이 길을 쓰지 않으니, 이 길로 연결하는 다른 앱을 쓸 때만 켜 주세요.")
+            Text("탭의 블루투스 테더링에 붙었거나 USB 케이블로 이어졌을 때 켭니다. 그때 탭 앱은 설정에서 ‘다른 핫스팟 사용’으로 바꿔 주세요. Wi-Fi로 쓸 때는 꺼 둡니다.")
         }
     }
 

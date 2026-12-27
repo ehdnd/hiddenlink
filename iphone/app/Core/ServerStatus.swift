@@ -3,7 +3,7 @@ import Foundation
 /// 탭이 들어올 수 있는 길.
 enum Entrance {
     case wifi
-    /// USB나 블루투스로 개인용 핫스팟 또는 테더링을 나누는 사이인 탭도 받는다.
+    /// 블루투스나 USB로 테더링 또는 개인용 핫스팟을 나누는 사이인 탭도 받는다.
     case wifiAndTethering
     /// 시험할 때만 쓴다.
     case anywhere

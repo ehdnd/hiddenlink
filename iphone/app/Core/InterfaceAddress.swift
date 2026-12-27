@@ -4,12 +4,12 @@ import Darwin
 struct InterfaceAddress {
     enum Kind {
         case wired, wifi, cellular, vpn
-        /// 이 기기가 개인용 핫스팟을 나눠 주는 쪽. USB나 블루투스로 이은 기기도 여기에 있다.
-        case hotspot
+        /// 그 밖의 것. 이 기기가 개인용 핫스팟을 나눠 주는 쪽(bridge100)이 여기에 든다.
+        case other
     }
 
     var name: String
-    /// 여기에 없는 종류면 nil.
+    /// 다른 기기와 이어지는 것이 아니면 nil.
     var kind: Kind?
     var subnet: Subnet
 
@@ -57,19 +57,19 @@ struct InterfaceAddress {
     private static func kind(of name: String, control: Int32) -> Kind? {
         if name.hasPrefix("utun") { return .vpn }
         if name.hasPrefix("ipsec") { return nil }  // VPN이 없어도 통화용으로 있을 수 있다.
-        if name.hasPrefix("bridge") { return .hotspot }
         // struct ifreq: 이름 16바이트, 이어지는 16바이트의 앞 4바이트로 종류가 돌아온다.
         var request = [UInt8](repeating: 0, count: 32)
         request.replaceSubrange(0..<name.utf8.count, with: name.utf8)
         // SIOCGIFFUNCTIONALTYPE = _IOWR('i', 173, struct ifreq). 계산식 매크로라 Swift에는 보이지 않는다.
         let kind = ioctl(control, 0xc020_69ad, &request) == 0 ? request[16] : 0
         switch kind {
+        case 1: return nil        // IFRTYPE_FUNCTIONAL_LOOPBACK
         case 2: return .wired     // IFRTYPE_FUNCTIONAL_WIRED
         case 3: return .wifi      // IFRTYPE_FUNCTIONAL_WIFI_INFRA
         case 5: return .cellular  // IFRTYPE_FUNCTIONAL_CELLULAR
         default: break
         }
         if name == "en0" { return .wifi }  // iPhone의 Wi-Fi는 언제나 en0이다.
-        return name.hasPrefix("pdp_ip") ? .cellular : nil
+        return name.hasPrefix("pdp_ip") ? .cellular : .other
     }
 }

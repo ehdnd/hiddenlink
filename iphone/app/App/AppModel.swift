@@ -18,7 +18,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// USB나 블루투스로 개인용 핫스팟을 나누는 탭도 받는다.
+    /// 블루투스나 USB로 이어진 탭도 받는다.
     @Published var acceptsTethering: Bool {
         didSet {
             defaults.set(acceptsTethering, forKey: Key.acceptsTethering)

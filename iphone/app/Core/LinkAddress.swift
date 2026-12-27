@@ -13,9 +13,13 @@ struct LinkAddress: Equatable {
 
     /// 이어진 길에 IPv4 주소가 없으면 nil. 여럿이면 앞에 적은 종류의 것을 고르되, DHCP로 받지 못한 주소는 마지막에 쓴다.
     static func current(through kinds: [InterfaceAddress.Kind]) -> LinkAddress? {
-        let links = kinds.flatMap { kind in InterfaceAddress.all().filter { $0.kind == kind } }.map(\.subnet)
-        let own = links.map(\.address).filter { $0.count == 4 }
-        return (own.first { !isSelfAssigned($0) } ?? own.first).map { LinkAddress(ipv4: $0, subnets: links) }
+        let all = InterfaceAddress.all()
+        let subnets = kinds.flatMap { kind in
+            // Wi-Fi가 아니면 스스로 정한 주소는 치지 않는다. 컴퓨터에 USB로 꽂기만 해도 그런 주소가 생긴다.
+            all.filter { $0.kind == kind && (kind == .wifi || !isSelfAssigned($0.subnet.address)) }.map(\.subnet)
+        }
+        let own = subnets.map(\.address).filter { $0.count == 4 }
+        return (own.first { !isSelfAssigned($0) } ?? own.first).map { LinkAddress(ipv4: $0, subnets: subnets) }
     }
 
     private static func isSelfAssigned(_ ipv4: [UInt8]) -> Bool {
@@ -28,7 +32,7 @@ extension Entrance {
     var kinds: [InterfaceAddress.Kind] {
         switch self {
         case .wifi: return [.wifi]
-        case .wifiAndTethering: return [.wifi, .hotspot, .wired]
+        case .wifiAndTethering: return [.wifi, .wired, .other]
         case .anywhere: return [.wifi, .wired]
         }
     }
