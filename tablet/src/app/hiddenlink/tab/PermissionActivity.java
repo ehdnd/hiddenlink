@@ -112,6 +112,8 @@ public final class PermissionActivity extends Activity {
         PermissionService.Stage stage = PermissionService.stage();
         if (stage == PermissionService.Stage.WORKING) {
             advise(stage.title, getString(stage.guide), 0, null);
+        } else if (stage == PermissionService.Stage.WIFI_NEEDED) { // 전에 페어링했으면 Wi-Fi만 있으면 된다.
+            adviseWifi();
         } else if (!developerOptions) {
             advise(R.string.permission_developer_needed,
                     getString(R.string.permission_developer_needed_guide),
@@ -123,8 +125,7 @@ public final class PermissionActivity extends Activity {
                     new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
         } else if (!onWifi) { // Wi-Fi에 붙어 있는 시간을 줄이려고 준비가 다 된 뒤에 시킨다.
-            advise(R.string.permission_wifi_needed, getString(R.string.permission_wifi_needed_guide),
-                    R.string.open_wifi_settings, new Intent(Settings.ACTION_WIFI_SETTINGS));
+            adviseWifi();
         } else {
             String next = getString(stage.guide);
             advise(stage.title, stage.isOver()
@@ -134,8 +135,10 @@ public final class PermissionActivity extends Activity {
     }
 
     private void renderSteps(boolean developerOptions) {
+        boolean wifiIsNext = developerOptions
+                || PermissionService.stage() == PermissionService.Stage.WIFI_NEEDED;
         wifi.show(onWifi ? LinkStatus.Step.DONE
-                        : developerOptions ? LinkStatus.Step.NEEDS_USER : LinkStatus.Step.OFF,
+                        : wifiIsNext ? LinkStatus.Step.NEEDS_USER : LinkStatus.Step.OFF,
                 onWifi ? R.string.permission_wifi_on : R.string.permission_wifi_off, "");
         developer.show(developerOptions ? LinkStatus.Step.DONE : LinkStatus.Step.NEEDS_USER,
                 developerOptions ? R.string.permission_developer_on : R.string.permission_developer_off, "");
@@ -143,6 +146,11 @@ public final class PermissionActivity extends Activity {
         pairing.show(working ? LinkStatus.Step.WORKING
                         : onWifi && developerOptions ? LinkStatus.Step.NEEDS_USER : LinkStatus.Step.OFF,
                 working ? R.string.permission_pairing_on : R.string.permission_pairing_off, "");
+    }
+
+    private void adviseWifi() {
+        advise(R.string.permission_wifi_needed, getString(R.string.permission_wifi_needed_guide),
+                R.string.open_wifi_settings, new Intent(Settings.ACTION_WIFI_SETTINGS));
     }
 
     private void advise(int title, String text, int button, Intent screen) {

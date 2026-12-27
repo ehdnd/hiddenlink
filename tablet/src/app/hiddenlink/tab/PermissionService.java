@@ -159,14 +159,18 @@ public final class PermissionService extends Service {
         }
     }
 
-    /** {@link SystemPermission}이 권한을 빌린 직후에 부른다. PC에서 명령을 실행했으면 이 서비스는 없다. */
-    static void onBorrowed(Context context) {
+    /**
+     * {@link SystemPermission}이 권한을 빌린 직후에 부른다.
+     *
+     * @param byApp 이 서비스가 빌렸는가. false면 사용자가 PC에서 명령을 실행한 것이다.
+     */
+    static void onBorrowed(Context context, boolean byApp) {
         MAIN.post(() -> {
             keepPairing(context);
             context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
-            boolean leftIphone = running != null && leaveIphoneHotspot(context);
+            boolean leftIphone = byApp && leaveIphoneHotspot(context);
             // 설정 앱이나 PC 앞에 있는 사용자를 이 앱으로 데려온다. 셸이 붙인 앱은 뒤에 있어도 화면을 띄울 수 있다.
-            boolean userIsElsewhere = running == null || running.pairing || leftIphone;
+            boolean userIsElsewhere = !byApp || leftIphone || running != null && running.pairing;
             if (running != null) {
                 running.finish(Stage.BORROWED);
             } else {
@@ -190,9 +194,8 @@ public final class PermissionService extends Service {
         WifiManager wifi = context.getSystemService(WifiManager.class);
         boolean left = wifi.removeNetwork(wifi.getConnectionInfo().getNetworkId());
         Log.i(TAG, "아이폰 핫스팟에서 " + (left ? "끊고 지움" : "끊지 못함"));
-        if (left) {
-            Toast.makeText(context, R.string.left_iphone_hotspot, Toast.LENGTH_LONG).show();
-        }
+        Toast.makeText(context, left ? R.string.left_iphone_hotspot : R.string.still_on_iphone_hotspot,
+                Toast.LENGTH_LONG).show();
         return left;
     }
 
@@ -234,6 +237,9 @@ public final class PermissionService extends Service {
             case ACTION_ALONE -> {
                 cleanUp();
                 watchWifi();
+                if (!SystemPermission.isMissing(this)) { // 시작하는 사이에 PC에서 받았다.
+                    finish(Stage.BORROWED);
+                }
             }
             default -> finish(Stage.IDLE);
         }
