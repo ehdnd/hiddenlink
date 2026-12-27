@@ -68,11 +68,23 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         PermissionService.keepPairing(this);
+        PermissionService.turnOffLeftDebugging(this);
         if (!StatusHub.current().running()) { // 연결 중에 앱이 갑자기 죽었으면 경고가 남아 있다.
             getSystemService(NotificationManager.class).cancel(LinkService.OTHER_WIFI_NOTIFICATION_ID);
         }
         StatusHub.setListener(this::render);
         render(StatusHub.current());
+    }
+
+    /** Wi-Fi 설정이나 빠른 설정에서 탭의 Wi-Fi를 끄고 돌아왔으면 켜져 있다는 안내를 거둔다. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        LinkStatus status = StatusHub.current();
+        if (hasFocus && status.otherWifi() == LinkStatus.OtherWifi.LEFT_ON
+                && !TabNetworks.isWifiSwitchOn(this)) {
+            StatusHub.publish(status.withOtherWifi(LinkStatus.OtherWifi.NONE));
+        }
     }
 
     @Override

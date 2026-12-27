@@ -63,6 +63,17 @@ transports() { # VPN에 붙은 네트워크 표시
   adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o -m1 'Transports: [A-Z_|]*VPN[A-Z_|]*'
 }
 warned() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep 'id=4 ' >/dev/null; }
+LEFT_ON='^탭의 Wi-Fi가 켜져 있습니다$'
+ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
+sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
+send_over_ap() { # 숨김 Wi-Fi가 켜져 있는 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
+  local ap before; ap=$(ap_name); before=$(sent "$ap")
+  adb shell su 0 ping -b -I "$ap" -s 1400 -c 500 -i 0.01 "$(adb shell ip -4 -o addr show dev "$ap" | grep -o -E 'brd [0-9.]+' | cut -d' ' -f2)" >/dev/null
+  echo "숨김 Wi-Fi($ap)로 나간 양: $before → $(sent "$ap")"; [ "$(sent "$ap")" -gt $((before + 500000)) ]
+}
+not_recorded() { # WIFI_USED를 적어 둔 뒤로 Wi-Fi 사용량이 늘지 않았는가
+  netstats; echo "기록된 Wi-Fi 사용량: $WIFI_USED → $(used 1)"; [ "$(used 1)" = "$WIFI_USED" ]
+}
 broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거나 앱을 지워도 남는다
   { for kind in crash native_crash anr; do adb shell dumpsys dropbox --print data_app_$kind; done; adb logcat -b crash -d; } |
     grep -A 25 "Process: $PKG"
@@ -162,25 +173,32 @@ check '일반 Wi-Fi 경고가 나오지 않음' not warned
 
 ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이터에는 su가 없다
 if [ "$ROOT" ]; then
-  # 위의 통신은 디버깅 연결로 오갔다. 여기서는 숨김 Wi-Fi가 켜져 있는 인터페이스로 직접 내보내 본다.
-  AP=$(hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1)
-  sent() { adb shell su 0 cat "/sys/class/net/$AP/statistics/tx_bytes" | tr -d '\r'; }
-  SENT=$(sent)
-  adb shell su 0 ping -b -I "$AP" -s 1400 -c 500 -i 0.01 "$(adb shell ip -4 -o addr show dev "$AP" | grep -o -E 'brd [0-9.]+' | cut -d' ' -f2)" | tail -2
-  netstats; echo "숨김 Wi-Fi($AP)로 나간 양: $SENT → $(sent), 기록된 Wi-Fi 사용량: $WIFI_USED → $(used 1)"
-  check '숨김 Wi-Fi로 실제로 내보냄' [ "$(sent)" -gt $((SENT + 500000)) ]
-  check '그래도 Wi-Fi 사용량은 그대로임' [ "$(used 1)" = "$WIFI_USED" ]
+  check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
+  check '그래도 Wi-Fi 사용량은 그대로임' not_recorded
 
   step '엔진이 갑자기 죽었을 때'
   adb shell 'su 0 kill -9 $(pidof libhlengine.so)'
   check 'VPN은 열린 채로 있음' vpn
   check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
   check '다시 연결되었다고 나옴' see '^연결되었습니다$' 10
+
+  step '숨김 Wi-Fi가 갑자기 죽고, 다시 켜기 전에 일반 Wi-Fi가 돌아왔을 때'
+  adb shell "su 0 kill -STOP \$(pidof $PKG); su 0 kill -9 \$(pidof hostapd)" # 앱을 잠깐 세워 둔다
+  check '일반 Wi-Fi가 돌아옴' wait_for 40 on_wifi
+  adb shell "su 0 kill -CONT \$(pidof $PKG)"; check '숨김 Wi-Fi가 다시 켜짐' wait_for 20 hotspot
+  check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+  netstats; WIFI_USED=$(used 1); check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
+  check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
+  step '숨김 Wi-Fi의 주소가 사라졌을 때'
+  adb shell su 0 ip -4 addr flush dev "$(ap_name)"
+  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 4
+  check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 fi
 
 step '연결 끊기'
 tap '^연결 끊기$' 10
 check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+check '탭의 Wi-Fi가 켜져 있어 다시 붙는다고 알려 줌' see "$LEFT_ON" 3; check '화면에 나왔으므로 알림은 없음' not warned
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
 check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
@@ -189,10 +207,24 @@ check '비교: 일반 Wi-Fi로 쓴 양은 기록됨' [ "$(used 1)" != "$WIFI_USE
 
 step '탭의 Wi-Fi를 끈 채로'
 adb shell svc wifi disable; check 'Wi-Fi가 꺼짐' wait_for 10 not on_wifi
-tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
+leave_and_return; check 'Wi-Fi를 끄고 돌아오면 켜져 있다는 안내가 사라짐' eval 'see "^꺼져 있습니다$" 5 && not see "$LEFT_ON" 0'
+netstats; WIFI_USED=$(used 1); adb reverse --remove tcp:7890 # 아이폰이 아직 오지 않은 것
+tap '^연결 시작$' 10; check '숨김 Wi-Fi가 켜짐' wait_for 20 hotspot; sleep 2
+[ -z "$ROOT" ] || check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
+check '아이폰을 기다리는 동안에도 Wi-Fi 사용량은 그대로임' not_recorded
+link_phone; check '연결됨' see '^연결되었습니다$' 40
 check '숨김 Wi-Fi가 켜져 있음' hidden; check '웹 요청' fetch 1.1.1.1 / 301
+check '연결된 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
 tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+check 'Wi-Fi가 꺼져 있으므로 아무 안내도 없음' not see "$LEFT_ON" 0
 adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+
+step '알림에서 연결 끊기'
+tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
+adb shell input keyevent HOME; wait_for 20 not in_front; adb shell cmd statusbar expand-notifications; sleep 2
+$UI expand '^연결되었습니다$'; sleep 1; check '알림의 끊기 버튼' tap '^연결 끊기$' 0
+check '탭의 Wi-Fi가 켜져 있다고 알림' wait_for 10 warned; sleep 1; shot left-on
+adb shell cmd statusbar collapse; open_app; check '앱을 열면 화면에 나옴' see "$LEFT_ON" 5; check '알림은 사라짐' not warned
 
 if [ "$ROOT" ]; then
   step '다른 핫스팟을 쓰고, 탭이 일반 Wi-Fi에도 붙어 있을 때'
@@ -230,6 +262,18 @@ if [ "$SDK" -ge 36 ]; then
   check '여전히 숨김' hidden
 
   check '권한을 받은 Wi-Fi는 그대로 저장되어 있음' saved_wifi
+
+  step '권한을 받는 도중에 앱이 강제로 끝났을 때'
+  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+  adb shell am force-stop $PKG; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+  open_app; adb shell "for _ in \$(seq 200); do [ \$(settings get global adb_wifi_enabled) = 1 ] && break; done; am force-stop $PKG"
+  check '앱이 켠 무선 디버깅이 켜진 채 남음' eval 'not borrowed && not debugging_off'
+  open_app; check '앱을 다시 열면 권한을 혼자 빌림' wait_for 60 borrowed
+  check '남아 있던 무선 디버깅까지 끔' wait_for 10 debugging_off
+  adb shell am force-stop $PKG; adb shell settings put global adb_wifi_enabled 1; sleep 3 # 사용자가 켠 것
+  open_app; check '권한을 혼자 다시 빌림' wait_for 60 borrowed; sleep 3
+  check '사용자가 켠 무선 디버깅은 그대로 둠' not debugging_off; adb shell settings put global adb_wifi_enabled 0
+  tap '^연결 시작$' 10; check '다시 연결됨' see '^연결되었습니다$' 40
 
   if [ "$ROOT" ]; then
     step '아이폰 핫스팟에 붙어서 권한 받기'

@@ -120,11 +120,15 @@ public final class LinkService extends VpnService {
 
     /** LINK 스레드에서 부른다. 사용자가 끊었으면 problem은 null이다. */
     void stopBecause(Problem problem) {
+        LinkStatus stopped = LinkStatus.stoppedBy(problem);
         if (session != null) {
+            if (session.wasUsed() && TabNetworks.isWifiSwitchOn(this)) {
+                stopped = stopped.withOtherWifi(LinkStatus.OtherWifi.LEFT_ON);
+            }
             session.close();
             session = null;
         }
-        publish(LinkStatus.stoppedBy(problem));
+        publish(stopped);
         int startId = lastStartId;
         main.post(() -> {
             // 그사이 새 시작 명령이 들어왔으면 서비스를 끝내지 않는다.
@@ -143,23 +147,33 @@ public final class LinkService extends VpnService {
             if (status.headline() != before.headline() && status.running()) {
                 notifications.notify(NOTIFICATION_ID, notification(status));
             }
-            if (status.otherWifi() && !before.otherWifi()) {
-                notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification());
-            } else if (!status.otherWifi() && before.otherWifi()) {
-                notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
+            if (status.otherWifi() != before.otherWifi()) {
+                showOtherWifi(notifications, status);
             }
         });
     }
 
-    private Notification otherWifiNotification() {
-        String guide = getString(R.string.other_wifi_guide);
-        return new Notification.Builder(this, CHANNEL_OTHER_WIFI)
+    private void showOtherWifi(NotificationManager notifications, LinkStatus status) {
+        Advice advice = Advice.of(status.otherWifi());
+        // 연결이 끝났다는 안내는 앱의 화면이 열려 있으면 거기 나온 것으로 됐다.
+        if (advice == null || !status.running() && StatusHub.isWatched()) {
+            notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
+        } else {
+            notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification(advice, status.running()));
+        }
+    }
+
+    /** 연결 중에는 소리를 내며 알리고, 끝난 뒤의 안내는 조용히 띄운다. */
+    private Notification otherWifiNotification(Advice advice, boolean running) {
+        String guide = getString(advice.guide());
+        return new Notification.Builder(this, running ? CHANNEL_OTHER_WIFI : CHANNEL)
                 .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(getString(R.string.other_wifi))
+                .setContentTitle(getString(advice.title()))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
                 .setContentIntent(PendingIntent.getActivity(this, 1,
                         new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(!running)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .build();
     }

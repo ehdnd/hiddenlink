@@ -18,6 +18,8 @@ final class MainPage {
     private final TextView guide;
     private final Button action;
     private final View otherWifi;
+    private final TextView otherWifiTitle;
+    private final TextView otherWifiGuide;
     private final Button startStop;
     private final StepCard wifi;
     private final StepCard phone;
@@ -33,6 +35,7 @@ final class MainPage {
     private final TextView manualIpAddress;
     private final TextView manualIpMask;
     private Advice shownAdvice;
+    private Advice shownOtherWifi;
     private String shownQr;
 
     MainPage(View root, Runnable onStartStop, Consumer<Advice.Action> onAction) {
@@ -42,6 +45,8 @@ final class MainPage {
         guide = root.findViewById(R.id.guide);
         action = root.findViewById(R.id.advice_action);
         otherWifi = root.findViewById(R.id.other_wifi);
+        otherWifiTitle = root.findViewById(R.id.other_wifi_title);
+        otherWifiGuide = root.findViewById(R.id.other_wifi_guide);
         root.findViewById(R.id.open_wifi_settings).setOnClickListener(v ->
                 onAction.accept(Advice.Action.OPEN_WIFI_SETTINGS));
         startStop = root.findViewById(R.id.start_stop);
@@ -65,7 +70,7 @@ final class MainPage {
 
     void render(LinkStatus status, LinkSettings settings) {
         renderAdvice(Advice.of(status), status.running());
-        otherWifi.setVisibility(status.otherWifi() ? View.VISIBLE : View.GONE);
+        renderOtherWifi(Advice.of(status.otherWifi()));
         wifi.show(status.wifiStep(), wifiText(status), wifiDetail(status, settings));
         phone.show(status.phoneStep(), phoneText(status), status.phone().address());
         internet.show(status.internetStep(), internetText(status), internetDetail(status));
@@ -104,6 +109,15 @@ final class MainPage {
             action.setText(label);
             action.setOnClickListener(v -> onAction.accept(advice.action()));
         }
+    }
+
+    private void renderOtherWifi(Advice advice) {
+        otherWifi.setVisibility(advice == null ? View.GONE : View.VISIBLE);
+        if (advice != null && !advice.equals(shownOtherWifi)) {
+            otherWifiTitle.setText(advice.title());
+            otherWifiGuide.setText(advice.guide());
+        }
+        shownOtherWifi = advice;
     }
 
     private static int wifiText(LinkStatus status) {

@@ -6,11 +6,11 @@ import java.util.List;
  * 화면과 알림이 보는 전체 상태. 바뀔 때마다 새 객체를 만든다.
  *
  * @param nets      탭이 만든 Wi-Fi. 비어 있으면 아직 켜지지 않은 것이다.
- * @param otherWifi 탭이 일반 Wi-Fi에도 붙어 있는가. 그러면 접속 시간과 시스템 통신이 탭의 Wi-Fi 사용량에 남는다.
+ * @param otherWifi 사용자에게 알릴, 탭의 일반 Wi-Fi. 붙어 있는 동안의 접속 시간과 통신이 탭의 Wi-Fi 사용량에 남는다.
  * @param vpn       탭의 모든 앱이 이 연결로 나가고 있는가
  * @param problem   연결이 멈춘 이유. 사용자가 멈췄거나 잘 돌고 있으면 null.
  */
-record LinkStatus(Wifi wifi, List<Net> nets, boolean otherWifi, PhoneState phone, boolean vpn,
+record LinkStatus(Wifi wifi, List<Net> nets, OtherWifi otherWifi, PhoneState phone, boolean vpn,
                   SpeedMeter.Speed speed, Problem problem) {
 
     enum Wifi {
@@ -19,6 +19,14 @@ record LinkStatus(Wifi wifi, List<Net> nets, boolean otherWifi, PhoneState phone
         HIDDEN,
         /** 탭 설정이나 다른 앱에서 켠 핫스팟을 쓴다. */
         EXTERNAL
+    }
+
+    enum OtherWifi {
+        NONE,
+        /** 연결 중인데 일반 Wi-Fi에도 붙어 있다. */
+        CONNECTED,
+        /** 연결이 끝났는데 탭의 Wi-Fi가 켜져 있다. 숨김 Wi-Fi가 꺼지면 저장해 둔 Wi-Fi에 저절로 다시 붙는다. */
+        LEFT_ON
     }
 
     /** 전체 상태를 한마디로 줄인 것. */
@@ -33,7 +41,7 @@ record LinkStatus(Wifi wifi, List<Net> nets, boolean otherWifi, PhoneState phone
     static final LinkStatus STOPPED = stoppedBy(null);
 
     static LinkStatus stoppedBy(Problem problem) {
-        return new LinkStatus(Wifi.OFF, List.of(), false, PhoneState.IDLE, false,
+        return new LinkStatus(Wifi.OFF, List.of(), OtherWifi.NONE, PhoneState.IDLE, false,
                 SpeedMeter.Speed.ZERO, problem);
     }
 
@@ -45,7 +53,7 @@ record LinkStatus(Wifi wifi, List<Net> nets, boolean otherWifi, PhoneState phone
         return new LinkStatus(wifi, newNets, otherWifi, phone, vpn, speed, problem);
     }
 
-    LinkStatus withOtherWifi(boolean newOtherWifi) {
+    LinkStatus withOtherWifi(OtherWifi newOtherWifi) {
         return new LinkStatus(wifi, nets, newOtherWifi, phone, vpn, speed, problem);
     }
 

@@ -1,10 +1,12 @@
 package app.hiddenlink.tab;
 
+import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.provider.Settings;
 import android.util.Log;
 
 import java.net.Inet4Address;
@@ -65,6 +67,14 @@ final class TabNetworks {
     /** 탭이 공유기 같은 일반 Wi-Fi에도 붙어 있는가. */
     static boolean onOtherWifi(ConnectivityManager connectivity) {
         return !otherWifis(connectivity).isEmpty();
+    }
+
+    /**
+     * 탭의 Wi-Fi 스위치가 켜져 있는가. 숨김 Wi-Fi가 일반 Wi-Fi의 자리를 쓰는 동안 WifiManager는 꺼졌다고 답하므로 설정을 읽는다.
+     */
+    static boolean isWifiSwitchOn(Context context) {
+        int state = Settings.Global.getInt(context.getContentResolver(), Settings.Global.WIFI_ON, 0);
+        return state == 1 || state == 2; // 2는 비행기 모드에서 켠 것이다.
     }
 
     /** 탭이 붙어 있는 일반 Wi-Fi가 아이폰의 개인용 핫스팟 하나뿐인가. */

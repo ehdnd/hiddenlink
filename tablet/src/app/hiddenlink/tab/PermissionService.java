@@ -9,6 +9,7 @@ import android.app.RemoteInput;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
@@ -81,6 +82,8 @@ public final class PermissionService extends Service {
     // Settings.Global에 있는 숨은 이름
     private static final String WIRELESS_DEBUGGING = "adb_wifi_enabled";
     private static final String PAIRING_LIFETIME = "adb_allowed_connection_time";
+    /** 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다. 도중에 앱이 강제로 끝나도 남도록 저장해 둔다. */
+    private static final String TURNED_ON = "turned_on_wireless_debugging";
     /** 이 네트워크에서 무선 디버깅을 허용할지 시스템이 사용자에게 물을 수 있으므로 넉넉히 기다린다. */
     private static final long CONNECT_TIMEOUT_MS = 60_000;
     /** 탭을 다시 켠 뒤처럼 이 앱의 화면을 보고 있지 않으면 그 물음에 늦게 답할 수 있다. */
@@ -101,7 +104,6 @@ public final class PermissionService extends Service {
     private final Runnable deadline = () -> finish(Stage.FAILED);
     private boolean pairing; // 사용자가 설정 앱에서 페어링하고 있다. 아니면 혼자서 빌리는 중이다.
     private WifiWatch wifiWatch;
-    private boolean turnedOn; // 무선 디버깅을 이 서비스가 켰으므로 끝나면 끈다
     private int lastStartId; // 마지막으로 받은 명령. 아직 하나도 받지 못했으면 0이다
 
     static Stage stage() {
@@ -158,6 +160,25 @@ public final class PermissionService extends Service {
         if (canBorrowAlone(context)) {
             Settings.Global.putLong(context.getContentResolver(), PAIRING_LIFETIME, 0);
         }
+    }
+
+    /** 권한을 받는 도중에 앱이 강제로 끝나서, 이 앱이 켠 무선 디버깅이 켜진 채 남아 있으면 끈다. */
+    static void turnOffLeftDebugging(Context context) {
+        if (running == null) { // 아니면 지금 쓰고 있고, 다 쓰면 스스로 끈다.
+            turnOffOwnDebugging(context);
+        }
+    }
+
+    private static void turnOffOwnDebugging(Context context) {
+        SharedPreferences memory = memory(context);
+        if (memory.getBoolean(TURNED_ON, false) && canBorrowAlone(context)) {
+            Settings.Global.putInt(context.getContentResolver(), WIRELESS_DEBUGGING, 0);
+            memory.edit().remove(TURNED_ON).apply();
+        }
+    }
+
+    private static SharedPreferences memory(Context context) {
+        return context.getSharedPreferences("permission", MODE_PRIVATE);
     }
 
     /**
@@ -311,8 +332,8 @@ public final class PermissionService extends Service {
     private void turnOnWirelessDebugging() {
         keepPairing(this); // 켤 때 오래된 페어링이 지워진다.
         if (Settings.Global.getInt(getContentResolver(), WIRELESS_DEBUGGING, 0) == 0) {
+            memory(this).edit().putBoolean(TURNED_ON, true).commit(); // 켜기 전에 적어야 빠뜨리는 순간이 없다.
             Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 1);
-            turnedOn = true;
         }
         connect();
     }
@@ -395,10 +416,7 @@ public final class PermissionService extends Service {
             wifiWatch.close();
             wifiWatch = null;
         }
-        if (turnedOn) {
-            Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 0);
-            turnedOn = false;
-        }
+        turnOffOwnDebugging(this);
     }
 
     // 알림

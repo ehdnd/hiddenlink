@@ -23,12 +23,15 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final String TAG = "HiddenLink";
     private static final int MTU = 8500;
     private static final String VPN_ADDRESS = "172.19.0.1";
+    private static final String EMPTY_VPN_ADDRESS = "192.0.2.1"; // 문서에만 쓰는 주소라 어디에도 없다
     private static final long VPN_REGISTRATION_MS = 200;
     private static final long POLL_MS = 2_000;
     private static final long POLL_WITHOUT_WIFI_MS = 500;
+    private static final int POLLS_WITHOUT_ADDRESS = 10; // 5초
     private static final long CODE_CHECK_MS = 6_000;
 
     private final LinkService service;
+    private final WifiManager wifi;
     private final ConnectivityManager connectivity;
     private final Handler link;
     private final RestartBudget wifiRestarts = new RestartBudget();
@@ -37,7 +40,10 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private LinkStatus status = LinkStatus.STOPPED;
 
     private HiddenAp ap; // 다른 핫스팟을 쓰면 null
+    /** 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN. {@link #clearWifiLabel} 참고. */
+    private ParcelFileDescriptor emptyVpn;
     private boolean searching; // Wi-Fi가 처음으로 켜진 뒤부터 true
+    private int pollsWithoutAddress;
     private Engine engine; // 다시 실행하기를 기다리는 동안에는 null
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
     private SpeedMeter speedMeter;
@@ -49,6 +55,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     LinkSession(LinkService service, Handler link, LinkSettings settings) {
         this.service = service;
+        this.wifi = service.getSystemService(WifiManager.class);
         this.connectivity = service.getSystemService(ConnectivityManager.class);
         this.link = link;
         this.settings = settings;
@@ -75,13 +82,17 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (ap != null) {
             ap.close();
         }
+        closeVpn(emptyVpn);
         if (engine != null) {
             engine.stop();
             engine = null;
         }
-        if (tun != null) {
-            closeTun(); // 엔진까지 끝나면 VPN이 닫힌다.
-        }
+        closeVpn(tun); // 엔진까지 끝나면 VPN이 닫힌다.
+    }
+
+    /** 켜지 못하고 끝난 것이 아니라 한 번이라도 아이폰을 찾기 시작했는가. */
+    boolean wasUsed() {
+        return searching;
     }
 
     boolean usesSameWifi(LinkSettings other) {
@@ -109,12 +120,18 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     private void startWifi() {
         show(status.withWifi(LinkStatus.Wifi.STARTING));
-        ap = new HiddenAp(service.getSystemService(WifiManager.class), link, settings, this);
+        if (sharesInterface() && tun == null && emptyVpn == null) {
+            openEmptyVpn();
+        }
+        ap = new HiddenAp(wifi, link, settings, this);
         ap.start();
     }
 
     @Override
     public void onWifiStarted() {
+        if (sharesInterface()) {
+            clearWifiLabel();
+        }
         show(status.withWifi(LinkStatus.Wifi.HIDDEN));
         if (!searching) {
             startSearching();
@@ -146,6 +163,41 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         later(this::startWifi, delay);
     }
 
+    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. */
+    private boolean sharesInterface() {
+        return !wifi.isStaApConcurrencySupported();
+    }
+
+    /**
+     * 시스템이 어느 인터페이스가 일반 Wi-Fi인지 다시 적게 한다. 사용량을 세는 쪽은 네트워크가 새로 생기거나 바뀔 때에만 이것을 다시
+     * 적는다. 그래서 일반 Wi-Fi가 쓰던 인터페이스에 숨김 Wi-Fi가 켜지면, 그리로 오가는 양이 전에 붙었던 Wi-Fi의 사용량에 들어간다.
+     * VPN이 닫히거나 그 바깥 네트워크가 바뀌면 다시 적는다.
+     */
+    private void clearWifiLabel() {
+        if (emptyVpn != null) {
+            closeVpn(emptyVpn);
+            emptyVpn = null;
+        } else if (tun != null) {
+            service.setUnderlyingNetworks(new Network[0]);
+            declaredVpn = null;
+            declareVpn();
+        }
+    }
+
+    /** 켜기 전에 열면 그때 한 번, 켠 뒤에 닫으면 또 한 번 다시 적는다. 이 앱에만 걸리고 아무것도 지나가지 않는다. */
+    private void openEmptyVpn() {
+        try {
+            emptyVpn = service.new Builder()
+                    .setSession(service.getString(R.string.app_name))
+                    .addAddress(EMPTY_VPN_ADDRESS, 32)
+                    .addAllowedApplication(service.getPackageName())
+                    .setUnderlyingNetworks(new Network[0])
+                    .establish();
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            Log.w(TAG, "빈 VPN을 열지 못함", e); // 사용량이 조금 남을 뿐 연결에는 지장이 없다.
+        }
+    }
+
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
     private void pollNetworks() {
         try {
@@ -159,12 +211,27 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         } catch (SocketException e) {
             Log.w(TAG, "네트워크 인터페이스를 읽지 못함", e);
         }
-        show(status.withOtherWifi(TabNetworks.onOtherWifi(connectivity)));
+        show(status.withOtherWifi(TabNetworks.onOtherWifi(connectivity)
+                ? LinkStatus.OtherWifi.CONNECTED : LinkStatus.OtherWifi.NONE));
         if (status.vpn()) {
             declareVpn();
         }
         showSpeed();
         later(this::pollNetworks, status.nets().isEmpty() ? POLL_WITHOUT_WIFI_MS : POLL_MS);
+        restartWifiWithoutAddress(); // 다시 켜기를 포기하면 세션이 닫히므로 맨 끝에 둔다.
+    }
+
+    /**
+     * 켜졌다는 숨김 Wi-Fi에 주소가 없으면 다시 켠다. 일반 Wi-Fi가 쓰던 인터페이스를 숨김 Wi-Fi가 넘겨받을 때, 시스템이 일반
+     * Wi-Fi의 주소를 뒤늦게 지우면서 방금 붙인 주소까지 지우는 일이 있다. 그러면 아이폰이 붙지 못한다.
+     */
+    private void restartWifiWithoutAddress() {
+        if (status.wifi() != LinkStatus.Wifi.HIDDEN || !status.nets().isEmpty()) {
+            pollsWithoutAddress = 0;
+        } else if (++pollsWithoutAddress == POLLS_WITHOUT_ADDRESS) {
+            Log.w(TAG, "숨김 Wi-Fi에 주소가 없어 다시 켬");
+            restartWifi(Problem.WIFI_START_FAILED);
+        }
     }
 
     // 엔진
@@ -267,11 +334,13 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         show(status.withVpn(true));
     }
 
-    private void closeTun() {
+    private static void closeVpn(ParcelFileDescriptor vpn) {
         try {
-            tun.close();
+            if (vpn != null) {
+                vpn.close();
+            }
         } catch (IOException e) {
-            Log.w(TAG, "tun을 닫지 못함", e);
+            Log.w(TAG, "VPN을 닫지 못함", e);
         }
     }
 
