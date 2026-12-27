@@ -140,6 +140,15 @@ check '일반 Wi-Fi 경고가 나오지 않음' not warned
 
 ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이터에는 su가 없다
 if [ "$ROOT" ]; then
+  # 위의 통신은 디버깅 연결로 오갔다. 여기서는 숨김 Wi-Fi가 켜져 있는 인터페이스로 직접 내보내 본다.
+  AP=$(hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1)
+  sent() { adb shell su 0 cat "/sys/class/net/$AP/statistics/tx_bytes" | tr -d '\r'; }
+  SENT=$(sent)
+  adb shell su 0 ping -b -I "$AP" -s 1400 -c 500 -i 0.01 "$(adb shell ip -4 -o addr show dev "$AP" | grep -o -E 'brd [0-9.]+' | cut -d' ' -f2)" | tail -2
+  netstats; echo "숨김 Wi-Fi($AP)로 나간 양: $SENT → $(sent), 기록된 Wi-Fi 사용량: $WIFI_USED → $(used 1)"
+  check '숨김 Wi-Fi로 실제로 내보냄' [ "$(sent)" -gt $((SENT + 500000)) ]
+  check '그래도 Wi-Fi 사용량은 그대로임' [ "$(used 1)" = "$WIFI_USED" ]
+
   step '엔진이 갑자기 죽었을 때'
   adb shell 'su 0 kill -9 $(pidof libhlengine.so)'
   check 'VPN은 열린 채로 있음' vpn
@@ -153,6 +162,8 @@ check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
 check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
+netstats; WIFI_USED=$(used 1); check '웹 요청' fetch 1.1.1.1 / 301; netstats
+check '비교: 일반 Wi-Fi로 쓴 양은 기록됨' [ "$(used 1)" != "$WIFI_USED" ]
 
 step '탭의 Wi-Fi를 끈 채로'
 adb shell svc wifi disable; check 'Wi-Fi가 꺼짐' wait_for 10 not on_wifi
