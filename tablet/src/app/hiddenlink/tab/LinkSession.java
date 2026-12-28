@@ -231,7 +231,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private void startAirLink() {
         // 이어져서 놓는 순간에 꺼지면 앱이 죽은 것처럼 보인다. 그때부터 탭에 정해 둔 시간만큼은 더 켜져 있게 한다.
         screen = service.getSystemService(PowerManager.class).newWakeLock(
-                PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE, "hiddenlink:air");
+                PowerManager.SCREEN_DIM_WAKE_LOCK, "hiddenlink:air");
         screen.setReferenceCounted(false);
         keepScreenOn();
         showAirLink();
