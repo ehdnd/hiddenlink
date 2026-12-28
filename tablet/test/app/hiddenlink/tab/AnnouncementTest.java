@@ -2,6 +2,7 @@ package app.hiddenlink.tab;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -75,6 +76,27 @@ public class AnnouncementTest {
     @Test
     public void saysWhereTheEngineWaits() {
         assertEquals(answers(120), read(TAB.hello()));
+    }
+
+    @Test
+    public void asksForThePhone() {
+        ByteBuffer in = ByteBuffer.wrap(Announcement.question());
+        assertEquals("질문 하나", 1L << 16, in.getLong());
+        assertEquals("답은 없음", 0, in.getInt());
+        assertEquals("_hiddenlink._tcp.local.", readName(in));
+        assertEquals("PTR, 모두에게 답할 것", 12 << 16 | 1, in.getInt());
+        assertFalse(in.hasRemaining());
+    }
+
+    @Test
+    public void knowsThePhoneByItsAnswer() {
+        byte[] answer = Announcement.question();
+        assertFalse("탭이 물은 것", Announcement.isAnswer(answer, answer.length));
+        answer[2] = (byte) 0x84;
+        assertTrue(Announcement.isAnswer(answer, answer.length));
+        assertFalse("잘린 것", Announcement.isAnswer(answer, 20));
+        assertFalse("빈 것", Announcement.isAnswer(new byte[0], 0));
+        assertFalse("탭이 알린 것", Announcement.isAnswer(TAB.hello(), TAB.hello().length));
     }
 
     @Test

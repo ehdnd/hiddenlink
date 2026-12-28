@@ -8,6 +8,9 @@ struct ContentView: View {
     @State private var isConfirmingNewCode = false
     @State private var isConfirmingUnpairing = false
     @State private var hasCopiedLog = false
+    @State private var isScanning = false
+    /// QR 코드를 찍는 화면을 닫고 나서 열 링크.
+    @State private var link: URL?
 
     var body: some View {
         NavigationStack {
@@ -31,7 +34,17 @@ struct ContentView: View {
             .navigationTitle("히든링크")
         }
         .onAppear { model.restore() }
-        .onOpenURL { model.open($0) }
+        .onOpenURL { url in
+            guard isScanning else { return model.open(url) }
+            link = url
+            isScanning = false
+        }
+        .sheet(isPresented: $isScanning, onDismiss: {
+            if let link { model.open(link) }
+            link = nil
+        }) {
+            QrScanner { model.pair(with: $0) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             model.lookForTabletAgain()
         }
@@ -151,6 +164,9 @@ struct ContentView: View {
                 LabeledContent("상태", value: model.status.airDropText)
                 Button("에어드롭 창 열기") { model.openAirDropWindow() }
             }
+            if model.tablet == nil || model.status.airDrop == .refused {
+                Button("QR 코드 찍기") { isScanning = true }
+            }
             if model.tablet != nil {
                 Button("짝 지우기", role: .destructive) { isConfirmingUnpairing = true }
                     .confirmationDialog("탭과 맺은 짝을 지울까요?", isPresented: $isConfirmingUnpairing, titleVisibility: .visible) {
@@ -175,7 +191,7 @@ struct ContentView: View {
 
     private var airDropAdvice: String {
         if model.tablet == nil {
-            return "Wi-Fi 목록에 나오지 않는 무선으로 탭과 잇는 시험 기능입니다. 탭 앱에서 ‘에어드롭 통로 (시험)’을 고르고, 거기 나온 QR 코드를 iPhone 카메라로 찍어 짝을 지어 주세요."
+            return "Wi-Fi 목록에 나오지 않는 무선으로 탭과 잇는 시험 기능입니다. 탭 앱에서 ‘에어드롭 통로 (시험)’을 고르고, 거기 나온 QR 코드를 ‘QR 코드 찍기’로 찍어 짝을 지어 주세요. iPhone의 카메라 앱으로 찍어도 됩니다."
         }
         if !model.isOn || !model.usesAirDrop {
             return "‘탭에 인터넷 나눠 주기’와 ‘에어드롭 통로로 연결’을 모두 켜면 ‘에어드롭 창 열기’가 나옵니다."

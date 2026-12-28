@@ -86,6 +86,11 @@ broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
 open_air_link() { adb shell 'su 0 ip link add mosey0 type dummy; su 0 ip link set mosey0 mtu 1450 multicast on up'; } # 에어드롭 통로 자리
 close_air_link() { adb shell su 0 ip link del mosey0; }
+answer_as_phone() { # 아이폰 앱이 통로에서 하는 mDNS 답
+  printf '\0\0\204\0\0\0\0\1\0\0\0\0\13_hiddenlink\4_tcp\5local\0\0\14\0\1' >"$SHOTS/answer"
+  adb push "$SHOTS/answer" /data/local/tmp/answer >/dev/null; rm "$SHOTS/answer"
+  adb shell "su 0 sh -c 'nc -u -w 1 ff02::fb%mosey0 5353 </data/local/tmp/answer; rm /data/local/tmp/answer'"
+}
 app_file() { adb shell su 0 cat "/data/data/$PKG/$1"; }
 air_code() { app_file shared_prefs/settings.xml | sed -n 's/.*name="air_code">\([^<]*\)<.*/\1/p'; }
 start_air_phone() { # <QR 코드의 값> [열어 둘 연결 수]. 탭이 마지막으로 알린 포트로 접속한다
@@ -288,6 +293,7 @@ if [ "$ROOT" ]; then
   open_air_link; check '통로가 열린 것을 알아봄' see '^아이폰을 기다리는 중입니다$' 10; shot air-open
   sleep 2; SENT=$(sent mosey0); sleep 4; echo "통로로 나간 양: $SENT → $(sent mosey0)"
   check '통로에 탭을 계속 알림' [ "$(sent mosey0)" -gt $((SENT + 1000)) ]
+  answer_as_phone
   OLD_CODE=$(air_code); start_air_phone "$OLD_CODE"
   check '연결됨' see '^연결되었습니다$' 40; shot air-connected
   check 'VPN이 열림' vpn
@@ -333,7 +339,7 @@ if [ "$ROOT" ]; then
   kill $AIR_PID; close_air_link; adb forward --remove tcp:7891
   app_file files/trial.txt >"$SHOTS/trial.txt"; cat "$SHOTS/trial.txt"
   for line in '시작\. 히든링크 1\.' '통로가 생김: mosey0, MTU 1450' '탭을 알리기 시작함: 포트 [0-9]+$' '엔진 상태: UP' 'VPN 열림' 'VPN 닫힘' \
-    '통로가 사라짐: [0-9]+초' '탭의 공유 창을 엶' '아이폰을 만나 탭의 공유 창을 닫으려 함' '탭 화면 꺼짐' '탭 화면 켜짐' \
+    '아이폰 앱의 답이 들림' '통로가 사라짐: [0-9]+초' '탭의 공유 창을 엶' '아이폰을 만나 탭의 공유 창을 닫으려 함' '탭 화면 꺼짐' '탭 화면 켜짐' \
     '엔진: connections from the phone' '1분 동안 받음 [0-9.]+ MB' '적힌 양 [0-9.]+ MB' '배터리 [0-9]+%' '■ 끝$'; do
     check "시험 기록에 있음: $line" grep -q -E "$line" "$SHOTS/trial.txt"
   done

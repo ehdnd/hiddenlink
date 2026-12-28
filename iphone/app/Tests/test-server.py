@@ -1134,6 +1134,14 @@ def test_the_tablet_needs_no_code():
     picture("connected")
 
 
+def test_the_phone_answers_when_asked():
+    """The tablet asks for the phone to know whether they hear each other."""
+    try:
+        subprocess.run(["dns-sd", "-B", "_hiddenlink._tcp", "local"], capture_output=True, timeout=3)
+    except subprocess.TimeoutExpired as expired:
+        assert b"HiddenLink" in (expired.output or b""), expired.output
+
+
 def test_without_a_name_the_address_is_enough():
     tablet.hide()
     time.sleep(3)
@@ -1189,7 +1197,8 @@ SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 CABLE = [test_cable_connections_do_not_depend_on_the_address]
-AIRDROP_BEFORE = [test_only_the_paired_tablet_is_ours, test_there_are_always_spares, test_the_tablet_needs_no_code]
+AIRDROP_BEFORE = [test_only_the_paired_tablet_is_ours, test_there_are_always_spares, test_the_tablet_needs_no_code,
+                  test_the_phone_answers_when_asked]
 AIRDROP_AFTER = [test_without_a_name_the_address_is_enough, test_a_suspended_phone_starts_over,
                  test_the_tablet_comes_back_somewhere_else, test_a_tablet_that_hangs_up_is_left_alone]
 # TLS cannot carry the end of only one direction, therefore the tablet asks for frames there. And it needs no password.
