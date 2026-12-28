@@ -21,6 +21,18 @@ grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|av
 # 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다.
 python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log"; TETHERING=$?
+# 케이블로 들어왔던 탭이 핫스팟으로 옮겨 왔으면, 핫스팟이 사라졌을 때 탭도 없는 것이다.
+enter() { curl -sS -m 20 --retry 5 --retry-all-errors -o /dev/null --socks5-hostname "tab:123456@$1:7894" https://www.apple.com/library/test/success.html; }
+now() { tail -n 1 "$LOGS/tethering.log" | grep "$1"; }
+sudo ifconfig bridge100 create && sudo ifconfig bridge100 inet 172.20.10.1 netmask 255.255.255.240 up
+enter 127.0.0.1 && enter 172.20.10.1 && sleep 1.5 && now 'tablet=connected cable=false'; MOVED=$?
+sudo ifconfig bridge100 destroy; sleep 2.5
+[ $MOVED = 0 ] && now 'address=none .*tablet=absent'; GONE=$?
+# 에어드롭 통로. 시험 프로그램이 탭이 되어 이름을 알리면 서버가 찾아서 접속해 온다.
+python3 Tests/test-server.py --code 123456 --phone "build/hiddenlink-cli --port 7896 --code 123456 --egress any --tablet {tablet}"; AIRDROP=$?
+# 탭 앱에 들어 있는 엔진이 그 연결들을 쓴다.
+CLI=$PWD/build/hiddenlink-cli
+(cd ../../engine && HL_PHONE="$CLI --port 7897 --code 123456 --egress any --tablet {tablet}" go test -race -run TestRealPhone -v ./internal/inbound); ENGINE=$?
 # 다른 프로그램이 쓰고 있으면 못 연다고 알리고, 비면 저절로 연다.
 python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); print("ready", flush=True); time.sleep(60)' >"$LOGS/port.log" & HOLDER=$!
 for _ in {1..100}; do [ -s "$LOGS/port.log" ] && break; sleep 0.1; done
@@ -33,5 +45,5 @@ grep -q '^not listening: failed' "$LOGS/busy.log" &&
 build/hiddenlink-cli --check --cellular en0 | tee "$LOGS/check.log"
 grep -q '^\[en0\] DNS 1.1.1.1: 됨' "$LOGS/check.log" && grep -q '^\[en0\] UDP 소켓: 됨' "$LOGS/check.log" && grep -q '^\[시스템\] DNS 1.1.1.1: 안 됨' "$LOGS/check.log"; CHECK=$?
 tail -n 3 "$LOGS"/*.log
-echo "끝: $CELLULAR $GUESSING $ANY $DETOUR $TETHERING $BUSY $CHECK"
-exit $((CELLULAR + GUESSING + ANY + DETOUR + TETHERING + BUSY + CHECK))
+echo "끝: $CELLULAR $GUESSING $ANY $DETOUR $TETHERING $GONE $AIRDROP $ENGINE $BUSY $CHECK"
+exit $((CELLULAR + GUESSING + ANY + DETOUR + TETHERING + GONE + AIRDROP + ENGINE + BUSY + CHECK))

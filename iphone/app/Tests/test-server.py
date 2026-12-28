@@ -3,18 +3,26 @@
 
 The targets are small servers in this process. They listen on the machine's own
 network address, because the server must refuse loopback destinations.
+
+With --phone this script is the tablet on the link of AirDrop. There the server
+finds the tablet by its name and makes the connections, and the tablet uses them.
 """
 import argparse
+import base64
 import collections
 import hashlib
 import ipaddress
 import os
 import queue
 import random
+import select
+import shlex
 import socket
+import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -70,6 +78,197 @@ def udp_target():
     return server.getsockname()[1]
 
 
+# The tablet on the link of AirDrop
+
+def new_key(folder):
+    """A certificate with a new key, and what the phone knows about it."""
+    key, certificate = os.path.join(folder, "key.pem"), os.path.join(folder, "certificate.pem")
+
+    def openssl(*arguments):
+        return subprocess.run(["openssl", *arguments], check=True, capture_output=True).stdout
+
+    openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key)
+    openssl("req", "-new", "-x509", "-key", key, "-subj", "/CN=tablet", "-days", "2", "-out", certificate)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.num_tickets = 0
+    context.load_cert_chain(certificate, key)
+    point = openssl("ec", "-in", key, "-pubout", "-outform", "DER")[-65:]
+    return context, hashlib.sha256(point).digest()
+
+
+class Secured:
+    """TLS on a connection that one thread can read while another one writes. That is too much for ssl.SSLSocket."""
+
+    def __init__(self, connection, context):
+        self.connection = connection
+        self.incoming, self.outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.tls = context.wrap_bio(self.incoming, self.outgoing, server_side=True)
+        self.lock = threading.Lock()
+        while not self.is_ready():
+            self.wait_for_more()
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def is_ready(self):
+        try:
+            self.tls.do_handshake()
+            return True
+        except ssl.SSLWantReadError:
+            return False
+        finally:
+            self.connection.sendall(self.outgoing.read())
+
+    def wait_for_more(self):
+        data = self.connection.recv(65536)
+        with self.lock:
+            if data:
+                self.incoming.write(data)
+            else:
+                self.incoming.write_eof()
+
+    def recv(self, size):
+        while True:
+            try:
+                with self.lock:
+                    return self.tls.read(size)
+            except ssl.SSLWantReadError:
+                self.wait_for_more()
+            except (ssl.SSLZeroReturnError, ssl.SSLEOFError):
+                return b""
+
+    def sendall(self, data):
+        for start in range(0, len(data), 65536):
+            with self.lock:
+                self.tls.write(data[start:start + 65536])
+                records = self.outgoing.read()
+            self.connection.sendall(records)
+
+
+class Tablet:
+    """Does with the connections of the phone what the engine does on a real tablet."""
+
+    def __init__(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.context, pin = new_key(folder)
+        self.secret = os.urandom(32)
+        self.link = "hiddenlink://tab?k=" + base64.urlsafe_b64encode(pin + self.secret).rstrip(b"=").decode()
+        self.dials = []  # the times
+        self.knows_the_phone = True
+        self.hellos = 0
+        self.listener = self.name = None
+        self.spares = []  # the newest is the last
+        self.arrived = threading.Condition()
+
+    def appear(self):
+        """At a new port and under a new name."""
+        self.listener = socket.create_server(("127.0.0.1", 0), backlog=128)
+        self.listener.settimeout(0.2)
+        threading.Thread(target=self.accept, args=(self.listener,), daemon=True).start()
+        name, port = "tab" + os.urandom(4).hex(), str(self.listener.getsockname()[1])
+        self.name = subprocess.Popen(["dns-sd", "-P", name, "_hiddenlink-tab._tcp", "local", port, f"{name}.local",
+                                      "127.0.0.1"], stdout=subprocess.DEVNULL)
+
+    def hide(self):
+        """The name disappears, as it does for a locked phone. The connections go on."""
+        self.name.kill()
+        self.name.wait()
+
+    def disappear(self):
+        self.hide()
+        with self.arrived:
+            self.listener.close()
+            self.listener = None
+        self.drop_all()
+
+    def drop_all(self):
+        with self.arrived:
+            for connection in self.spares:
+                connection.close()
+            self.spares.clear()
+
+    def accept(self, listener):
+        while listener is self.listener:
+            try:
+                connection = listener.accept()[0]
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            self.dials.append(time.monotonic())
+            threading.Thread(target=self.greet, args=(connection, listener), daemon=True).start()
+
+    def greet(self, connection, listener):
+        try:
+            connection.settimeout(TIMEOUT)
+            connection = Secured(connection, self.context)
+            hello = receive(connection, 33)
+        except (EOFError, OSError):
+            return connection.close()
+        self.hellos += 1
+        with self.arrived:
+            if hello != b"\1" + self.secret or not self.knows_the_phone or listener is not self.listener:
+                return connection.close()
+            self.spares.append(connection)
+            self.arrived.notify_all()
+
+    def count(self):
+        """The spare connections. The phone says nothing on them, so one that has something to read is closed."""
+        with self.arrived:
+            closed = select.select(self.spares, [], [], 0)[0]
+            self.spares = [connection for connection in self.spares if connection not in closed]
+            return len(self.spares)
+
+    def take(self):
+        """The newest one."""
+        with self.arrived:
+            assert self.arrived.wait_for(self.count, TIMEOUT), "the phone keeps no connection open"
+            return self.spares.pop()
+
+
+class Phone:
+    """The program under test, if it has to know the tablet before it starts."""
+
+    def __init__(self, command, tablet):
+        arguments = [argument.replace("{tablet}", tablet.link) for argument in shlex.split(command)]
+        self.process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.lines = []
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self):
+        for line in self.process.stdout:
+            self.lines.append(line.strip())
+
+    def says(self, *words):
+        """Is all of this in its last line about its state? The app in the simulator says nothing about it."""
+        states = [line for line in self.lines if " tablet=" in line]
+        return not states or all(word in states[-1] for word in words)
+
+    def stop(self):
+        self.process.terminate()
+        print("\n".join(["The phone said:"] + [line for line in self.lines if " tablet=" not in line] + self.lines[-1:]))
+
+
+def eventually(what, is_true, seconds=TIMEOUT):
+    start = time.monotonic()
+    while not is_true():
+        assert time.monotonic() - start < seconds, f"not within {seconds} s: {what}"
+        time.sleep(0.02)
+    return time.monotonic() - start
+
+
+def picture(name):
+    if options.picture:
+        subprocess.run(shlex.split(options.picture.replace("{}", name)), check=True, capture_output=True)
+
+
 # Client side
 
 def receive(connection, length):
@@ -116,11 +315,17 @@ def request(host, port, command=1):
 
 
 def connect(host=None):
+    if options.phone:
+        return tablet.take()
     return socket.create_connection((host or options.server[0], options.server[1]), timeout=TIMEOUT)
 
 
 def signed_in(server=None):
     connection = connect(server)
+    if options.phone:  # They have already shown each other who they are.
+        connection.sendall(b"\5\2\0\2")
+        assert receive(connection, 2) == b"\5\0"
+        return connection
     connection.sendall(b"\5\1\2")
     assert receive(connection, 2) == b"\5\2"
     connection.sendall(credentials())
@@ -156,7 +361,8 @@ def test_handshake_byte_by_byte():
     port = TcpTarget(echo).port
     with connect() as connection:
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        for message, length in [(b"\5\2\0\2", 2), (credentials(), 2), (request(options.target_ip, port), 10)]:
+        login = [] if options.phone else [(credentials(), 2)]
+        for message, length in [(b"\5\2\0\2", 2), *login, (request(options.target_ip, port), 10)]:
             for byte in message:
                 connection.sendall(bytes([byte]))
                 time.sleep(0.002)
@@ -467,6 +673,24 @@ def test_framed_bulk_in_both_directions():
     seconds = time.monotonic() - start
     assert received.get(timeout=TIMEOUT) == hashlib.sha256(data).hexdigest()
     print(f"       {len(data) >> 20} MiB each way in {seconds:.2f} s, {2 * len(data) * 8 / 1e6 / seconds:.0f} Mbit/s")
+
+
+def test_framed_slow_reader_slows_the_sender():
+    sent = [0]
+    block = bytes(65536)
+    total = 2048 * len(block)
+
+    def send(connection):
+        while sent[0] < total:
+            connection.sendall(block)
+            sent[0] += len(block)
+
+    with open_tunnel(options.target_ip, TcpTarget(send).port, FRAMED) as connection:
+        time.sleep(3)
+        waiting = sent[0]
+        assert waiting < total / 2, f"{waiting} bytes were buffered without a reader"
+        assert len(receive_frames(connection)) == total
+    print(f"       {waiting >> 10} KiB sent before the client started to read")
 
 
 def test_framed_broken_upload_does_not_look_finished():
@@ -824,10 +1048,113 @@ def test_cable_connections_do_not_depend_on_the_address():
         connection.close()
 
 
+# On the link of AirDrop. These run in this order.
+
+def test_only_the_paired_tablet_is_ours():
+    """Another tablet has another key. It learns nothing from the phone, and the phone leaves it alone."""
+    assert phone.says("tablet=absent", "airdrop=searching")
+    picture("searching")
+    stranger = Tablet()
+    stranger.secret = tablet.secret
+    stranger.appear()
+    eventually("the phone looks at the stranger", lambda: stranger.dials)
+    eventually("the phone tells its user", lambda: phone.says("airdrop=refused"))
+    time.sleep(6)
+    assert len(stranger.dials) == 1 and stranger.hellos == 0, f"{len(stranger.dials)} dials, {stranger.hellos} hellos"
+    tablet.appear()
+    seconds = eventually("spare connections to our tablet", lambda: tablet.count() == 24)
+    print(f"       the tablet had 24 connections after {seconds:.1f} s")
+    eventually("the phone tells its user", lambda: phone.says("airdrop=open"))
+    assert len(stranger.dials) == 1
+    stranger.disappear()
+
+
+def test_there_are_always_spares():
+    time.sleep(2)
+    assert tablet.count() == 24, f"{tablet.count()} spare connections"
+    dials = len(tablet.dials)
+    used = [tablet.take() for _ in range(10)]
+    for connection in used:
+        connection.sendall(b"\5")
+    seconds = eventually("used ones are replaced", lambda: tablet.count() == 24)
+    print(f"       10 used connections were replaced after {seconds * 1000:.0f} ms")
+    time.sleep(1)
+    assert tablet.count() == 24 and len(tablet.dials) == dials + 10
+    for connection in used:
+        connection.close()
+    port = TcpTarget(echo).port
+    tunnels = [open_tunnel(options.target_ip, port) for _ in range(100)]
+    for tunnel in tunnels:
+        tunnel.close()
+    eventually("used ones are replaced", lambda: tablet.count() == 24)
+
+
+def test_the_tablet_needs_no_code():
+    port = TcpTarget(digest_after_eof).port
+    data = os.urandom(100_000)
+    with connect() as connection:  # The engine sends everything at once when it knows the phone.
+        connection.sendall(b"\5\1\0" + request(options.target_ip, port, FRAMED) + framed(data))
+        assert receive(connection, 2) == b"\5\0"
+        assert reply(connection) == 0
+        assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
+        expect_closed(connection)
+    eventually("the tablet is there", lambda: phone.says("tablet=connected cable=false airdrop=open"))
+    picture("connected")
+
+
+def test_without_a_name_the_address_is_enough():
+    tablet.hide()
+    time.sleep(3)
+    port = TcpTarget(echo).port
+    for _ in range(3):
+        tunnels = [open_tunnel(options.target_ip, port) for _ in range(30)]
+        for tunnel in tunnels:
+            tunnel.close()
+    eventually("used ones are replaced", lambda: tablet.count() == 24)
+    tablet.drop_all()
+    seconds = eventually("lost ones are replaced", lambda: tablet.count() == 24)
+    print(f"       everything was back {seconds:.1f} s after all connections broke")
+
+
+def test_the_tablet_comes_back_somewhere_else():
+    tunnel = open_tunnel(options.target_ip, TcpTarget(echo).port)
+    tablet.disappear()
+    tunnel.close()
+    eventually("the phone notices", lambda: phone.says("tablet=absent", "airdrop=connecting"))
+    time.sleep(5)
+    picture("lost")
+    tablet.appear()
+    seconds = eventually("spare connections to the new place", lambda: tablet.count() == 24)
+    print(f"       everything was back {seconds:.1f} s after the tablet appeared somewhere else")
+    open_tunnel(options.target_ip, TcpTarget(echo).port).close()
+    eventually("the tablet is there", lambda: phone.says("tablet=connected", "airdrop=open"))
+
+
+def test_a_tablet_that_hangs_up_is_left_alone():
+    tablet.knows_the_phone = False
+    tablet.disappear()
+    tablet.dials.clear()
+    tablet.appear()
+    eventually("the phone tells its user", lambda: phone.says("tablet=absent", "airdrop=refused"))
+    time.sleep(10)
+    assert len(tablet.dials) == 3, f"{len(tablet.dials)} dials"
+    picture("refused")
+    tablet.knows_the_phone = True
+    seconds = eventually("the phone tries again", lambda: tablet.count() == 24, seconds=40)
+    print(f"       everything was back {seconds:.0f} s after the tablet knew the phone again")
+
+
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 CABLE = [test_cable_connections_do_not_depend_on_the_address]
+AIRDROP_BEFORE = [test_only_the_paired_tablet_is_ours, test_there_are_always_spares, test_the_tablet_needs_no_code]
+AIRDROP_AFTER = [test_without_a_name_the_address_is_enough, test_the_tablet_comes_back_somewhere_else,
+                 test_a_tablet_that_hangs_up_is_left_alone]
+# TLS cannot carry the end of only one direction, therefore the tablet asks for frames there. And it needs no password.
+NOT_FOR_AIRDROP = [test_pipelined_handshake_with_data_and_fin, test_client_finishes_first, test_target_finishes_first,
+                   test_nothing_is_lost_when_one_side_finishes_early, test_bulk_in_both_directions,
+                   test_slow_reader_slows_the_sender, test_method_without_password_is_refused]
 
 
 def own_address():
@@ -842,7 +1169,7 @@ def host_and_port(text):
 
 
 def main():
-    global options
+    global options, tablet, phone
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=host_and_port, default=("127.0.0.1", 7890), metavar="HOST:PORT")
     parser.add_argument("--code", required=True)
@@ -854,6 +1181,9 @@ def main():
                         help="only change the address: the server runs with --tethering --link bridge100. Uses sudo ifconfig")
     parser.add_argument("--guessing", action="store_true",
                         help="only try many codes: the server answers nobody new for ten minutes after that")
+    parser.add_argument("--phone", metavar="COMMAND",
+                        help="be the tablet on the link of AirDrop, and start the server with this. {tablet} is the text of the QR code")
+    parser.add_argument("--picture", metavar="COMMAND", help="with --phone: how to keep a picture of the screen with the name {}")
     options = parser.parse_args()
     options.target_ip = options.target_ip or own_address()
 
@@ -864,8 +1194,14 @@ def main():
     elif options.cable:
         tests = CABLE
     else:
+        others = NO_CELLULAR + GUESSING + CABLE + AIRDROP_BEFORE + AIRDROP_AFTER
         tests = [test for name, test in globals().items()
-                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE and (options.slow or test not in SLOW)]
+                 if name.startswith("test_") and test not in others and (options.slow or test not in SLOW)]
+    if options.phone:
+        tests = AIRDROP_BEFORE + [test for test in tests if test not in NOT_FOR_AIRDROP] + AIRDROP_AFTER
+        tablet = Tablet()
+        phone = Phone(options.phone, tablet)
+        time.sleep(4)
     failures = 0
     for test in tests:
         try:
@@ -874,6 +1210,9 @@ def main():
         except Exception:
             failures += 1
             print(f"FAILED {test.__name__}\n{traceback.format_exc()}", flush=True)
+    if options.phone:
+        phone.stop()
+        tablet.disappear()
     print(f"{len(tests) - failures} of {len(tests)} passed")
     sys.exit(1 if failures else 0)
 
