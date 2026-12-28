@@ -97,7 +97,34 @@ public final class MainActivity extends Activity {
             watchShareWindow(state.getBoolean(STATE_SHARE_WINDOW_OPEN));
             showSettings(state.getBoolean(STATE_SETTINGS_OPEN));
         }
+        LinkSettings now = store.load();
+        store.save(new LinkSettings(now.ssid(), now.password(), LinkSettings.WifiMode.AIRDROP, now.band(),
+                now.port(), now.phoneAddress(), now.dns(), now.code()));
+        LinkService.start(this);
+        diagnosis = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String how = intent.getStringExtra("how");
+                Log.i(TAG, "diag " + how);
+                switch (how) {
+                    case "open" -> startActivity(ShareFile.window());
+                    case "openresult" -> startActivityForResult(ShareFile.window(), 9);
+                    case "top" -> startActivity(uncovering(MainActivity.this));
+                    case "finish" -> finishActivity(9);
+                    default -> {
+                        finishActivity(9);
+                        startActivity(uncovering(MainActivity.this));
+                    }
+                }
+            }
+        };
+        android.content.IntentFilter filter = new android.content.IntentFilter("diag");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(diagnosis, filter, Context.RECEIVER_EXPORTED);
+        }
     }
+
+    private android.content.BroadcastReceiver diagnosis;
 
     @Override
     protected void onStart() {
@@ -159,6 +186,7 @@ public final class MainActivity extends Activity {
             codeDialog.dismiss();
         }
         watchShareWindow(false);
+        unregisterReceiver(diagnosis);
         super.onDestroy();
     }
 
