@@ -12,7 +12,8 @@ build/hiddenlink-cli --port 7893 --code 123456 --egress cellular --cellular lo0 
 # USB나 블루투스로도 받는 iPhone. 개인용 핫스팟을 나눠 주는 bridge100은 아직 없다.
 build/hiddenlink-cli --port 7894 --code 123456 --egress any --tethering --link bridge100 >"$LOGS/tethering.log" 2>&1 &
 # 다른 프로그램이 포트를 쓰고 있어서 처음에는 수신을 열지 못한다.
-python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); time.sleep(3600)' &
+python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); print("ready", flush=True); time.sleep(3600)' >"$LOGS/port.log" &
+until [ -s "$LOGS/port.log" ] || [ $SECONDS -gt 30 ]; do sleep 0.1; done
 build/hiddenlink-cli --port 7895 --code 123456 --egress any --tethering --link none >"$LOGS/busy.log" 2>&1 &
 sleep 4
 python3 Tests/test-server.py --server 127.0.0.1:7891 --code 123456 --no-cellular; CELLULAR=$?

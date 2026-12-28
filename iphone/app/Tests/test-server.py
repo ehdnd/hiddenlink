@@ -715,8 +715,20 @@ def test_codes_cannot_be_guessed():
 
 def test_cable_connections_do_not_depend_on_the_address():
     """The tablet on the cable seems to be on this device, whatever happens to the hotspot, which is bridge100 here."""
-    port = TcpTarget(echo).port
     netmask = "255.255.255.240"
+    endings = queue.Queue()
+
+    def echo_until_dropped(connection):
+        """This device cannot see that a connection was dropped after its address is gone, but the target can."""
+        try:
+            echo(connection)
+        except ConnectionResetError:
+            endings.put("reset")
+        else:
+            endings.put("end")
+
+    port = TcpTarget(echo).port
+    port_for_hotspot = TcpTarget(echo_until_dropped).port
 
     def bridge(*arguments):
         subprocess.run(["sudo", "ifconfig", "bridge100", *arguments], check=True)
@@ -731,38 +743,37 @@ def test_cable_connections_do_not_depend_on_the_address():
     def through_hotspot(address):
         for _ in range(50):
             try:
-                return open_tunnel(options.target_ip, port, server=address)
+                return open_tunnel(options.target_ip, port_for_hotspot, server=address)
             except (EOFError, OSError):
                 time.sleep(0.1)
         raise AssertionError(f"nobody listens at {address}")
 
-    def expect_dropped(connection):
-        try:
-            data = connection.recv(100)
-        except ConnectionResetError:
-            data = b""
-        assert data == b"", data
-
     cable = open_tunnel(options.target_ip, port)
     with connect(options.target_ip) as stranger:  # not from the cable
-        expect_dropped(stranger)
+        try:
+            expect_closed(stranger)
+        except ConnectionResetError:
+            pass
     bridge("create")
     try:
         bridge("inet", "172.20.10.1", "netmask", netmask, "up")
         hotspot = through_hotspot("172.20.10.1")
         assert is_alive(cable) and is_alive(hotspot)
+        assert endings.empty(), "dropped without a reason"
         bridge("inet", "172.20.10.1", "delete")
         bridge("inet", "172.20.10.3", "netmask", netmask)
-        expect_dropped(hotspot)
+        assert endings.get(timeout=TIMEOUT) == "reset"
         assert is_alive(cable), "dropped with the address of the hotspot"
-        hotspot = through_hotspot("172.20.10.3")
+        another_hotspot = through_hotspot("172.20.10.3")
+        assert is_alive(cable) and is_alive(another_hotspot)
     finally:
         bridge("destroy")
-    expect_dropped(hotspot)
+    assert endings.get(timeout=TIMEOUT) == "reset"
     assert is_alive(cable), "dropped with the hotspot"
     with open_tunnel(options.target_ip, port) as another:
         assert is_alive(another)
-    cable.close()
+    for connection in (cable, hotspot, another_hotspot):
+        connection.close()
 
 
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
