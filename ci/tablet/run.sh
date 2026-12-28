@@ -17,7 +17,9 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
-  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; fi
+  if "${@:2}"; then echo "통과: $1"; return; fi
+  echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
+  adb logcat -d -v time -s HiddenLink:V | tail -15 | cut -c1-240
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -98,6 +100,7 @@ start_air_phone() { # <QR 코드의 값> [열어 둘 연결 수]. 탭이 마지�
   "$AIR_PHONE" -tablet "hiddenlink://tab?k=$1" -connect 127.0.0.1:7891 -spare "${2:-16}" >>"$AIR_LOG" 2>&1 & AIR_PID=$!
 }
 share_window() { adb shell dumpsys window | grep mCurrentFocus | grep -i -E 'chooser|resolver' >/dev/null; }
+awake() { adb shell dumpsys power | grep 'mWakefulness=Awake' >/dev/null; }
 keeps_screen_on() { adb shell dumpsys power | grep "SCREEN_DIM_WAKE_LOCK.*'hiddenlink:air'" >/dev/null; }
 quick_share() { adb shell dumpsys activity activities | grep 'Hist .*nearby' >/dev/null; } # 다른 화면에 가려져 있어도 찾는다
 turn() { adb shell "settings put system accelerometer_rotation 0; settings put system user_rotation $1"; sleep 3; } # 0은 가로, 1은 세로
@@ -296,7 +299,11 @@ if [ "$ROOT" ]; then
   sleep 2; SENT=$(sent mosey0); sleep 4; echo "통로로 나간 양: $SENT → $(sent mosey0)"
   check '통로에 탭을 계속 알림' [ "$(sent mosey0)" -gt $((SENT + 1000)) ]
   answer_as_phone
-  OLD_CODE=$(air_code); start_air_phone "$OLD_CODE"
+  # 사용자는 아이폰만 만진다. 화면을 읽는 시험 도구도 화면을 만지므로 그동안에는 쓰지 않는다
+  adb shell 'svc power stayon false; settings put system screen_off_timeout 10000'; sleep 13
+  check '탭을 만지지 않아도 화면이 켜져 있음' awake
+  OLD_CODE=$(air_code); start_air_phone "$OLD_CODE"; wait_for 40 not keeps_screen_on; sleep 1
+  check '이어진 순간 화면이 꺼지지 않음' awake; adb shell 'svc power stayon true; settings put system screen_off_timeout 600000'
   check '연결됨' see '^연결되었습니다$' 40; shot air-connected
   check '이어지면 화면이 꺼지게 둠' not keeps_screen_on
   check 'VPN이 열림' vpn
@@ -366,8 +373,8 @@ if [ "$ROOT" ]; then
   netstats; WIFI_USED=$(used 1); check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
-  adb shell su 0 ip -4 addr flush dev "$(ap_name)"
-  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 4
+  adb shell su 0 ip -4 addr flush dev "$(ap_name)"; adb shell ip -4 -o addr; check '주소가 사라짐' not ap_ready
+  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 8
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 fi
