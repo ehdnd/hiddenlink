@@ -48,7 +48,7 @@
     <string name="air_waiting">에어드롭 통로를 기다리는 중입니다</string>
     <string name="air_closed">에어드롭 통로가 닫혔습니다</string>
     <string name="air_guide">아이폰의 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고르세요. 20초가 지나도 그대로면 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고르세요.</string>
-    <string name="air_lost_guide">다시 이으려면 아이폰의 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고르세요. 20초가 지나도 그대로면 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고르세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
+    <string name="air_lost_guide">다시 이으려면 탭의 Quick Share를 또 ‘모든 사람’으로 바꾼 뒤, 아이폰의 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고르세요. 20초가 지나도 그대로면 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고르세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
     <string name="air_lost_channel">에어드롭 통로 끊김</string>
     <string name="share_file">히든링크가 에어드롭 통로를 열 때 쓰는 파일입니다. 지워도 됩니다.</string>
 

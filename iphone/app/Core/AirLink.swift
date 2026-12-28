@@ -31,7 +31,7 @@ final class AirLink: @unchecked Sendable {
     private var tablet: PairedTablet?
     private var listener: NWListener?
     private var lastAnnouncement = ContinuousClock.now
-    /// 되지 않는다는 말을 듣기 전에는 이름을 알리고 있는 것으로 본다.
+    /// 이름을 알리기 시작했다고 시스템이 말해 준 뒤로 true.
     private var isAnnouncing = false
     /// 이름을 알리는 일을 두고 마지막으로 적은 말.
     private var announcement: String?
@@ -146,14 +146,16 @@ final class AirLink: @unchecked Sendable {
         listener?.cancel()
         listener = try? NWListener(using: Self.nearby(.tcp))
         lastAnnouncement = .now
-        guard let listener else { return announcementDidFail("시작할 수 없음") }
-        isAnnouncing = true
+        isAnnouncing = false
+        guard let listener else { return note(announcement: "이 앱의 이름을 알리지 못함: 시작할 수 없음") }
         listener.service = NWListener.Service(name: "HiddenLink", type: Self.ownService)
         listener.newConnectionHandler = { $0.cancel() }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self, let listener, listener === self.listener else { return }
             switch state {
-            case .waiting(let error), .failed(let error): self.announcementDidFail(error.reason)
+            case .waiting(let error), .failed(let error):
+                self.isAnnouncing = false
+                self.note(announcement: "이 앱의 이름을 알리지 못함: \(error.reason)")
             default: break
             }
         }
@@ -163,11 +165,6 @@ final class AirLink: @unchecked Sendable {
             self.note(announcement: "이 앱의 이름을 알리기 시작함")
         }
         listener.start(queue: queue)
-    }
-
-    private func announcementDidFail(_ reason: String) {
-        isAnnouncing = false
-        note(announcement: "이 앱의 이름을 알리지 못함: \(reason)")
     }
 
     /// 다시 해 볼 때마다 같은 말을 적지는 않는다.

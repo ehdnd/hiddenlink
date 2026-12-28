@@ -12,6 +12,7 @@ import android.net.TrafficStats;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 
@@ -164,7 +165,8 @@ final class TrialWatch extends BroadcastReceiver {
     private void writeBattery() {
         BatteryManager battery = context.getSystemService(BatteryManager.class);
         log.add("배터리 " + battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
-                + (battery.isCharging() ? ", 충전 중" : ""));
+                + (battery.isCharging() ? ", 충전 중" : "")
+                + (context.getSystemService(PowerManager.class).isPowerSaveMode() ? ", 절전 모드" : ""));
     }
 
     /** 통로로 오간 양이 탭의 Wi-Fi 사용량으로 적히는지 본다. */

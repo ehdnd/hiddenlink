@@ -816,7 +816,7 @@ func testTrialWatch() {
     var watch = TrialWatch()
     var status = ServerStatus()
     (status.airDrop, status.up, status.down) = (.searching, 500, 500)
-    expect(watch.see(status, at: start), ["에어드롭 통로: 탭을 찾는 중", "셀룰러: 없음", "Wi-Fi: 연결 안 됨"])
+    expect(watch.see(status, at: start), ["에어드롭 통로: 탭을 찾는 중", "셀룰러: 없음", "VPN: 꺼짐", "Wi-Fi: 연결 안 됨"])
     expect(watch.see(status, at: start), [])
     expect(watch.minuteDidPass(), nil)
     (status.airDrop, status.tablet, status.way, status.cellular) = (.open, .connected, .airDrop, .available)
@@ -827,9 +827,9 @@ func testTrialWatch() {
     expect(watch.see(status, at: start), [])
     expect(watch.minuteDidPass(), "1분 동안 탭이 받은 양 4.0MB, 보낸 양 1.0KB, 가장 빠를 때 받기 2.0MB/초, 보내기 1.0KB/초")
     expect(watch.minuteDidPass(), nil)
-    (status.airDrop, status.tablet, status.way, status.linkAddress) = (.searching, .absent, nil, "192.168.0.5")
+    (status.airDrop, status.tablet, status.way, status.hasVpn, status.linkAddress) = (.searching, .absent, nil, true, "192.168.0.5")
     expect(watch.see(status, at: start + .seconds(61)),
-           ["에어드롭 통로: 탭을 찾는 중", "탭과 끊김, 61초 동안 이어져 있었음", "Wi-Fi: 연결됨"])
+           ["에어드롭 통로: 탭을 찾는 중", "탭과 끊김, 61초 동안 이어져 있었음", "VPN: 켜짐", "Wi-Fi: 연결됨"])
 }
 
 func testStatusText() {
@@ -897,6 +897,9 @@ func testAirDropText() {
             expect(status.summary.title, title)
         }
     }
+    // 짝을 지은 뒤 다시 Wi-Fi로 이으려는 사람도 이 말을 본다.
+    (status.listener, status.airDrop) = (.noLink, .searching)
+    expect(status.summary.advice.contains("‘에어드롭 통로로 연결’을 꺼 주세요"), true)
     (status.listener, status.airDrop, status.tablet, status.way) = (.noLink, .open, .connected, .airDrop)
     expect(status.summary.mood, .good)
     expect(status.summary.advice.contains("에어드롭 창 열기"), true)

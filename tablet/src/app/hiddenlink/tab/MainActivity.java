@@ -384,7 +384,7 @@ public final class MainActivity extends Activity {
         }
         store.save(changed);
         if (changed.wifiMode() != LinkSettings.WifiMode.BUILT_IN) {
-            PermissionService.cancel(this); // 숨김 Wi-Fi를 만들 때만 필요한 권한이다. 받으라는 알림도 거둔다.
+            PermissionService.cancel(this); // 숨김 Wi-Fi를 만들 때만 필요한 권한이다.
         }
         if (settingsPage.wantsNewPairing()) {
             store.renewAirPairing();
