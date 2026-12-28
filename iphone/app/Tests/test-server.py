@@ -175,12 +175,12 @@ class Tablet:
 
     def appear(self):
         """At a new port and under a new name."""
-        self.listener = socket.create_server(("127.0.0.1", 0), backlog=128)
+        self.listener = socket.create_server(link_local_address(), family=socket.AF_INET6, backlog=128)
         self.listener.settimeout(0.2)
         threading.Thread(target=self.accept, args=(self.listener,), daemon=True).start()
-        name, port = "tab" + os.urandom(4).hex(), str(self.listener.getsockname()[1])
-        self.name = subprocess.Popen(["dns-sd", "-P", name, "_hiddenlink-tab._tcp", "local", port, f"{name}.local",
-                                      "127.0.0.1"], stdout=subprocess.DEVNULL)
+        name, (address, port, *_) = "tab" + os.urandom(4).hex(), self.listener.getsockname()
+        self.name = subprocess.Popen(["dns-sd", "-P", name, "_hiddenlink-tab._tcp", "local", str(port), f"{name}.local",
+                                      address.partition("%")[0]], stdout=subprocess.DEVNULL)
 
     def hide(self):
         """The name disappears, as it does for a locked phone. The connections go on."""
@@ -1185,6 +1185,19 @@ def own_address():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.connect(("192.0.2.1", 9))
         return probe.getsockname()[0]
+
+
+def link_local_address():
+    """The link of AirDrop has no other kind. The phone cannot use such an address without its interface."""
+    for index, name in socket.if_nameindex():
+        if name.startswith("en"):
+            with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+                try:
+                    probe.connect(("fe80::1", 9, 0, index))
+                    return probe.getsockname()[0], 0, 0, index
+                except OSError:
+                    pass  # not connected
+    raise OSError("this machine has no link-local address")
 
 
 def host_and_port(text):
