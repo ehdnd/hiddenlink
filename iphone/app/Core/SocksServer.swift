@@ -46,9 +46,8 @@ final class SocksServer: @unchecked Sendable {
 
     private var sessions: [ObjectIdentifier: SocksSession] = [:]
     private var codeGuard: CodeGuard
-    private var lastCorrectCode: ContinuousClock.Instant?
-    /// 케이블로 들어온 탭이 마지막으로 맞는 코드를 낸 때.
-    private var lastCorrectCodeOnCable: ContinuousClock.Instant?
+    /// 마지막으로 맞는 코드를 낸 접속.
+    private var lastLogin: (time: ContinuousClock.Instant, isOnCable: Bool)?
     /// 코드가 맞지 않은 탭의 마지막 모습.
     private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant)?
 
@@ -125,9 +124,7 @@ final class SocksServer: @unchecked Sendable {
     }
 
     private func publish(_ now: ContinuousClock.Instant) {
-        func isRecent(_ instant: ContinuousClock.Instant?) -> Bool {
-            instant.map { now - $0 < .seconds(30) } ?? false
-        }
+        func isRecent(_ instant: ContinuousClock.Instant) -> Bool { now - instant < .seconds(30) }
         var status = ServerStatus()
         status.listener = listenerState
         status.port = listener?.port?.rawValue ?? configuration.port
@@ -137,11 +134,10 @@ final class SocksServer: @unchecked Sendable {
         status.hasVpn = hasVpn
         let relaying = sessions.values.filter(\.isRelaying)
         status.connections = relaying.count
-        if relaying.contains(where: { !$0.isOnCable }) || isRecent(lastCorrectCode) {
+        let login = lastLogin.flatMap { isRecent($0.time) ? $0 : nil }
+        if !relaying.isEmpty || login != nil {
             status.tablet = .connected
-        } else if !relaying.isEmpty || isRecent(lastCorrectCodeOnCable) {
-            status.tablet = .connected
-            status.isOnCable = true
+            status.isOnCable = relaying.allSatisfy(\.isOnCable) && login?.isOnCable != false
         } else if let lastAttempt, isRecent(lastAttempt.time) {
             status.tablet = lastAttempt.tablet
         }
@@ -317,7 +313,7 @@ final class SocksServer: @unchecked Sendable {
             // 그런 접속도 받는 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
             if configuration.entrance == .wifi { closeListener(as: .opening) }
             sessions.values.filter { !$0.isOnCable }.forEach { $0.end(broken: true) }
-            lastCorrectCode = nil
+            if lastLogin?.isOnCable == false { lastLogin = nil }
             lastAttempt = nil
         }
     }
@@ -421,8 +417,7 @@ final class SocksServer: @unchecked Sendable {
 
     private func endSessions() {
         sessions.values.forEach { $0.end(broken: true) }
-        lastCorrectCode = nil
-        lastCorrectCodeOnCable = nil
+        lastLogin = nil
         lastAttempt = nil
     }
 }
@@ -431,8 +426,7 @@ extension SocksServer: SocksSessionDelegate {
     func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict {
         let verdict = codeGuard.judge(code, from: peer.ipv4 ?? [])
         switch verdict {
-        case .right where peer.isLoopback: lastCorrectCodeOnCable = .now
-        case .right: lastCorrectCode = .now
+        case .right: lastLogin = (.now, isOnCable: peer.isLoopback)
         case .wrong: lastAttempt = (.wrongCode, .now)
         case .refused: lastAttempt = (.tooManyWrongCodes, .now)
         }

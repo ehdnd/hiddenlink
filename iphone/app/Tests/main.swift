@@ -384,6 +384,7 @@ func testTabletWatch() {
     // 케이블로 온 탭은 주소가 생기거나 바뀌거나 사라져도 그대로다.
     expect(lost([(.connected, true, nil), (.connected, true, home), (.connected, true, tab), (.connected, true, nil),
                  (.absent, false, nil)]), [false, false, false, false, false])
+    expect(lost([(.connected, true, home), (.absent, false, nil)]), [false, false])
     // 케이블로도 이어져 있으면 Wi-Fi가 끊겨도 알릴 일이 아니다. 다시 Wi-Fi로 이어졌다가 끊기면 알린다.
     expect(lost([(.connected, false, tab), (.connected, true, nil), (.connected, false, tab), (.absent, false, nil)]),
            [false, false, false, true])
