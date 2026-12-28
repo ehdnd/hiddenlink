@@ -414,7 +414,10 @@ struct FakeAir {
             now += .milliseconds(10)
             let due = events.filter { $0.time <= now }
             events.removeAll { $0.time <= now }
-            due.forEach { $0.happen(&self) }
+            for event in due {
+                event.happen(&self)
+                act()
+            }
             if now - lastTick >= .seconds(1) {
                 lastTick = now
                 plan.tick(at: now, isInUse: isInUse)
@@ -583,7 +586,7 @@ func testDialPlanMoves() {
     expect(air.plan.spares, 24)
     expect(Set(air.plan.calls.values.compactMap(\.address)), ["둘째 주소"])
 
-    // 옛 이름으로 이은 것을 지켜보는 동안 탭이 옮겼다. 그것이 맞는 것으로 보이더라도 새 이름에 걸던 것은 놓아둔다.
+    // 옛 이름으로 이은 것을 지켜보는 동안 탭이 옮겼다. 그것이 맞는 것으로 보이더라도 새 이름에 걸던 것은 놓아둔다. 새 이름도 지켜보고 나서 옮긴다.
     var hasty = FakeAir()
     hasty.answers = ["이름": .open]
     hasty.plan.see(["이름"])
@@ -591,7 +594,7 @@ func testDialPlanMoves() {
     hasty.answers = ["둘째 이름": .open, "둘째 주소": .open]
     hasty.address = "둘째 주소"
     hasty.plan.see(["이름", "둘째 이름"])
-    hasty.run(1)
+    hasty.run(4)
     expect(hasty.plan.spares, 24)
     expect(Set(hasty.plan.calls.values.map(\.name)), ["둘째 이름"])
 
