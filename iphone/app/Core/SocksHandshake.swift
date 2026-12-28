@@ -39,7 +39,8 @@ struct SocksHandshake {
         case send(Data)
         case rejectCode(Data)
         case close(Data)
-        case connect(Destination)
+        /// inFrames면 성공 응답 뒤로 FrameCodec의 꼴로 주고받는다.
+        case connect(Destination, inFrames: Bool)
     }
 
     private enum Stage {
@@ -117,10 +118,10 @@ struct SocksHandshake {
         guard let version = input.readByte() else { return nil }
         guard version == 5 else { return (.close(Data()), .finished) }
         guard let command = input.readByte(), input.readByte() != nil else { return nil }
-        guard command == 1 else { return (.close(SocksReply.badCommand.message), .finished) }
+        guard command == 1 || command == 0x81 else { return (.close(SocksReply.badCommand.message), .finished) }
         do {
             guard let destination = try AddressFormat.socks.read(from: &input) else { return nil }
-            return (.connect(destination), .finished)
+            return (.connect(destination, inFrames: command == 0x81), .finished)
         } catch AddressFormat.ReadError.unknownType {
             return (.close(SocksReply.badAddressType.message), .finished)
         } catch {
