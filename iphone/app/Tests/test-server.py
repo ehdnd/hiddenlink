@@ -5,6 +5,7 @@ The targets are small servers in this process. They listen on the machine's own
 network address, because the server must refuse loopback destinations.
 """
 import argparse
+import collections
 import hashlib
 import ipaddress
 import os
@@ -502,20 +503,24 @@ def test_framed_broken_upload_does_not_look_finished():
         assert ending == "reset", f"{name}: the target saw a normal {ending}"
 
 
-def test_break_while_the_phone_connects_does_not_look_finished():
-    """The device breaks off in the few milliseconds between its request and the answer from the target."""
+def test_early_break_does_not_look_finished():
+    """The device breaks off within the few milliseconds in which the phone connects to the target and forwards the
+    first bytes. A connection without a single byte may end normally, because the system does not always reset one
+    that it was still opening."""
     endings = queue.Queue()
 
     def report_the_ending(connection):
+        length = 0
         try:
-            digest_of(connection)
-            endings.put("end")
+            while part := connection.recv(65536):
+                length += len(part)
+            endings.put(("end", length))
         except ConnectionResetError:
-            endings.put("reset")
+            endings.put(("reset", length))
 
     port = TcpTarget(report_the_ending).port
     for command, data in [(1, b"half"), (FRAMED, framed(b"half", end=False))]:
-        for number in range(100):
+        for number in range(200):
             with connect() as connection:
                 connection.sendall(b"\5\1\2" + credentials() + request(options.target_ip, port, command) + data)
                 assert receive(connection, 4) == b"\5\2\1\0"
@@ -523,7 +528,7 @@ def test_break_while_the_phone_connects_does_not_look_finished():
                 connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         time.sleep(1)
         seen = [endings.get() for _ in range(endings.qsize())]
-        assert seen and "end" not in seen, f"command {command}: {seen.count('end')} of {len(seen)} looked finished"
+        assert ("reset", 4) in seen and ("end", 4) not in seen, f"command {command}: {collections.Counter(seen)}"
 
 
 def test_framed_broken_download_does_not_look_finished():
