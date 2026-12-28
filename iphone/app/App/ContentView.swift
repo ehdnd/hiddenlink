@@ -13,13 +13,18 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 powerSection
-                airDropSection
+                if model.tablet != nil {
+                    airDropSection
+                }
                 codeSection
                 if model.isOn {
                     statusSection
                 }
                 checkSection
                 helpSection
+                if model.tablet == nil {
+                    airDropSection
+                }
                 tetheringSection
                 screenSection
             }

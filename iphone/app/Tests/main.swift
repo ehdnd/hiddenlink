@@ -463,8 +463,10 @@ func testDialPlan() {
     quick.use(1)
     expect(quick.dialed.count, 25)
 
-    // 쓸 수 없게 된 여분은 세지 않는다.
+    // 쓸 수 없게 된 여분은 세지 않는다. 이어지기 전에 그랬던 것은 상관없다.
+    for id in quick.plan.calls.keys { quick.plan.calls[id]?.isViable = false }
     quick.run(0.5)
+    expect(quick.plan.spares, 24)
     for id in quick.plan.calls.keys { quick.plan.calls[id]?.isViable = false }
     expect(quick.plan.spares, 0)
     expect(quick.plan.state, .connecting)
@@ -480,7 +482,7 @@ func testDialPlan() {
     expect(quick.dialed, [])
 
     // 다 끊기면 한꺼번에 몰아 걸지 않고 하나씩, 점점 드물게 걸어 본다.
-    air.answers = ["주소": .refuse]
+    air.answers = ["이름": .refuse, "주소": .refuse]
     air.dialed = []
     air.loseAll()
     expect(air.plan.state, .connecting)
@@ -488,7 +490,7 @@ func testDialPlan() {
     air.run(20)
     expect((6...9).contains(air.dialed.count), true, "\(air.dialed.count)번 걸었음")
     // 다시 받아 주면 4초 남짓 안에 이어진다.
-    air.answers = ["주소": .open]
+    air.answers = ["이름": .open, "주소": .open]
     air.run(8)
     expect(air.plan.spares, 24)
 
@@ -535,6 +537,13 @@ func testDialPlanWithoutAddress() {
         expect(air.plan.spares, 24)
     }
     expect(air.dialed.count, 50)
+    // 보이던 이름이 사라지면 그 이름으로 계속 걸어 본다.
+    air.dialed = []
+    air.plan.see([])
+    air.use(24)
+    air.run(1)
+    expect(air.plan.spares, 24)
+    expect(Set(air.dialed), ["이름"])
     // 이름으로 걸 수 없게 되면 다시 주소로 건다.
     air.answers = ["주소": .open]
     air.use(24)

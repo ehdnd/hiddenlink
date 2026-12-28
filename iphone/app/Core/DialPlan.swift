@@ -14,6 +14,7 @@ enum CallEnding: Equatable {
 ///
 /// 처음에는 봉주르 이름으로 하나만 건다. 우리 탭이 맞으면 여분을 채우면서 그 연결에서 얻은 주소로도 하나를 걸어 본다.
 /// 이름은 iPhone이 잠기면 사라지므로, 주소로도 되면 그때부터는 주소로 건다. 한쪽으로 되지 않으면 다른 쪽으로 건다.
+/// 이름이 사라진 뒤에도 그 이름으로 걸 수 있는지는 알 수 없어서, 주소로 되지 않으면 그것도 해 본다.
 struct DialPlan<Place: Hashable> {
     typealias Instant = ContinuousClock.Instant
 
@@ -81,7 +82,7 @@ struct DialPlan<Place: Hashable> {
     mutating func restart(at now: Instant, withSameTablet isSame: Bool) {
         var plan = DialPlan(at: now)
         (plan.lastID, plan.tally) = (lastID, tally)
-        if isSame { (plan.address, plan.strangers) = (address, strangers) }
+        if isSame { (plan.address, plan.addressWorks, plan.strangers) = (address, addressWorks, strangers) }
         self = plan
     }
 
@@ -122,6 +123,7 @@ struct DialPlan<Place: Hashable> {
     mutating func callIsReady(_ id: Int, at address: Place?, over interface: String?, now: Instant) {
         guard var call = calls[id] else { return }
         call.readyAt = now
+        call.isViable = true  // 이어지기 전에 들은 것은 상관없다.
         call.address = call.isByName ? address : call.place
         call.isAccepted = isProven  // 받아 주는 것을 이미 보았으면 더 지켜볼 것이 없다.
         calls[id] = call
@@ -148,9 +150,8 @@ struct DialPlan<Place: Hashable> {
         if call.isByName {
             strangers.insert(call.place)
             names.removeAll { $0 == call.place }
-        } else if call.place == address?.place {
-            address = nil
         }
+        if call.name == address?.name { address = nil }
     }
 
     /// 1초마다 부른다. isInUse는 탭이 쓰는 연결이 있는지다.
@@ -209,8 +210,11 @@ struct DialPlan<Place: Hashable> {
 
     /// 다음에 걸 곳.
     private var target: Place? {
-        let address = address.map { [$0.place] } ?? []
-        let places = addressWorks == true ? address + names : names + address
+        var places = names
+        if let address {
+            if places.isEmpty { places = [address.name] }
+            places.insert(address.place, at: addressWorks == true ? 0 : places.count)
+        }
         return places.isEmpty ? nil : places[turn % places.count]
     }
 

@@ -34,7 +34,8 @@ python3 Tests/test-server.py --code 123456 --picture "xcrun simctl io $DEVICE sc
   --phone "xcrun simctl launch $DEVICE $PHONE -autostart -window -egress any -port 7890 -code 123456 -tablet {tablet}" || RESULT=1
 for name in searching connected lost refused; do [ -f "$SHOTS/airdrop-$name.png" ] && show airdrop-$name; done
 xcrun simctl terminate "$DEVICE" $PHONE
-echo '시험 기록:'; cat "$(xcrun simctl get_app_container "$DEVICE" $PHONE data)/Documents/trial.log"
+LOG="$(xcrun simctl get_app_container "$DEVICE" $PHONE data)/Documents/trial.log"; echo '시험 기록:'; cat "$LOG"
+grep -o '창이 열림\|통로: 이어짐\|창이 닫힘' "$LOG" | head -3 | tr -d '\n' | grep -q '창이 열림통로: 이어짐창이 닫힘' || { echo '에어드롭 창이 제때 닫히지 않음'; RESULT=1; }
 # 카메라로 QR 코드를 찍으면 이런 링크가 열린다. 시스템이 앱을 열어도 되는지 묻는 것은 미리 허락해 둔다.
 xcrun simctl spawn "$DEVICE" defaults write com.apple.launchservices.schemeapproval \
   'com.apple.CoreSimulator.CoreSimulatorBridge-->hiddenlink' $PHONE

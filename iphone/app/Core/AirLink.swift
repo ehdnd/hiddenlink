@@ -267,6 +267,7 @@ private extension NWError {
         case .posix(.ECONNREFUSED): return "거절됨"
         case .posix(.ECONNRESET): return "탭이 끊음"
         case .posix(.ETIMEDOUT): return "답이 없음"
+        case .posix(.ENETDOWN), .posix(.ENETUNREACH), .posix(.EHOSTUNREACH): return "길이 없음"
         case .posix(let code): return "오류 \(code.rawValue)"
         case .dns(let code): return "이름 오류 \(code)"
         case .tls(let code): return "암호화 오류 \(code)"
