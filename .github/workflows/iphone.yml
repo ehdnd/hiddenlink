@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: iphone/app/build-cli.sh
-      - run: cd iphone/app && python3 Tests/test-server.py --code 123456 --phone "build/hiddenlink-cli --port 7896 --code 123456 --egress any --tablet {tablet}"
+      - run: python3 -u ci/iphone/diag-loss.py
   app:
     name: 설치 파일과 시뮬레이터
     runs-on: macos-latest
