@@ -32,6 +32,7 @@ final class AirLink: @unchecked Sendable {
     private var plan = DialPlan<NWEndpoint>(at: .now)
     private var connections: [Int: NWConnection] = [:]
     private var wakeUp: ContinuousClock.Instant?
+    private var noted = 0
 
     init(queue: DispatchQueue) {
         self.queue = queue
@@ -204,6 +205,17 @@ final class AirLink: @unchecked Sendable {
         case .ready:
             connection.send(content: Data([1]) + tablet.secret, completion: .contentProcessed { _ in })
             plan.callIsReady(id, at: connection.remoteAddress, over: connection.currentPath?.availableInterfaces.first?.name, now: .now)
+            // Temporary: what does the system say about the other end?
+            let isByAddress = plan.calls[id]?.isByName == false
+            if isByAddress ? noted < 3 : id <= 2 {
+                noted += isByAddress ? 1 : 0
+                var text = "REMOTE call \(id), by name \(plan.calls[id]?.isByName == true), interfaces \(connection.currentPath?.availableInterfaces.map(\.name) ?? [])"
+                if case .hostPort(.ipv6(let address), _)? = connection.currentPath?.remoteEndpoint {
+                    text += ", v6, link local \(address.isLinkLocal), its interface \(address.interface?.name ?? "NONE")"
+                }
+                if case .hostPort(.ipv6(let address), _)? = connection.remoteAddress { text += ", kept with \(address.interface?.name ?? "NONE")" }
+                delegate?.airLink(notes: text)
+            }
             awaitFirstByte(on: connection, id)
             update()
         case .waiting(let error) where !error.isFinal:
@@ -246,6 +258,10 @@ private extension NWConnection {
     /// 이어진 상대의 주소. 링크 로컬 주소는 인터페이스가 붙어 있어야 다시 걸 수 있다.
     var remoteAddress: NWEndpoint? {
         guard let path = currentPath, let remote = path.remoteEndpoint else { return nil }
+        // Temporary: is the interface really needed?
+        if ProcessInfo.processInfo.environment["HL_STRIP"] != nil, case .hostPort(.ipv6(let address), let port) = remote {
+            return .hostPort(host: .ipv6(IPv6Address(address.rawValue, nil)!), port: port)
+        }
         guard case .hostPort(.ipv6(let address), let port) = remote, address.isLinkLocal, address.interface == nil,
               let whole = IPv6Address(address.rawValue, path.availableInterfaces.first) else { return remote }
         return .hostPort(host: .ipv6(whole), port: port)
