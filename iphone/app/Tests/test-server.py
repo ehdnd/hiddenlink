@@ -740,10 +740,11 @@ def test_cable_connections_do_not_depend_on_the_address():
         except (EOFError, OSError):
             return False
 
-    def through_hotspot(address):
+    def enter(address, port):
+        """The server listens anew when its address has changed, so it may refuse for a moment."""
         for _ in range(50):
             try:
-                return open_tunnel(options.target_ip, port_for_hotspot, server=address)
+                return open_tunnel(options.target_ip, port, server=address)
             except (EOFError, OSError):
                 time.sleep(0.1)
         raise AssertionError(f"nobody listens at {address}")
@@ -757,22 +758,22 @@ def test_cable_connections_do_not_depend_on_the_address():
     bridge("create")
     try:
         bridge("inet", "172.20.10.1", "netmask", netmask, "up")
-        hotspot = through_hotspot("172.20.10.1")
+        hotspot = enter("172.20.10.1", port_for_hotspot)
         assert is_alive(cable) and is_alive(hotspot)
         assert endings.empty(), "dropped without a reason"
         bridge("inet", "172.20.10.1", "delete")
         bridge("inet", "172.20.10.3", "netmask", netmask)
         assert endings.get(timeout=TIMEOUT) == "reset"
         assert is_alive(cable), "dropped with the address of the hotspot"
-        another_hotspot = through_hotspot("172.20.10.3")
+        another_hotspot = enter("172.20.10.3", port_for_hotspot)
         assert is_alive(cable) and is_alive(another_hotspot)
     finally:
         bridge("destroy")
     assert endings.get(timeout=TIMEOUT) == "reset"
     assert is_alive(cable), "dropped with the hotspot"
-    with open_tunnel(options.target_ip, port) as another:
-        assert is_alive(another)
-    for connection in (cable, hotspot, another_hotspot):
+    another_cable = enter(options.server[0], port)
+    assert is_alive(another_cable)
+    for connection in (cable, another_cable, hotspot, another_hotspot):
         connection.close()
 
 

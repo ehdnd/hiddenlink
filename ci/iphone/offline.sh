@@ -1,33 +1,36 @@
 #!/usr/bin/env bash
-# 임시: 네트워크가 하나도 없을 때 케이블로 온 접속을 받는지 본다. 7896은 네트워크가 있을 때, 7897은 없을 때 켠다.
+# 임시: 주소가 바뀔 때 수신이 닫혀 있는 틈을 잰다.
 set -uo pipefail
 cd "$(dirname "$0")/../../iphone/app" || exit 1
-serve() {
-  build/hiddenlink-cli --port $1 --code 123456 --egress any --tethering --link none 2>&1 | python3 -u -c '
-import sys, time
-for line in sys.stdin: print(time.strftime("%H:%M:%S"), line, end="")' >offline-$1.log &
-}
-serve 7896
+build/hiddenlink-cli --port 7896 --code 123456 --egress any --tethering --link bridge100 >gap-server.log 2>&1 &
 sleep 3
 cat >probe.py <<'PY'
-import socket, sys, time
-last = None; port = int(sys.argv[1]); count = 0
+import socket, struct, subprocess, threading, time
+gaps, count, slow, stop = [], [0], [0.0], False
 def probe():
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
-            s.sendall(b"\5\1\2"); return "ok" if s.recv(2) == b"\5\2" else "closed"
-    except OSError as e: return repr(e)
-end = time.time() + 40
-while time.time() < end:
-    now = probe(); count += 1
-    if now != last: print(time.strftime("%H:%M:%S"), now, flush=True); last = now
-    time.sleep(0.05)
-print(count, "tries")
+    begun = None
+    while not stop:
+        start = time.monotonic()
+        try:
+            with socket.create_connection(("127.0.0.1", 7896), timeout=2) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                s.sendall(b"\5\1\2"); result = "ok" if s.recv(2) == b"\5\2" else "closed"
+        except OSError as e: result = repr(e)
+        now = time.monotonic(); count[0] += 1
+        if result == "ok":
+            slow[0] = max(slow[0], now - start)
+            if begun: gaps.append((round((now - begun) * 1000, 1), last)); begun = None
+        elif not begun: begun = start; last = result
+        time.sleep(0.0005)
+thread = threading.Thread(target=probe); thread.start()
+def bridge(*a): subprocess.run(["sudo", "ifconfig", "bridge100", *a], check=True)
+for n in range(10):
+    bridge("create"); time.sleep(0.4)
+    bridge("inet", "172.20.10.1", "netmask", "255.255.255.240", "up"); time.sleep(1.3)
+    bridge("destroy"); time.sleep(1.3)
+stop = True; thread.join()
+print(count[0], "번 걸어 봄, 가장 오래 걸린 것", round(slow[0] * 1000, 1), "ms, 막힌 틈", len(gaps), "번:", gaps)
 PY
-python3 probe.py 7896 >probe-7896.log 2>&1 &
-python3 probe.py 7897 >probe-7897.log 2>&1 &
-sleep 4; date +'%H:%M:%S en0 down'; sudo ifconfig en0 down; sleep 3; date +'%H:%M:%S 7897 켬'; serve 7897; sleep 11; sudo ifconfig en0 up; date +'%H:%M:%S en0 up'
-sleep 24
-for port in 7896 7897; do echo "--- 서버 $port"; cat offline-$port.log; echo "--- 접속 $port"; cat probe-$port.log; done
+python3 probe.py; grep -c 'not listening' gap-server.log; tail -4 gap-server.log
 kill $(jobs -p) 2>/dev/null
 exit 0
