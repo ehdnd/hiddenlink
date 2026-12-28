@@ -177,8 +177,8 @@ final class AirLink: @unchecked Sendable {
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv13)
         sec_protocol_options_set_tls_resumption_enabled(options, false)
         sec_protocol_options_set_tls_tickets_enabled(options, false)
-        sec_protocol_options_set_verify_block(options, { [weak self, queue] _, trust, complete in
-            let isOurs = Self.pin(of: sec_trust_copy_ref(trust).takeRetainedValue()) == tablet.pin
+        sec_protocol_options_set_verify_block(options, { [weak self, queue] handshake, trust, complete in
+            let isOurs = (Self.isOld ? Self.oldPin(of: sec_trust_copy_ref(trust).takeRetainedValue()) : Self.pin(from: handshake)) == tablet.pin
             // 이름으로 건 연결은 열쇠가 달라도 실패했다고 알려 주지 않는다.
             if !isOurs { queue.async { self?.end(id, .stranger) } }
             complete(isOurs)
@@ -186,10 +186,21 @@ final class AirLink: @unchecked Sendable {
         return Self.nearby(NWParameters(tls: tls, tcp: tcp))
     }
 
-    /// 인증서에서 공개 키만 본다.
-    private static func pin(of trust: SecTrust) -> Data? {
+    /// 탭이 가진 것이 확인되는 열쇠는 첫 인증서의 것뿐이다. SecTrust에서 꺼내면 시스템의 다른 프로세스가 인증서를 다 살펴볼 때까지
+    /// 서버 큐가 함께 멈춘다.
+    private static let isOld = ProcessInfo.processInfo.environment["HL_OLD"] != nil
+    @inline(never)
+    private static func oldPin(of trust: SecTrust) -> Data? {
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first,
               let key = SecCertificateCopyKey(certificate), let point = SecKeyCopyExternalRepresentation(key, nil) else { return nil }
+        return Data(SHA256.hash(data: point as Data))
+    }
+    @inline(never)
+    private static func pin(from handshake: sec_protocol_metadata_t) -> Data? {
+        var chain: [sec_certificate_t] = []
+        sec_protocol_metadata_access_peer_certificate_chain(handshake) { chain.append($0) }
+        guard let first = chain.first, let key = SecCertificateCopyKey(sec_certificate_copy_ref(first).takeRetainedValue()),
+              let point = SecKeyCopyExternalRepresentation(key, nil) else { return nil }
         return Data(SHA256.hash(data: point as Data))
     }
 

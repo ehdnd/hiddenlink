@@ -630,6 +630,18 @@ func testDialPlanWithWrongTablet() {
     air.plan.see([])
     expect(air.plan.state, .open)
 
+    // 되던 주소에 남이 들어왔으면 그 주소를 잊는다. 그 뒤로는 보이는 이름들에 번갈아 건다.
+    air.answers = ["주소": .stranger]
+    air.loseAll()
+    air.run(2)
+    expect(air.plan.state, .searching)
+    air.plan.see(["셋째 이름"])
+    air.plan.see(["셋째 이름", "넷째 이름"])
+    air.run(10)
+    air.answers = ["셋째 이름": .open]
+    air.run(20)
+    expect(air.plan.state, .open)
+
     // 비밀값을 보내자마자 끊는 탭은 우리를 모르는 것이다. 세 번 보고 알리고, 그 뒤로는 드물게 건다.
     var shut = FakeAir()
     shut.answers = ["이름": .hangUp, "주소": .hangUp]
