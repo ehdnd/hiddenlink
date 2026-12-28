@@ -6,6 +6,8 @@ import Network
 final class SocksServer: @unchecked Sendable {
     /// 상태가 달라질 때마다 서버 큐에서 불린다. start() 전에 정한다.
     var onStatus: (@Sendable (ServerStatus) -> Void)?
+    /// 에어드롭 통로의 시험 기록에 남길 일. 서버 큐에서 불린다. start() 전에 정한다.
+    var onNote: (@Sendable (String) -> Void)?
 
     private static let maximumSessions = 2048
     /// 수신이 이만큼 연달아 실패해야 화면에 알린다. 그전에는 조용히 다시 시도한다.
@@ -44,10 +46,12 @@ final class SocksServer: @unchecked Sendable {
     private var listenerState = ServerStatus.Listener.stopped
     private var listenerFailures = 0
 
+    private let airLink: AirLink
+
     private var sessions: [ObjectIdentifier: SocksSession] = [:]
     private var codeGuard: CodeGuard
-    /// 마지막으로 맞는 코드를 낸 접속.
-    private var lastLogin: (time: ContinuousClock.Instant, isOnCable: Bool)?
+    /// 탭이 마지막으로 들어온 때와 길.
+    private var lastLogin: (time: ContinuousClock.Instant, way: TabletWay)?
     /// 코드가 맞지 않은 탭의 마지막 모습.
     private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant)?
 
@@ -55,6 +59,8 @@ final class SocksServer: @unchecked Sendable {
         self.configuration = configuration
         codeGuard = CodeGuard(code: configuration.code)
         egress = Egress(cellularOnly: configuration.cellularOnly)
+        airLink = AirLink(queue: queue)
+        airLink.delegate = self
         raiseOpenFileLimit()
     }
 
@@ -69,6 +75,7 @@ final class SocksServer: @unchecked Sendable {
             timer.activate()
             self.timer = timer
             startMonitors()
+            if let tablet = configuration.tablet { airLink.start(with: tablet) }
         }
     }
 
@@ -79,7 +86,8 @@ final class SocksServer: @unchecked Sendable {
             monitors.forEach { $0.cancel() }
             monitors = []
             closeListener(as: .stopped)
-            endSessions()
+            airLink.stop()
+            endSessions(over: [.network, .cable, .airDrop])
             link = nil
             cellular = .unavailable
             cellularPath = nil
@@ -94,7 +102,7 @@ final class SocksServer: @unchecked Sendable {
     func changeCode(to code: String) {
         queue.async { [self] in
             codeGuard = CodeGuard(code: code)
-            endSessions()
+            endSessions(over: [.network, .cable])
         }
     }
 
@@ -105,20 +113,45 @@ final class SocksServer: @unchecked Sendable {
             configuration.entrance = entrance
             guard timer != nil else { return }
             closeListener(as: .opening)
-            endSessions()
+            endSessions(over: [.network, .cable])
             linkDidChange()
         }
     }
 
+    /// 에어드롭 통로로 이을 탭을 바꾼다. nil이면 그 통로를 쓰지 않는다.
+    func changeTablet(to tablet: PairedTablet?) {
+        queue.async { [self] in
+            // 짝이 아니라고 나온 뒤에 같은 코드를 다시 찍었으면 처음부터 다시 해 본다.
+            guard configuration.tablet != tablet || airLink.state == .refused else { return }
+            configuration.tablet = tablet
+            guard timer != nil else { return }
+            airLink.stop()
+            endSessions(over: [.airDrop])
+            if let tablet { airLink.start(with: tablet) }
+            publish(.now)
+        }
+    }
+
+    /// 사용자가 앱으로 돌아왔다. 탭을 찾지 못하고 있었으면 바로 다시 찾는다.
+    func lookForTabletAgain() {
+        queue.async { [self] in airLink.lookAgain() }
+    }
+
     private func tick() {
         let now = ContinuousClock.now
-        // 1초마다 와야 할 차례가 크게 늦었다면 앱이 멈춰 있었던 것이다. 그사이 수신 소켓은 죽었을 수 있다.
-        if now - lastTick > .seconds(5) { closeListener(as: .opening) }
+        // 1초마다 와야 할 차례가 크게 늦었다면 앱이 멈춰 있었던 것이다. 그사이 소켓은 죽었을 수 있다.
+        let pause = now - lastTick
+        if pause > .seconds(5) {
+            onNote?("앱이 \(pause.components.seconds)초 동안 멈춰 있었음")
+            closeListener(as: .opening)
+            airLink.restart()
+        }
         lastTick = now
         checkLink()
         checkCellular()
         openListener()
         sessions.values.forEach { $0.tick(now) }
+        airLink.tick(now, isInUse: isAirDropInUse)
         traffic.measureSpeed(at: now)
         publish(now)
     }
@@ -132,12 +165,16 @@ final class SocksServer: @unchecked Sendable {
         status.acceptsTethering = configuration.entrance == .wifiAndTethering
         status.cellular = cellular
         status.hasVpn = hasVpn
+        status.airDrop = isAirDropInUse ? .open : airLink.state
+        status.airDropProofs = airLink.proofs
         let relaying = sessions.values.filter(\.isRelaying)
         status.connections = relaying.count
-        let login = lastLogin.flatMap { isRecent($0.time) ? $0 : nil }
-        if !relaying.isEmpty || login != nil {
+        var ways = Set(relaying.map(\.way))
+        // 에어드롭 통로가 끊긴 것은 바로 안다. 그때는 조금 전에 들어왔던 탭도 없는 것이다.
+        if let lastLogin, isRecent(lastLogin.time), lastLogin.way != .airDrop || status.airDrop == .open { ways.insert(lastLogin.way) }
+        if !ways.isEmpty {
             status.tablet = .connected
-            status.isOnCable = relaying.allSatisfy(\.isOnCable) && login?.isOnCable != false
+            status.way = [.network, .airDrop, .cable].first(where: ways.contains)
         } else if let lastAttempt, isRecent(lastAttempt.time) {
             status.tablet = lastAttempt.tablet
         }
@@ -309,12 +346,10 @@ final class SocksServer: @unchecked Sendable {
         guard configuration.entrance != .anywhere else { return }
         egress.localSubnets = link?.subnets ?? []
         if link?.ipv4 != old?.ipv4 {
-            // 옛 주소에 묶인 연결은 더는 쓸 수 없다. 케이블로 온 연결은 주소와 상관이 없다.
-            // 그런 접속도 받는 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
+            // 옛 주소에 묶인 연결은 더는 쓸 수 없다. 케이블이나 에어드롭 통로로 온 연결은 주소와 상관이 없다.
+            // 케이블로도 받는 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
             if configuration.entrance == .wifi { closeListener(as: .opening) }
-            sessions.values.filter { !$0.isOnCable }.forEach { $0.end(broken: true) }
-            if lastLogin?.isOnCable == false { lastLogin = nil }
-            lastAttempt = nil
+            endSessions(over: [.network])
         }
     }
 
@@ -405,28 +440,51 @@ final class SocksServer: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         // 수신을 닫은 뒤에도 이미 줄 서 있던 연결이 올 수 있다.
-        guard listener != nil, sessions.count < Self.maximumSessions,
-              configuration.entrance.welcomes(connection.endpoint.ipv4, in: link?.subnets ?? []) else {
+        guard listener != nil, configuration.entrance.welcomes(connection.endpoint.ipv4, in: link?.subnets ?? []) else {
             return connection.cancel()
         }
-        let session = SocksSession(client: connection, isOnCable: connection.endpoint.isLoopback,
-                                   egress: egress, traffic: traffic, queue: queue, delegate: self)
-        sessions[ObjectIdentifier(session)] = session
-        session.start()
+        makeSession(with: connection, over: connection.endpoint.isLoopback ? .cable : .network)?.start()
     }
 
-    private func endSessions() {
-        sessions.values.forEach { $0.end(broken: true) }
-        lastLogin = nil
+    private func makeSession(with client: NWConnection, over way: TabletWay) -> SocksSession? {
+        guard sessions.count < Self.maximumSessions else {
+            client.cancel()
+            return nil
+        }
+        let session = SocksSession(client: client, way: way, egress: egress, traffic: traffic, queue: queue, delegate: self)
+        sessions[ObjectIdentifier(session)] = session
+        return session
+    }
+
+    private func endSessions(over ways: Set<TabletWay>) {
+        sessions.values.filter { ways.contains($0.way) }.forEach { $0.end(broken: true) }
+        if let lastLogin, ways.contains(lastLogin.way) { self.lastLogin = nil }
         lastAttempt = nil
+    }
+
+    private var isAirDropInUse: Bool { sessions.values.contains { $0.way == .airDrop } }
+}
+
+extension SocksServer: AirLinkDelegate {
+    func airLinkDidChange() {
+        publish(.now)
+    }
+
+    func airLink(handsOver connection: NWConnection, after first: Data, isComplete: Bool) {
+        lastLogin = (.now, .airDrop)
+        makeSession(with: connection, over: .airDrop)?.start(after: first, isComplete: isComplete)
+    }
+
+    func airLink(notes line: String) {
+        onNote?(line)
     }
 }
 
 extension SocksServer: SocksSessionDelegate {
-    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict {
+    func session(from peer: NWEndpoint, over way: TabletWay, tried code: [UInt8]) -> CodeGuard.Verdict {
         let verdict = codeGuard.judge(code, from: peer.ipv4 ?? [])
         switch verdict {
-        case .right: lastLogin = (.now, isOnCable: peer.isLoopback)
+        case .right: lastLogin = (.now, way)
         case .wrong: lastAttempt = (.wrongCode, .now)
         case .refused: lastAttempt = (.tooManyWrongCodes, .now)
         }

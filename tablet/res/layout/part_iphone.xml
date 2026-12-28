@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 하나만 보인다. 꺼져 있을 때는 how_to, 아이폰을 찾을 때까지는 join, 찾은 뒤에는 tips. -->
+<!-- 하나만 보인다. 꺼져 있을 때는 how_to, 아이폰을 찾을 때까지는 join, 찾은 뒤에는 tips.
+     에어드롭 통로를 쓰면 how_to와 join 대신 air. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
@@ -62,6 +63,46 @@
         <TextView
             style="@style/Text.HowTo"
             android:text="@string/tips_3" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/air"
+        style="@style/Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            style="@style/Text.Title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:text="@string/air" />
+
+        <TextView
+            style="@style/Text.HowTo"
+            android:text="@string/air_1" />
+
+        <ImageView
+            android:id="@+id/air_qr"
+            android:layout_width="208dp"
+            android:layout_height="208dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="16dp"
+            android:contentDescription="@string/air_qr_description" />
+
+        <TextView
+            style="@style/Text.HowTo"
+            android:text="@string/air_2" />
+
+        <TextView
+            style="@style/Text.HowTo"
+            android:text="@string/air_3" />
+
+        <TextView
+            style="@style/Text.HowTo"
+            android:text="@string/air_4" />
     </LinearLayout>
 
     <LinearLayout

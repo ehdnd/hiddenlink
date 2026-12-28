@@ -39,6 +39,26 @@ public class EngineProtocolTest {
     }
 
     @Test
+    public void neverDialsThePhoneOverTheAirDropLink() throws JSONException {
+        LinkSettings settings = new LinkSettings("hl-1234", "password",
+                LinkSettings.WifiMode.AIRDROP, LinkSettings.Band.AUTO, 7890, "192.168.49.50",
+                List.of("1.1.1.1"), "012345");
+        assertSameJson("{\"t\":\"config\",\"port\":7890,\"user\":\"tab\",\"pass\":\"012345\","
+                        + "\"dns\":[\"1.1.1.1\"],\"dns_ip\":\"172.19.0.2\",\"addr\":\"\"}",
+                EngineProtocol.config(settings));
+    }
+
+    @Test
+    public void asksToWaitForThePairedPhone() throws JSONException {
+        AirPairing pairing = AirPairing.create();
+        JSONObject listen = new JSONObject(EngineProtocol.listen(7891, pairing));
+        assertSameJson("{\"t\":\"listen\",\"port\":7891,\"key\":\"" + pairing.key()
+                + "\",\"secret\":\"" + pairing.secret() + "\"}", listen.toString());
+        assertEquals(new Event.Listening(40_123),
+                EngineProtocol.parse("{\"t\":\"listening\",\"port\":40123}"));
+    }
+
+    @Test
     public void encodesNetworks() throws JSONException {
         assertSameJson("{\"t\":\"nets\",\"nets\":[{\"name\":\"swlan0\",\"addr\":\"192.168.49.1\","
                         + "\"prefix\":24}]}",

@@ -26,8 +26,10 @@ final class MainPage {
     private final StepCard internet;
     private final View howTo;
     private final View join;
+    private final View air;
     private final View tips;
     private final ImageView qr;
+    private final ImageView airQr;
     private final TextView networkName;
     private final TextView networkPassword;
     private final ToggleButton manualIpToggle;
@@ -36,7 +38,6 @@ final class MainPage {
     private final TextView manualIpMask;
     private Advice shownAdvice;
     private Advice shownOtherWifi;
-    private String shownQr;
 
     MainPage(View root, Runnable onStartStop, Consumer<Advice.Action> onAction) {
         this.context = root.getContext();
@@ -56,8 +57,10 @@ final class MainPage {
         internet = new StepCard(root.findViewById(R.id.step_internet), 3, R.string.step_internet);
         howTo = root.findViewById(R.id.how_to);
         join = root.findViewById(R.id.join);
+        air = root.findViewById(R.id.air);
         tips = root.findViewById(R.id.tips);
         qr = root.findViewById(R.id.qr);
+        airQr = root.findViewById(R.id.air_qr);
         networkName = root.findViewById(R.id.network_name);
         networkPassword = root.findViewById(R.id.network_password);
         manualIpToggle = root.findViewById(R.id.manual_ip_toggle);
@@ -68,18 +71,23 @@ final class MainPage {
                 manualIp.setVisibility(checked ? View.VISIBLE : View.GONE));
     }
 
-    void render(LinkStatus status, LinkSettings settings) {
+    /** @param pairing 에어드롭 통로로 이을 때 쓰는 것. 다른 방식이면 null이다. */
+    void render(LinkStatus status, LinkSettings settings, AirPairing pairing) {
         renderAdvice(Advice.of(status), status.running());
         renderOtherWifi(Advice.of(status.otherWifi()));
+        wifi.setTitle(pairing == null ? R.string.step_wifi : R.string.step_air);
         wifi.show(status.wifiStep(), wifiText(status), wifiDetail(status, settings));
         phone.show(status.phoneStep(), phoneText(status), status.phone().address());
         internet.show(status.internetStep(), internetText(status), internetDetail(status));
-        View card = !status.running() ? howTo : status.phoneFound() ? tips : join;
-        for (View each : new View[] {howTo, join, tips}) {
+        View card = status.phoneFound() ? tips : pairing != null ? air
+                : status.running() ? join : howTo;
+        for (View each : new View[] {howTo, join, air, tips}) {
             each.setVisibility(each == card ? View.VISIBLE : View.GONE);
         }
         if (card == join) {
             renderJoin(status, settings);
+        } else if (card == air) {
+            showQr(airQr, pairing.qrText());
         }
     }
 
@@ -103,6 +111,7 @@ final class MainPage {
             case OPEN_OUR_SETTINGS -> R.string.open_our_settings;
             case GET_SYSTEM_PERMISSION -> R.string.get_system_permission;
             case OPEN_WIFI_SETTINGS -> R.string.open_wifi_settings;
+            case OPEN_SHARE_WINDOW -> R.string.open_share_window;
         };
         action.setVisibility(label == 0 ? View.GONE : View.VISIBLE);
         if (label != 0) {
@@ -123,15 +132,18 @@ final class MainPage {
     private static int wifiText(LinkStatus status) {
         return switch (status.wifiStep()) {
             case OFF -> R.string.step_off;
-            case WORKING -> R.string.step_wifi_starting;
-            case NEEDS_USER -> R.string.step_hotspot_off;
-            case DONE -> status.wifi() == LinkStatus.Wifi.HIDDEN
+            case WORKING -> status.overAir()
+                    ? R.string.step_air_waiting : R.string.step_wifi_starting;
+            case NEEDS_USER -> status.overAir()
+                    ? R.string.step_air_off : R.string.step_hotspot_off;
+            case DONE -> status.overAir() ? R.string.step_air_open
+                    : status.wifi() == LinkStatus.Wifi.HIDDEN
                     ? R.string.step_wifi_hidden : R.string.step_wifi_external;
         };
     }
 
     private String wifiDetail(LinkStatus status, LinkSettings settings) {
-        if (status.wifiStep() != LinkStatus.Step.DONE) {
+        if (status.wifiStep() != LinkStatus.Step.DONE || status.overAir()) {
             return "";
         }
         return status.wifi() == LinkStatus.Wifi.HIDDEN
@@ -142,7 +154,8 @@ final class MainPage {
 
     private static int phoneText(LinkStatus status) {
         return switch (status.headline()) {
-            case STOPPED, FAILED, WIFI_STARTING, HOTSPOT_OFF -> R.string.step_waiting;
+            case STOPPED, FAILED, WIFI_STARTING, HOTSPOT_OFF, AIR_OFF, AIR_WAITING ->
+                    R.string.step_waiting;
             case SEARCHING -> R.string.step_phone_searching;
             case LOST -> R.string.step_phone_lost;
             case CODE_NEEDED -> R.string.step_phone_code_needed;
@@ -171,14 +184,7 @@ final class MainPage {
     }
 
     private void renderJoin(LinkStatus status, LinkSettings settings) {
-        String qrText = WifiQr.hiddenNetwork(settings.ssid(), settings.password());
-        if (!qrText.equals(shownQr)) {
-            shownQr = qrText;
-            BitmapDrawable image = new BitmapDrawable(context.getResources(),
-                    QrCode.render(qrText));
-            image.setFilterBitmap(false);
-            qr.setImageDrawable(image);
-        }
+        showQr(qr, WifiQr.hiddenNetwork(settings.ssid(), settings.password()));
         networkName.setText(settings.ssid());
         networkPassword.setText(settings.password());
 
@@ -190,6 +196,15 @@ final class MainPage {
             ManualIp values = ManualIp.forNetwork(status.nets().get(0));
             manualIpAddress.setText(values.address());
             manualIpMask.setText(values.mask());
+        }
+    }
+
+    private void showQr(ImageView view, String text) {
+        if (!text.equals(view.getTag())) {
+            view.setTag(text);
+            BitmapDrawable image = new BitmapDrawable(context.getResources(), QrCode.render(text));
+            image.setFilterBitmap(false);
+            view.setImageDrawable(image);
         }
     }
 }
