@@ -14,6 +14,7 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 
 	"hiddenlink/engine/internal/link"
+	"hiddenlink/engine/internal/socks"
 )
 
 const (
@@ -71,12 +72,11 @@ func (t *Tunnel) forwardTCP(r *tcp.ForwarderRequest, target netip.AddrPort) {
 	stop := context.AfterFunc(path.Life, cancel)
 	defer stop()
 
-	conn, err := path.Server.Connect(ctx, target)
+	proxy, err := path.Server.Connect(ctx, target)
 	if err != nil {
 		r.Complete(true)
 		return
 	}
-	proxy := conn.(*net.TCPConn)
 	defer proxy.Close()
 	app := accept(r)
 	if app == nil {
@@ -88,8 +88,7 @@ func (t *Tunnel) forwardTCP(r *tcp.ForwarderRequest, target netip.AddrPort) {
 	defer t.Stats.TCP.Add(-1)
 	stopReset := context.AfterFunc(ctx, func() {
 		app.endpoint.Abort()
-		proxy.SetLinger(0)
-		proxy.Close()
+		proxy.Reset()
 	})
 	defer stopReset()
 	t.relay(app, proxy, cancel)
@@ -167,11 +166,11 @@ func (c *appConn) lostBefore(done <-chan struct{}) bool {
 
 // relay copies in both directions until both have ended. The end of one is
 // passed on and leaves the other open; an error resets both connections.
-func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
+func (t *Tunnel) relay(app *appConn, proxy socks.Stream, reset func()) {
 	upDone, downDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(upDone)
-		if copyStream(proxy, app, &t.Stats.Up) != nil {
+		if copyStream(proxy, app, &t.Stats.Up, &t.Stats.Uploaded) != nil {
 			reset()
 			return
 		}
@@ -192,12 +191,14 @@ func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 
 // copyStream copies until the end of src. The buffer grows when there is a lot
 // to copy.
-func copyStream(dst io.Writer, src io.Reader, count *atomic.Uint64) error {
+func copyStream(dst io.Writer, src io.Reader, counts ...*atomic.Uint64) error {
 	buf := make([]byte, smallBuffer)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
-			count.Add(uint64(n))
+			for _, count := range counts {
+				count.Add(uint64(n))
+			}
 			if _, err := dst.Write(buf[:n]); err != nil {
 				return err
 			}

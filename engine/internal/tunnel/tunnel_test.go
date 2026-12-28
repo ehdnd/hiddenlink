@@ -3,7 +3,11 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	crand "crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +16,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -32,6 +37,7 @@ import (
 	"hiddenlink/engine/internal/dns"
 	"hiddenlink/engine/internal/fakephone"
 	"hiddenlink/engine/internal/faketablet"
+	"hiddenlink/engine/internal/inbound"
 	"hiddenlink/engine/internal/link"
 	"hiddenlink/engine/internal/socks"
 )
@@ -69,6 +75,7 @@ type bed struct {
 
 	mu       sync.Mutex
 	services map[uint16]func(*net.TCPConn)
+	silent   netip.AddrPort // takes TCP connections but never answers
 }
 
 // fixedLink is a Link that tests switch by hand.
@@ -153,19 +160,71 @@ func newBed(t *testing.T, mode socks.UDPMode) *bed {
 	}
 	b.phone.SetCode("123456")
 	b.phone.SetListenPacket(fakephone.ListenInternet)
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	go b.phone.Serve(l)
-
-	b.server = &socks.Server{
-		Addr: l.Addr().(*net.TCPAddr).AddrPort(), User: "tab", Pass: "123456", Dialer: &net.Dialer{},
+	b.server = &socks.Server{User: "tab", Pass: "123456", Dialer: &net.Dialer{}}
+	if phoneConnects {
+		b.server.Dialer, b.server.Framed = b.inbound(), true
+	} else {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		go b.phone.Serve(l)
+		b.server.Addr = l.Addr().(*net.TCPAddr).AddrPort()
 	}
 	b.setUDP(mode)
 	b.start(8500)
 	return b
+}
+
+// phoneConnects makes newBed use connections that the phone has made. It always
+// keeps some that nobody uses yet.
+var phoneConnects = false
+
+const spare = 16
+
+// Whatever holds when we connect to the phone has to hold the other way round.
+func TestPhoneConnects(t *testing.T) {
+	phoneConnects = true
+	defer func() { phoneConnects = false }()
+	for _, test := range []func(*testing.T){
+		TestTCPEcho, TestAppEndsFirst, TestServerEndsFirst, TestRefused, TestResetByServer, TestResetByApp,
+		TestManyConnections, TestLargeDownload, TestLargeUpload, TestOrphanedConnection, TestSlowReader,
+		TestLostLinkResetsFlows, TestFlowLimit, TestCloseWithOpenFlows, TestDNSOverTCPServer,
+		TestUDP, TestLargeDatagrams, TestSessionsEnd, TestSessionLimit, TestSessionWhoseProxyConnectionBreaks,
+		TestStuckSession, TestDNS, TestDNSInParallel, TestDNSFallsBackToTCP, TestDNSServerIsBlocked,
+		TestDNSWithoutUoT, TestDNSStuckStream,
+	} {
+		name := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
+		t.Run(name[strings.LastIndex(name, ".")+1:], test)
+	}
+}
+
+// inbound lets the phone connect to us.
+func (b *bed) inbound() socks.Dialer {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), crand.Reader)
+	if err != nil {
+		b.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		b.Fatal(err)
+	}
+	identity, err := inbound.Identity(pkcs8)
+	if err != nil {
+		b.Fatal(err)
+	}
+	secret := []byte("a secret of the test")
+	l, err := inbound.Listen(inbound.Config{TLS: identity, Secret: secret, Log: func(string, string, ...any) {}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(l.Close)
+	go b.phone.Keep(b.Context(), fakephone.Tablet{
+		Addr: fmt.Sprintf("127.0.0.1:%d", l.Port()), Pin: fakephone.Pin(&key.PublicKey), Secret: secret,
+	}, spare)
+	eventually(b.T, "the phone has connected", func() bool { return b.phone.Spare.Load() == spare })
+	return l
 }
 
 func (b *bed) setUDP(mode socks.UDPMode) {
@@ -229,6 +288,9 @@ func (b *bed) serve(port uint16, f func(*net.TCPConn)) {
 func (b *bed) dialInternet(target netip.AddrPort) (net.Conn, error) {
 	b.mu.Lock()
 	serve := b.services[target.Port()]
+	if target == b.silent {
+		serve = func(c *net.TCPConn) { io.Copy(io.Discard, c) }
+	}
 	b.mu.Unlock()
 	if serve == nil {
 		return nil, fakephone.Refusal(5)
@@ -601,7 +663,8 @@ func TestCloseWithOpenFlows(t *testing.T) {
 		for range 10 {
 			io.WriteString(b.dial(portEcho), "x")
 		}
-		go b.tryDial(portEcho) // may be in the middle of its handshake
+		tablet := b.tablet
+		go tablet.DialTCP(t.Context(), netip.AddrPortFrom(website, portEcho)) // may be in the middle of its handshake
 		for range 10 {
 			socket, err := b.tablet.DialUDP(netip.AddrPortFrom(website, 443))
 			if err != nil {
@@ -627,12 +690,19 @@ func TestCloseWithOpenFlows(t *testing.T) {
 	}
 }
 
-func openFiles(t *testing.T) int {
+// openFiles counts the descriptors, except for the pipes that Go keeps for the
+// next time that somebody copies from one socket to another, like our phone.
+func openFiles(t *testing.T) (count int) {
 	files, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(files)
+	for _, file := range files {
+		if target, err := os.Readlink("/proc/self/fd/" + file.Name()); err == nil && !strings.HasPrefix(target, "pipe:") {
+			count++
+		}
+	}
+	return count
 }
 
 func TestBrokenDevice(t *testing.T) {

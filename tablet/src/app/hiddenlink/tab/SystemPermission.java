@@ -24,6 +24,8 @@ import java.nio.charset.StandardCharsets;
 public final class SystemPermission extends Instrumentation {
     private static final String TAG = "HiddenLink";
     private static final String NAME = "android.permission.NETWORK_SETTINGS";
+    private static final String BY_APP = "by_app";
+    private boolean byApp;
 
     static boolean isMissing(Context context) {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
@@ -33,16 +35,17 @@ public final class SystemPermission extends Instrumentation {
     /**
      * 셸에서 실행하면 권한을 빌려주는 명령. 빌려준 뒤에는 강제로 끝내도 된다.
      *
-     * @param keepRunning 켜져 있는 앱에 그대로 붙인다. 앱이 꺼져 있으면 쓸 수 없다. false면 앱을 다시 띄운다.
+     * @param byApp 켜져 있는 앱이 자기 무선 디버깅으로 실행한다. false면 PC에서 실행하는 명령이고, 앱을 다시 띄운다.
      */
-    static String shellCommand(Context context, boolean keepRunning) {
-        return "am instrument -w " + (keepRunning ? "--no-restart " : "")
+    static String shellCommand(Context context, boolean byApp) {
+        return "am instrument -w " + (byApp ? "--no-restart -e " + BY_APP + " 1 " : "")
                 + new ComponentName(context, SystemPermission.class).flattenToShortString();
     }
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        byApp = arguments != null && arguments.containsKey(BY_APP);
         start();
     }
 
@@ -52,7 +55,7 @@ public final class SystemPermission extends Instrumentation {
         UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY);
         allowVpnFor(shell);
         shell.adoptShellPermissionIdentity(NAME);
-        PermissionService.onBorrowed(getTargetContext());
+        PermissionService.onBorrowed(getTargetContext(), byApp);
         // finish()를 부르면 권한이 돌아가므로 부르지 않는다.
     }
 

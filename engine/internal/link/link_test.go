@@ -38,6 +38,7 @@ type bench struct {
 	net      *fakephone.Net
 	statuses chan Status
 	received atomic.Uint64
+	uploaded atomic.Uint64
 	began    time.Time
 }
 
@@ -48,6 +49,7 @@ func run(t *testing.T, test func(b *bench)) {
 		b.Manager = NewManager(Options{
 			Dialer:   b.net,
 			Received: b.received.Load,
+			Uploaded: b.uploaded.Load,
 			Report:   func(s Status) { b.statuses <- s },
 			Log:      func(string, string, ...any) {},
 		})
@@ -679,6 +681,76 @@ func TestIdleLossOfInternet(t *testing.T) {
 	})
 }
 
+func TestUploadThatFillsTheUplink(t *testing.T) {
+	run(t, func(b *bench) {
+		var full atomic.Bool
+		p := newPhone("123456")
+		p.Dial = func(target netip.AddrPort) (net.Conn, error) {
+			if !full.Load() {
+				return fakephone.DialDNS(target)
+			}
+			near, far := net.Pipe()
+			go io.Copy(io.Discard, far) // the query waits behind the upload
+			return near, nil
+		}
+		b.bringUp(phoneAddr, p)
+		full.Store(true)
+		uploading, stop := context.WithCancel(b.Context())
+		go func() {
+			for uploading.Err() == nil {
+				b.uploaded.Add(8000)
+				time.Sleep(time.Second)
+			}
+		}()
+		b.expectNothing(5 * time.Minute)
+		stop()
+		b.expectWithin(internetInterval+checkInterval, NoInternet)
+	})
+}
+
+// Apps keep sending a little on open connections when the internet is gone.
+func TestLossWhileAppsKeepSending(t *testing.T) {
+	stalled := func(netip.AddrPort) (net.Conn, error) {
+		near, far := net.Pipe()
+		go io.Copy(io.Discard, far)
+		return near, nil
+	}
+	refused := func(netip.AddrPort) (net.Conn, error) { return nil, fakephone.Refusal(3) }
+	for _, c := range []struct {
+		name  string
+		dial  func(netip.AddrPort) (net.Conn, error)
+		bytes uint64 // every 100 ms
+	}{
+		{"small messages, nothing answers", stalled, 40},
+		{"upload, the phone has no route", refused, 8000},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run(t, func(b *bench) {
+				var lost atomic.Bool
+				p := newPhone("123456")
+				p.Dial = func(target netip.AddrPort) (net.Conn, error) {
+					if lost.Load() {
+						return c.dial(target)
+					}
+					return fakephone.DialDNS(target)
+				}
+				b.bringUp(phoneAddr, p)
+				lost.Store(true)
+				sending, stop := context.WithCancel(b.Context())
+				go func() {
+					for sending.Err() == nil {
+						b.uploaded.Add(c.bytes)
+						time.Sleep(100 * time.Millisecond)
+					}
+				}()
+				b.expectWithin(internetInterval+2*checkInterval, NoInternet)
+				stop()
+				time.Sleep(time.Second)
+			})
+		})
+	}
+}
+
 func TestLossWhileThereIsNoInternet(t *testing.T) {
 	run(t, func(b *bench) {
 		p := newPhone("123456")
@@ -712,6 +784,7 @@ func TestNoSecretsInMessages(t *testing.T) {
 		m := NewManager(Options{
 			Dialer:   network,
 			Received: func() uint64 { return 0 },
+			Uploaded: func() uint64 { return 0 },
 			Report:   func(s Status) { lines = append(lines, fmt.Sprintf("%+v", s)) },
 			Log:      func(_, format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) },
 		})

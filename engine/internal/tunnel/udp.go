@@ -122,8 +122,8 @@ func (t *Tunnel) evictSession() {
 }
 
 func (t *Tunnel) endSession(s *session) {
+	defer t.Stats.UDP.Add(-1) // once nothing of it is left
 	s.close()
-	t.Stats.UDP.Add(-1)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.sessions[s.app] == s {

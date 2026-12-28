@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import app.hiddenlink.tab.LinkStatus.Headline;
+import app.hiddenlink.tab.LinkStatus.OtherWifi;
 import app.hiddenlink.tab.LinkStatus.Step;
 import app.hiddenlink.tab.LinkStatus.Wifi;
 
@@ -53,6 +54,30 @@ public class LinkStatusTest {
     public void restartingTheAccessPointHidesOldPhoneState() {
         assertShows(found(PhoneState.Kind.UP, true).withWifi(Wifi.STARTING),
                 Headline.WIFI_STARTING, Step.WORKING, Step.OFF, Step.OFF);
+    }
+
+    @Test
+    public void otherWifiDoesNotChangeTheRest() {
+        LinkStatus connected = found(PhoneState.Kind.UP, true);
+        LinkStatus warned = connected.withOtherWifi(OtherWifi.CONNECTED);
+        assertEquals(OtherWifi.CONNECTED, warned.otherWifi());
+        assertShows(warned, Headline.CONNECTED, Step.DONE, Step.DONE, Step.DONE);
+        assertEquals(OtherWifi.CONNECTED, warned.withWifi(Wifi.EXTERNAL).withNets(List.of())
+                .withPhone(PhoneState.IDLE).withVpn(false).withSpeed(SpeedMeter.Speed.ZERO).otherWifi());
+        assertEquals(connected, warned.withOtherWifi(OtherWifi.NONE));
+        assertEquals(OtherWifi.NONE, LinkStatus.STOPPED.otherWifi());
+        assertShows(LinkStatus.STOPPED.withOtherWifi(OtherWifi.LEFT_ON), Headline.STOPPED,
+                Step.OFF, Step.OFF, Step.OFF);
+    }
+
+    @Test
+    public void anotherReasonForStoppingKeepsTheWifiNotice() {
+        LinkStatus ended = LinkStatus.STOPPED.withOtherWifi(OtherWifi.LEFT_ON);
+        LinkStatus refused = ended.withProblem(Problem.VPN_NEEDS_CONSENT);
+        assertEquals(Headline.FAILED, refused.headline());
+        assertEquals(LinkStatus.stoppedBy(Problem.VPN_NEEDS_CONSENT),
+                refused.withOtherWifi(OtherWifi.NONE));
+        assertEquals(ended, refused.withProblem(null));
     }
 
     @Test

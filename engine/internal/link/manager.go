@@ -21,6 +21,8 @@ const (
 	learnInterval    = 60 * time.Second // between attempts to get UDP or pipelining to work
 	doubtInterval    = 10 * time.Second // between UDP probes that traffic asks for
 
+	busyUplink = 16 << 10 // so many bytes go up during a probe when it had to wait behind them
+
 	graceTime = 60 * time.Second // until the connections through a lost server are given up
 )
 
@@ -51,6 +53,7 @@ type Config struct {
 	Pass      string
 	Resolvers []netip.AddrPort
 	Fixed     netip.AddrPort // if valid, the only place to look
+	Inbound   socks.Dialer   // if set, the phone connects to us, and there is no place to look
 }
 
 // Path is the way to the internet while the link is up. It never changes; the
@@ -66,6 +69,7 @@ type Path struct {
 type Options struct {
 	Dialer   socks.Dialer
 	Received func() uint64 // how many bytes have arrived through the server so far
+	Uploaded func() uint64 // how many bytes TCP connections have sent through it so far
 	Report   func(Status)  // is called for every change
 	Log      func(level, format string, args ...any)
 }
@@ -217,7 +221,7 @@ func (m *Manager) Run(ctx context.Context) {
 	var last netip.AddrPort
 	for ctx.Err() == nil {
 		in := m.newest(ctx)
-		if s != nil && !in.allows(s.server.Addr) {
+		if s != nil && !in.fits(s.server) {
 			s.end()
 			s = nil
 		}
@@ -225,7 +229,7 @@ func (m *Manager) Run(ctx context.Context) {
 			m.watch(in, s)
 			continue
 		}
-		if len(in.nets) == 0 && !in.Fixed.IsValid() {
+		if len(in.nets) == 0 && !in.Fixed.IsValid() && in.Inbound == nil {
 			m.announce(Status{State: Idle}, nil)
 			<-in.ctx.Done()
 			continue
@@ -376,6 +380,7 @@ func (m *Manager) login(ctx context.Context, s *session) error {
 
 // probe checks whether the internet can be reached.
 func (m *Manager) probe(ctx context.Context, in input, s *session) error {
+	uploaded := m.Uploaded()
 	rtt, err := probeInternet(ctx, s.server, in.Resolvers)
 	s.probed = time.Now()
 	settle(m.internetDoubt)
@@ -387,6 +392,9 @@ func (m *Manager) probe(ctx context.Context, in input, s *session) error {
 	}
 	if err := m.login(ctx, s); err != nil {
 		return err
+	}
+	if s.online && !errors.Is(err, socks.NetworkUnreachable) && m.Uploaded()-uploaded >= busyUplink {
+		return nil // a long upload fills a weak uplink, and the probe waits behind it
 	}
 	s.online = false
 	m.announce(Status{State: NoInternet, Addr: s.server.Addr, Msg: explain(err)}, nil)

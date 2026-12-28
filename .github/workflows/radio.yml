@@ -1,0 +1,28 @@
+name: 무선 계층
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["ci/radio/**", "engine/**", "iphone/hiddenlink.py", "bench/fakeapp.py", ".github/workflows/radio.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  radio:
+    name: 숨긴 이름이 남에게 보이는가
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: cd engine && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/engine" .
+      - name: 가상 Wi-Fi 도구 설치
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq hostapd wpasupplicant iw tcpdump rfkill >/dev/null
+      - name: 탭, 아이폰, 구경꾼
+        run: sudo ci/radio/run.sh "$RUNNER_TEMP/engine"

@@ -28,7 +28,9 @@ type Tablet struct {
 	fd    int
 }
 
-// New returns a tablet and the descriptor of its tun device for the engine.
+// New returns a tablet and the descriptor of its tun device for the engine. It
+// is one end of a socket pair, as another app may hand it over, too. So the
+// engine must only read and write, and not use ioctls that a tun device knows.
 func New(mtu uint32) (t *Tablet, tun int, err error) {
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {

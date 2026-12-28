@@ -12,7 +12,7 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
 
     enum Action {
         NONE, ENTER_CODE, OPEN_HOTSPOT_SETTINGS, OPEN_APP_PERMISSIONS, OPEN_VPN_SETTINGS,
-        OPEN_OUR_SETTINGS, GET_SYSTEM_PERMISSION
+        OPEN_OUR_SETTINGS, GET_SYSTEM_PERMISSION, OPEN_WIFI_SETTINGS
     }
 
     private static Advice tell(int title, int guide) {
@@ -32,8 +32,8 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
             case STOPPED -> tell(R.string.stopped, R.string.stopped_guide);
             case FAILED -> of(status.problem());
             case WIFI_STARTING -> tell(R.string.wifi_starting, R.string.please_wait);
-            case HOTSPOT_OFF -> first(Action.OPEN_HOTSPOT_SETTINGS,
-                    R.string.hotspot_off, R.string.hotspot_off_guide);
+            case HOTSPOT_OFF -> first(Action.OPEN_HOTSPOT_SETTINGS, R.string.hotspot_off,
+                    status.vpn() ? R.string.hotspot_lost_guide : R.string.hotspot_off_guide);
             case SEARCHING -> tell(R.string.searching, R.string.searching_guide);
             case CODE_NEEDED -> first(Action.ENTER_CODE,
                     R.string.code_needed, R.string.code_needed_guide);
@@ -42,6 +42,17 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
             case CONNECTING -> tell(R.string.connecting, R.string.please_wait);
             case CONNECTED -> tell(R.string.connected, R.string.connected_guide);
             case LOST -> tell(R.string.lost, R.string.lost_guide);
+        };
+    }
+
+    /** 상태와 함께 알릴, 탭의 일반 Wi-Fi 이야기. 없으면 null이다. */
+    static Advice of(LinkStatus.OtherWifi otherWifi) {
+        return switch (otherWifi) {
+            case NONE -> null;
+            case CONNECTED -> retryOr(Action.OPEN_WIFI_SETTINGS,
+                    R.string.other_wifi, R.string.other_wifi_guide);
+            case LEFT_ON -> retryOr(Action.OPEN_WIFI_SETTINGS,
+                    R.string.wifi_left_on, R.string.wifi_left_on_guide);
         };
     }
 
@@ -66,7 +77,7 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
                     R.string.wifi_name_visible, R.string.wifi_name_visible_guide);
             case WIFI_STOPPED -> tell(R.string.wifi_stopped, R.string.wifi_stopped_guide);
             case ENGINE_FAILED -> tell(R.string.engine_failed, R.string.engine_failed_guide);
-            case VPN_NEEDS_CONSENT -> tell(
+            case VPN_NEEDS_CONSENT -> retryOr(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_needs_consent, R.string.vpn_needs_consent_guide);
             case VPN_FAILED -> first(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_failed, R.string.vpn_failed_guide);

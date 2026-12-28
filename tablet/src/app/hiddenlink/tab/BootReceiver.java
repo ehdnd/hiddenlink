@@ -8,7 +8,10 @@ import android.content.Intent;
 public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (SystemPermission.isMissing(context) && PermissionService.canBorrowAlone(context)) {
+        PermissionService.turnOffLeftDebugging(context);
+        boolean needed = new SettingsStore(context).load().wifiMode() == LinkSettings.WifiMode.BUILT_IN
+                && SystemPermission.isMissing(context);
+        if (needed && PermissionService.canBorrowAlone(context) && PermissionService.stage().isOver()) {
             PermissionService.startAlone(context);
         }
     }

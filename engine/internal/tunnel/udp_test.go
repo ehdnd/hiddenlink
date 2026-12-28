@@ -5,9 +5,11 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -56,8 +58,15 @@ func (b *bed) expectReply(socket *gonet.UDPConn, to, payload string) {
 	}
 }
 
+// possible leaves out what needs an address of the phone if there is none.
+func possible(modes ...socks.UDPMode) []socks.UDPMode {
+	return slices.DeleteFunc(modes, func(mode socks.UDPMode) bool {
+		return phoneConnects && mode == socks.UDPAssociate
+	})
+}
+
 func TestUDP(t *testing.T) {
-	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPAssociate} {
+	for _, mode := range possible(socks.UDPOverTCP, socks.UDPAssociate) {
 		t.Run(string(mode), func(t *testing.T) {
 			b := newBed(t, mode)
 			one, two := b.listenUDP(), b.listenUDP()
@@ -72,15 +81,16 @@ func TestUDP(t *testing.T) {
 			if n := b.stats.UDP.Load(); n != 2 {
 				t.Errorf("counted %d sessions, want 2", n)
 			}
-			if up, down := b.stats.Up.Load(), b.stats.Down.Load(); up != 48 || down != 48 {
-				t.Errorf("counted %d bytes up and %d down, want 48", up, down)
-			}
+			// A reply can be faster than the counter of what it answers.
+			eventually(t, "48 bytes are counted each way", func() bool {
+				return b.stats.Up.Load() == 48 && b.stats.Down.Load() == 48
+			})
 		})
 	}
 }
 
 func TestLargeDatagrams(t *testing.T) {
-	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPAssociate} {
+	for _, mode := range possible(socks.UDPOverTCP, socks.UDPAssociate) {
 		b := newBed(t, mode)
 		for _, mtu := range []uint32{1500, 8500} {
 			b.start(mtu)
@@ -240,7 +250,7 @@ func (b *bed) ask(query []byte) (answer []byte, took time.Duration) {
 }
 
 func TestDNS(t *testing.T) {
-	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPAssociate, socks.UDPNone, socks.UDPUnknown} {
+	for _, mode := range possible(socks.UDPOverTCP, socks.UDPAssociate, socks.UDPNone, socks.UDPUnknown) {
 		b := newBed(t, mode)
 		for _, name := range []string{"one.example", "two.example"} {
 			query := dns.Query(name)
@@ -304,6 +314,130 @@ func TestDNSFallsBackToTCP(t *testing.T) {
 	if _, took := b.ask(query); took > udpTimeout {
 		t.Errorf("the next query took %v", took)
 	}
+}
+
+// lossyInternet swallows the datagrams to one address, like a carrier that blocks a DNS server.
+type lossyInternet struct {
+	net.PacketConn
+	blocked netip.Addr
+}
+
+func (c lossyInternet) WriteTo(b []byte, to net.Addr) (int, error) {
+	if to.(*net.UDPAddr).AddrPort().Addr().Unmap() == c.blocked {
+		return len(b), nil
+	}
+	return c.PacketConn.WriteTo(b, to)
+}
+
+// Only the first queries wait for a DNS server that never answers.
+func TestDNSServerIsBlocked(t *testing.T) {
+	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPNone} {
+		b := newBed(t, mode)
+		b.phone.SetListenPacket(func() (net.PacketConn, error) {
+			conn, err := fakephone.ListenInternet()
+			return lossyInternet{conn, resolver1.Addr()}, err
+		})
+		b.mu.Lock()
+		b.silent = resolver1
+		b.mu.Unlock()
+		for i := range 4 {
+			query := dns.Query("example.org")
+			answer, took := b.ask(query)
+			if !bytes.Equal(answer, fakephone.Answer(query)) {
+				t.Errorf("%q: got %q", mode, answer)
+			}
+			if i >= tolerated && took > 300*time.Millisecond {
+				t.Errorf("%q: query %d took %v", mode, i+1, took)
+			}
+		}
+	}
+}
+
+func TestDetour(t *testing.T) {
+	other := netip.MustParseAddrPort("9.9.9.9:53")
+	list := []netip.AddrPort{resolver1, resolver2}
+	query := dns.Query("example.org")
+	good, bad := fakephone.Answer(query), dns.ServFail(query)
+	// ask lets one of the servers answer the next query, and says who was asked first.
+	ask := func(d *detour, servers []netip.AddrPort, from netip.AddrPort, answer []byte) netip.AddrPort {
+		asked := d.order(servers)
+		d.learn(asked, from, answer)
+		return asked[0]
+	}
+	onDetour := func(t *testing.T) *detour {
+		d := &detour{}
+		for range tolerated {
+			if first := ask(d, list, resolver2, good); first != resolver1 {
+				t.Fatalf("asked %v too early", first)
+			}
+		}
+		if first := ask(d, list, resolver2, good); first != resolver2 {
+			t.Fatalf("still asks %v", first)
+		}
+		return d
+	}
+
+	t.Run("single losses", func(t *testing.T) {
+		d := &detour{}
+		for range 10 {
+			for _, from := range []netip.AddrPort{resolver2, resolver1} {
+				if first := ask(d, list, from, good); first != resolver1 {
+					t.Fatalf("asked %v", first)
+				}
+			}
+		}
+	})
+	t.Run("a server that refuses", func(t *testing.T) {
+		d := &detour{}
+		for range 10 {
+			if first := ask(d, list, resolver2, bad); first != resolver1 {
+				t.Fatalf("asked %v", first)
+			}
+		}
+	})
+	t.Run("the detour fails", func(t *testing.T) {
+		for _, end := range []struct {
+			from   netip.AddrPort
+			answer []byte
+		}{{resolver1, good}, {resolver2, bad}} {
+			d := onDetour(t)
+			ask(d, list, end.from, end.answer)
+			if first := d.order(list)[0]; first != resolver1 {
+				t.Errorf("asks %v", first)
+			}
+		}
+	})
+	t.Run("another list", func(t *testing.T) {
+		d := onDetour(t)
+		old := d.order(list)
+		changed := []netip.AddrPort{other, resolver2}
+		if first := d.order(changed)[0]; first != other {
+			t.Errorf("asks %v", first)
+		}
+		for range tolerated {
+			d.learn(old, resolver2, good) // answers to queries from before
+		}
+		if first := d.order(changed)[0]; first != other {
+			t.Errorf("asks %v after late answers", first)
+		}
+	})
+	t.Run("another chance", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := onDetour(t)
+			time.Sleep(detourLength)
+			for _, want := range []netip.AddrPort{resolver1, resolver2} { // one miss is enough now
+				if first := ask(d, list, resolver2, good); first != want {
+					t.Errorf("asked %v, want %v", first, want)
+				}
+			}
+			time.Sleep(detourLength)
+			ask(d, list, resolver1, good)
+			ask(d, list, resolver2, good)
+			if first := d.order(list)[0]; first != resolver1 {
+				t.Errorf("asks %v although the first one answers again", first)
+			}
+		})
+	})
 }
 
 func TestDNSWithoutUoT(t *testing.T) {
@@ -370,7 +504,7 @@ func TestDNSStuckStream(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			if _, err := m.ask(t.Context(), dns.Query("example.org")); err == nil {
+			if _, _, err := m.ask(t.Context(), dns.Query("example.org"), m.path.Resolvers); err == nil {
 				t.Error("got an answer")
 			}
 		})

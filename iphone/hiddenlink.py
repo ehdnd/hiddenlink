@@ -39,10 +39,10 @@ CELLULAR = ["pdp_ip%d" % number for number in range(10)]
 
 if DARWIN:
     SIOCGIFADDR, SIOCGIFNETMASK = 0xC0206921, 0xC0206925
-    KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_COUNT = 0x10, 0x101, 0x102
+    KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_COUNT, NOTSENT_LOWAT = 0x10, 0x101, 0x102, 0x201
 else:
     SIOCGIFADDR, SIOCGIFNETMASK = 0x8915, 0x891B
-    KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_COUNT = 4, 5, 6
+    KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_COUNT, NOTSENT_LOWAT = 4, 5, 6, 25
 IP_BOUND_IF, IPV6_BOUND_IF = 25, 125  # Darwin
 FAMILY = {4: socket.AF_INET, 6: socket.AF_INET6}
 
@@ -73,7 +73,11 @@ DNS_SERVER_V6 = ipaddress.ip_address("2606:4700:4700::1111")
 DNS_A, DNS_AAAA = 1, 28
 
 CHUNK = 64 * 1024  # the most that is held in memory per direction of a connection
+RECEIVE_BUFFER = 512 * 1024  # of a connection from the tablet
+UNSENT_LIMIT = 128 * 1024  # of a connection to the internet
 CACHE_SIZE = 1000
+WRONG_CODES, WRONG_CODE_MEMORY = 10, 600  # so many different wrong codes in so many seconds
+REFUSAL_SHOWN = 30
 HANDSHAKE_TIMEOUT = 30
 CONNECT_TIMEOUT = 10
 DNS_TIMEOUT = 2
@@ -195,6 +199,17 @@ async def readable(sock):
         await ready
     finally:
         loop.remove_reader(sock)
+
+
+async def writable(sock):
+    """Wait until a socket wants more data."""
+    loop = asyncio.get_running_loop()
+    ready = loop.create_future()
+    loop.add_writer(sock, lambda: ready.done() or ready.set_result(None))
+    try:
+        await ready
+    finally:
+        loop.remove_writer(sock)
 
 
 # ---------------------------------------------------------------- the way out
@@ -502,6 +517,9 @@ class Server:
         self.received = self.sent = 0  # bytes from and to the internet
         self.timeouts = 0  # connects in a row that got no answer
         self.settling = None  # task that looks for a way out that works
+        self.guests = set()  # devices whose last code was right
+        self.wrong = {}  # wrong code -> when it was tried first
+        self.refused = None  # when a code was last not looked at because of them
         self.listener = None
         self.accepting = None
         self._look_around()
@@ -549,6 +567,9 @@ class Server:
         try:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.setblocking(False)
+            # A weak uplink has to slow the tablet down. In large buffers an upload seems done long before it is,
+            # and apps lose their patience with the answer.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECEIVE_BUFFER)
             listener.bind(("" if self.listen == "auto" else self.listen, self.port))
             listener.listen(512)
         except BaseException:
@@ -629,7 +650,10 @@ class Server:
         _, size = await stream.read(2)
         user = await stream.read(size)
         password = await stream.read((await stream.read(1))[0])
-        if not (hmac.compare_digest(user, USER) & hmac.compare_digest(password, self.code)):
+        right = self._judge(stream.sock.getpeername()[0], password if user == USER else b"")
+        if right is None:
+            return None
+        if not right:
             self.log("wrong code")
             await stream.send(b"\x01\x01")
             await asyncio.sleep(1)
@@ -643,6 +667,23 @@ class Server:
         except Rejected as error:
             await stream.send(reply(error.code))
             return None
+
+    def _judge(self, peer, code):
+        """Whether the code is right. None when others have been wrong too often: then it is not even looked at.
+
+        A tablet that repeats an outdated code counts once, and a device that knew the code is never locked out.
+        """
+        now = time.monotonic()
+        self.wrong = {code: since for code, since in self.wrong.items() if now - since < WRONG_CODE_MEMORY}
+        if peer not in self.guests and code not in self.wrong and len(self.wrong) >= WRONG_CODES:
+            self.refused = now
+            return None
+        if hmac.compare_digest(code, self.code):
+            self.guests.add(peer)
+            return True
+        self.guests.discard(peer)
+        self.wrong.setdefault(code, now)
+        return False
 
     async def _fulfil(self, stream, host, port):
         if isinstance(host, bytes) and host.lower() == UOT_HOST:
@@ -660,6 +701,7 @@ class Server:
         self.log(name)
         with closing(upstream):
             upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            upstream.setsockopt(socket.IPPROTO_TCP, NOTSENT_LOWAT, UNSENT_LIMIT)
             link = self.links[asyncio.current_task()]
             link.own_addresses.add(upstream.getsockname()[0])
             await stream.send(reply(OK))
@@ -690,6 +732,7 @@ class Server:
             or address.is_multicast
             or address.is_unspecified
             or (self.wifi is not None and address in self.wifi.network)
+            or str(address) in (self.egress.v4, self.egress.v6)
         )
 
     async def _dial(self, host, port):
@@ -748,6 +791,8 @@ class Server:
             if not data:
                 target.shutdown(socket.SHUT_WR)
                 return
+            if counter == "sent":
+                await writable(target)  # Darwin applies NOTSENT_LOWAT only to those who ask
             await loop.sock_sendall(target, data)
             link.moved += len(data)
             setattr(self, counter, getattr(self, counter) + len(data))
@@ -897,7 +942,8 @@ def describe_wifi(server):
     if server.wifi.ip.is_link_local:
         return [
             "Wi-Fi 주소  자동으로 받지 못함",
-            "  태블릿 앱의 '아이폰 수동 IP' 값을",
+            "  태블릿 앱에서 'Wi-Fi에는 연결됐는데",
+            "  찾지 못하나요?'를 누르고, 나온 값을",
             "  설정 > Wi-Fi > (i) > IP 구성 > 수동에",
             "  넣어 주세요.",
         ]
@@ -913,6 +959,16 @@ def describe_egress(egress):
         "셀룰러      연결 안 됨",
         "  설정 > 셀룰러에서 셀룰러 데이터와",
         "  이 앱의 셀룰러 사용을 켜 주세요.",
+    ]
+
+
+def describe_guard(server):
+    if server.refused is None or time.monotonic() - server.refused > REFUSAL_SHOWN:
+        return []
+    return [
+        "틀린 코드가 너무 많이 들어왔습니다",
+        "  Ctrl-C로 끄고 다시 실행한 뒤",
+        "  탭에 연결 코드를 다시 넣어 주세요.",
     ]
 
 
@@ -1005,7 +1061,7 @@ async def serve(options, screen):
         )
         return 1
 
-    shown = describe_wifi(server), describe_egress(egress)
+    shown = describe_wifi(server), describe_egress(egress), []
     screen.line("", "히든링크 아이폰 서버", "-" * 36, *shown[0], *shown[1])
     screen.line("포트        %d" % options.port, "연결 코드   %s" % code, "-" * 36)
     screen.line("태블릿 앱에 연결 코드를 넣어 주세요.", "쓰는 동안 이 화면을 켜 두세요.")
@@ -1018,9 +1074,9 @@ async def serve(options, screen):
             server.restart()
         wall_clock = time.time()
         server.refresh()
-        now = describe_wifi(server), describe_egress(egress)
+        now = describe_wifi(server), describe_egress(egress), describe_guard(server)
         for before, after in zip(shown, now):
-            if after != before:
+            if after and after != before:
                 screen.line(*after)
         shown = now
         seconds, clock = time.monotonic() - clock, time.monotonic()
