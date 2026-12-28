@@ -31,8 +31,12 @@ final class AppModel: ObservableObject {
     @Published var usesAirDrop: Bool {
         didSet {
             defaults.set(usesAirDrop, forKey: Key.usesAirDrop)
-            if usesAirDrop { diary.start("에어드롭 통로를 켬") } else { diary.stop() }
             server.changeTablet(to: usesAirDrop ? tablet : nil)
+            if usesAirDrop { return diary.start("에어드롭 통로를 켬") }
+            // 서버가 끊으면서 남기는 말까지 적는다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+                if !usesAirDrop { diary.stop() }
+            }
         }
     }
     @Published var isAskingToPair = false
