@@ -89,7 +89,7 @@ close_air_link() { adb shell su 0 ip link del mosey0; }
 answer_as_phone() { # 아이폰 앱이 통로에서 하는 mDNS 답
   printf '\0\0\204\0\0\0\0\1\0\0\0\0\13_hiddenlink\4_tcp\5local\0\0\14\0\1' >"$SHOTS/answer"
   adb push "$SHOTS/answer" /data/local/tmp/answer >/dev/null; rm "$SHOTS/answer"
-  adb shell "su 0 sh -c 'nc -u -w 1 ff02::fb%mosey0 5353 </data/local/tmp/answer; rm /data/local/tmp/answer'"
+  adb shell "su 0 sh -c 'timeout 2 nc -u ff02::fb%mosey0 5353 </data/local/tmp/answer; rm /data/local/tmp/answer'" # nc는 스스로 끝나지 않는다
 }
 app_file() { adb shell su 0 cat "/data/data/$PKG/$1"; }
 air_code() { app_file shared_prefs/settings.xml | sed -n 's/.*name="air_code">\([^<]*\)<.*/\1/p'; }
