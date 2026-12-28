@@ -17,7 +17,9 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
-  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; fi
+  if "${@:2}"; then echo "통과: $1"; return; fi
+  echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
+  adb logcat -d -v time -s HiddenLink:V | tail -15 | cut -c1-240
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -98,6 +100,7 @@ start_air_phone() { # <QR 코드의 값> [열어 둘 연결 수]. 탭이 마지�
   "$AIR_PHONE" -tablet "hiddenlink://tab?k=$1" -connect 127.0.0.1:7891 -spare "${2:-16}" >>"$AIR_LOG" 2>&1 & AIR_PID=$!
 }
 share_window() { adb shell dumpsys window | grep mCurrentFocus | grep -i -E 'chooser|resolver' >/dev/null; }
+awake() { adb shell dumpsys power | grep 'mWakefulness=Awake' >/dev/null; }
 keeps_screen_on() { adb shell dumpsys power | grep "SCREEN_DIM_WAKE_LOCK.*'hiddenlink:air'" >/dev/null; }
 quick_share() { adb shell dumpsys activity activities | grep 'Hist .*nearby' >/dev/null; } # 다른 화면에 가려져 있어도 찾는다
 turn() { adb shell "settings put system accelerometer_rotation 0; settings put system user_rotation $1"; sleep 3; } # 0은 가로, 1은 세로
@@ -174,20 +177,48 @@ tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
 ROOT=1
-step '주소 지우기 되풀이'
-adb shell svc data disable
-for i in $(seq 14); do
-  echo "== $i"
-  if [ $((i % 2)) = 0 ]; then
-    adb shell "su 0 kill -STOP \$(pidof $PKG); su 0 kill -9 \$(pidof hostapd)"
-    wait_for 40 on_wifi || echo '일반 Wi-Fi가 돌아오지 않음'
-    adb shell "su 0 kill -CONT \$(pidof $PKG)"; wait_for 20 hotspot || echo '숨김 Wi-Fi가 켜지지 않음'
-    see '^연결되었습니다$' 40 || echo '다시 연결되지 않음'
-    send_over_ap
-  fi
-  AP=$(ap_name); adb logcat -c
-  adb shell "echo \$(date +%T.%N | cut -c1-12) $AP; ip -4 -o addr; su 0 ip -4 addr flush dev $AP; echo \$(date +%T.%N | cut -c1-12) flush \$?; for k in \$(seq 36); do echo \$(date +%T.%N | cut -c1-12) \$(ip -4 -o addr show dev $AP); sleep 0.25; done" | uniq -f1 -c
-  adb logcat -d -v time | grep -i "HiddenLink\|IpServer\|Tethering\|netd\|SoftAp\|IpClient\|DhcpServer" | cut -c1-200 | tail -45
-  see '^연결되었습니다$' 40 && echo '연결되어 있음' || { echo '연결되지 않음'; shot broken; $UI text .; }
+step '모바일 인터페이스를 누가 쓰는가'
+who() { adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o 'network{[0-9]*}\|ni{[^}]*}\|InterfaceName: [a-z0-9]*' | tr '\n' ' '; echo; }
+who; adb shell ip -4 -o addr
+for turn in 1 2 3 4; do
+  adb shell svc data disable; echo "$turn: 데이터 끔 $(adb shell date +%T)"
+  for _ in $(seq 12); do who; sleep 2; done | uniq -c
+  adb shell svc data enable; echo "$turn: 데이터 켬 $(adb shell date +%T)"
+  for _ in $(seq 5); do who; sleep 2; done | uniq -c
 done
+adb shell svc data disable; sleep 5; who; adb shell ip -4 -o addr
+adb logcat -d -v time -s HiddenLink:V | grep '탭이 만든' | cut -c1-240
+tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+
+step '에어드롭 통로 고르기'
+adb shell settings put global bluetooth_on 1 # 앱은 스위치만 본다. 블루투스가 꺼진 채로 나오는 판이 있다
+tap '^설정$' 10; check '에어드롭 통로를 고름' tap '^에어드롭 통로 \(시험\)$' 8
+check '쓰지 않는 칸은 숨김' eval 'see "^짝 새로 만들기$" 5 && not see "^(비밀번호|주파수|아이폰의 포트)$" 0'; shot air-settings
+tap '^저장$' 15; check '짝을 지을 QR 코드가 나옴' see '^아이폰과 짝을 짓는 QR 코드$' 8; shot air-steps
+check '통로에 필요한 탭의 Wi-Fi를 끄라던 안내가 사라짐' not see "$LEFT_ON" 0
+tap '^연결 시작$' 10; check '통로를 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10; shot air-waiting
+check '기다리는 동안 화면을 켜 둠' keeps_screen_on
+sleep 8 # 일반 Wi-Fi 경고가 알림으로 떠 있는 동안에는 앱의 버튼이 눌리지 않는 판(17)이 있다
+check '탭의 공유 창 열기를 누름' tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window; sleep 2; shot air-share
+in_front || adb shell input keyevent BACK; check '창을 닫으면 앱으로 돌아옴' wait_for 10 in_front
+adb shell settings put global bluetooth_on 0
+check '블루투스가 꺼지면 켜라고 함' see '^탭의 Wi-Fi와 블루투스를 켜 주세요$' 10; shot air-off
+adb shell settings put global bluetooth_on 1; check '켜면 다시 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10
+
+if [ "$ROOT" ]; then
+  step '에어드롭 통로가 열리고 아이폰이 들어옴'
+  open_air_link; check '통로가 열린 것을 알아봄' see '^아이폰을 기다리는 중입니다$' 10; shot air-open
+  sleep 2; SENT=$(sent mosey0); sleep 4; echo "통로로 나간 양: $SENT → $(sent mosey0)"
+  check '통로에 탭을 계속 알림' [ "$(sent mosey0)" -gt $((SENT + 1000)) ]
+  answer_as_phone
+  # 사용자는 아이폰만 만진다. 화면을 읽는 시험 도구도 화면을 만지므로 그동안에는 쓰지 않는다
+  adb shell 'svc power stayon false; settings put system screen_off_timeout 10000'; sleep 13
+  check '탭을 만지지 않아도 화면이 켜져 있음' awake
+  OLD_CODE=$(air_code); start_air_phone "$OLD_CODE"; wait_for 40 not keeps_screen_on; sleep 1
+  check '이어진 순간 화면이 꺼지지 않음' awake; adb shell 'svc power stayon true; settings put system screen_off_timeout 600000'
+  check '연결됨' see '^연결되었습니다$' 40; shot air-connected
+  check '이어지면 화면이 꺼지게 둠' not keeps_screen_on
+fi
 adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
+exit $FAILED

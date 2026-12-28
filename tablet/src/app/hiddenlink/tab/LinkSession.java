@@ -229,8 +229,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     @SuppressWarnings("deprecation") // 다른 앱(Quick Share)의 창이 위에 떠 있어도 켜 두는 방법은 이것뿐이다
     private void startAirLink() {
-        screen = service.getSystemService(PowerManager.class)
-                .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "hiddenlink:air");
+        // 이어져서 놓는 순간에 꺼지면 앱이 죽은 것처럼 보인다. 그때부터 탭에 정해 둔 시간만큼은 더 켜져 있게 한다.
+        screen = service.getSystemService(PowerManager.class).newWakeLock(
+                PowerManager.SCREEN_DIM_WAKE_LOCK, "hiddenlink:air");
         screen.setReferenceCounted(false);
         keepScreenOn();
         showAirLink();
@@ -304,6 +305,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
                     clearWifiLabel(); // 다른 핫스팟이 켜졌다. 이 앱의 숨김 Wi-Fi는 onWifiStarted에서 한다.
                 }
+                Log.i(TAG, "탭이 만든 Wi-Fi: " + nets);
                 show(status.withNets(nets));
                 if (engineReady) {
                     engine.send(EngineProtocol.nets(nets));

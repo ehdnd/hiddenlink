@@ -8,12 +8,14 @@ final class AirDropWindow {
     /// 시험 기록에 남길 일이 있을 때 불린다.
     var onNote: (String) -> Void = { _ in }
 
-    /// 창을 띄운 화면.
+    /// 창을 띄운 화면과 그 창.
     private weak var presenter: UIViewController?
+    private weak var window: UIViewController?
+    private var isClosedByApp = false
     /// 창 위에 또 뜬 것. AirDrop을 고르면 생긴다.
     private var cover: String?
 
-    var isOpen: Bool { presenter?.presentedViewController is UIActivityViewController }
+    var isOpen: Bool { window.map { presenter?.presentedViewController === $0 } ?? false }
 
     /// 시스템이 창을 띄우기까지 몇 초가 걸리기도 한다. 정말 떴을 때와 닫혔을 때 알려 준다.
     func open(onOpen: @escaping @MainActor () -> Void, onClose: @escaping @MainActor () -> Void) {
@@ -21,8 +23,8 @@ final class AirDropWindow {
         guard !isOpen, var top = scenes.compactMap(\.keyWindow).first?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
         try? Data("탭과 연결하려고 연 창에서 보낸 파일입니다. 지워도 됩니다.\n".utf8).write(to: Self.file)
-        presenter = top
         let window = UIActivityViewController(activityItems: [Self.file], applicationActivities: nil)
+        (presenter, self.window, isClosedByApp) = (top, window, false)
         window.completionWithItemsHandler = { [weak self] choice, isCompleted, _, _ in
             self?.onNote("에어드롭 창에서 고른 것: \(choice?.rawValue ?? "없음"), \(isCompleted ? "보냄" : "보내지 않음")")
         }
@@ -49,6 +51,9 @@ final class AirDropWindow {
     /// AirDrop을 골라 그 위에 뜬 창까지 함께 닫고 나서 next를 부른다.
     func close(then next: @escaping () -> Void = {}) {
         guard let presenter, isOpen else { return next() }
+        // 창이 움직이는 동안에는 닫히지 않을 때가 있어서 여러 번 불린다.
+        if !isClosedByApp { onNote("앱이 에어드롭 창을 닫음") }
+        isClosedByApp = true
         presenter.dismiss(animated: true, completion: next)
     }
 }

@@ -86,7 +86,7 @@ extension ServerStatus {
         switch airDrop {
         case .off, .searching:
             return StatusSummary(mood: .waiting, title: "탭을 찾고 있습니다",
-                                 advice: "탭 앱에서 연결을 시작하고, 아래 ‘에어드롭 창 열기’를 눌러 AirDrop을 고른 채 기다려 주세요. 연결되면 창이 저절로 닫힙니다.")
+                                 advice: "탭 앱에서 연결을 시작하고, 아래 ‘에어드롭 창 열기’를 눌러 AirDrop을 고른 채 기다려 주세요. 연결되면 창이 저절로 닫힙니다. 탭의 Wi-Fi로 이을 때는 아래 ‘에어드롭 통로로 연결’을 꺼 주세요.")
         case .connecting:
             return StatusSummary(mood: .waiting, title: "탭에 접속하고 있습니다",
                                  advice: "탭의 화면을 켜고 두 기기를 가까이 두어 주세요. 20초가 지나도 그대로면 ‘에어드롭 창 열기’를 누르고 AirDrop을 골라 주세요.")
