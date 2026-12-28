@@ -34,6 +34,13 @@ jobs:
         with:
           name: hiddenlink-apk
           path: tablet/build/hiddenlink.apk
+      - run: go build -o "$RUNNER_TEMP/phone" ./internal/fakephone/phone
+        working-directory: engine
+        env: { CGO_ENABLED: 0 }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: phone
+          path: ${{ runner.temp }}/phone
   emulator:
     name: 에뮬레이터 API ${{ matrix.api }} ${{ matrix.image }}
     needs: build
@@ -52,9 +59,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
         with: { name: hiddenlink-apk }
+      - uses: actions/download-artifact@v6
+        with: { name: phone }
       - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
         env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
-      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots"
+      - run: |
+          chmod +x phone # 주고받는 동안 실행 권한이 사라진다
+          PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/phone"
       - if: always()
         uses: actions/upload-artifact@v5
         with:

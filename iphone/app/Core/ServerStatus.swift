@@ -3,10 +3,18 @@ import Foundation
 /// 탭이 들어올 수 있는 길.
 enum Entrance {
     case wifi
-    /// USB나 블루투스로 개인용 핫스팟 또는 테더링을 나누는 사이인 탭도 받는다.
+    /// USB나 블루투스로 개인용 핫스팟 또는 테더링을 나누는 사이인 탭도 받는다. 케이블로 이 앱의 포트에 바로 들어오는 탭도 받는다.
+    /// 그런 접속은 iOS가 이 iPhone 안에서 대신 걸어 주므로 127.0.0.1에서 온 것으로 보이고, 이 iPhone에 주소가 없어도 온다.
     case wifiAndTethering
     /// 시험할 때만 쓴다.
     case anywhere
+
+    /// peer에서 온 접속을 받을지. subnets는 지금 탭과 이어진 대역이다. 셀룰러로 들어온 접속은 여기서 걸러진다.
+    func welcomes(_ peer: [UInt8]?, in subnets: [Subnet]) -> Bool {
+        guard self != .anywhere else { return true }
+        guard let peer else { return false }
+        return subnets.contains { $0.contains(peer) } || self == .wifiAndTethering && Subnet.loopback.contains(peer)
+    }
 }
 
 struct ServerConfiguration: Equatable {
@@ -17,6 +25,8 @@ struct ServerConfiguration: Equatable {
     var cellularOnly = true
     /// 셀룰러로 여길 인터페이스. 셀룰러가 없는 Mac에서 시험할 때만 정한다.
     var cellularAlias: String?
+    /// 이것만 탭과 이어진 인터페이스로 여긴다. 시험할 때만 정한다.
+    var linkAlias: String?
 }
 
 /// 화면에 보여 줄 서버의 현재 모습.
@@ -58,6 +68,8 @@ struct ServerStatus: Equatable {
     var linkAddress: String?
     /// Wi-Fi가 아닌 길로 오는 탭도 받는다.
     var acceptsTethering = false
+    /// 연결된 탭이 케이블로만 들어와 있다. 이 iPhone의 주소가 바뀌어도 끊기지 않는다.
+    var isOnCable = false
     var cellular = Cellular.unavailable
     /// 다른 VPN 앱이 켜져 있다.
     var hasVpn = false
