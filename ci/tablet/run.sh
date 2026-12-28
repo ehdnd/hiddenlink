@@ -273,9 +273,11 @@ adb shell settings put global bluetooth_on 1 # 앱은 스위치만 본다. 블�
 tap '^설정$' 10; check '에어드롭 통로를 고름' tap '^에어드롭 통로 \(시험\)$' 8
 check '쓰지 않는 칸은 숨김' eval 'see "^짝 새로 만들기$" 5 && not see "^(비밀번호|주파수|아이폰의 포트)$" 0'; shot air-settings
 tap '^저장$' 15; check '짝을 지을 QR 코드가 나옴' see '^아이폰과 짝을 짓는 QR 코드$' 8; shot air-steps
+check '통로에 필요한 탭의 Wi-Fi를 끄라던 안내가 사라짐' not see "$LEFT_ON" 0
 tap '^연결 시작$' 10; check '통로를 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10; shot air-waiting
+sleep 8 # 일반 Wi-Fi 경고가 알림으로 떠 있는 동안에는 앱의 버튼이 눌리지 않는 판(17)이 있다
 check '탭의 공유 창 열기를 누름' tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window; sleep 2; shot air-share
-adb shell input keyevent BACK; check '창을 닫으면 앱으로 돌아옴' wait_for 10 in_front
+in_front || adb shell input keyevent BACK; check '창을 닫으면 앱으로 돌아옴' wait_for 10 in_front
 adb shell settings put global bluetooth_on 0
 check '블루투스가 꺼지면 켜라고 함' see '^탭의 Wi-Fi와 블루투스를 켜 주세요$' 10; shot air-off
 adb shell settings put global bluetooth_on 1; check '켜면 다시 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10
@@ -298,9 +300,12 @@ if [ "$ROOT" ]; then
   step '에어드롭 통로가 닫혔다가 다시 열림'
   kill $AIR_PID; close_air_link
   check '닫혔다고 나옴' see '^에어드롭 통로가 닫혔습니다$' 10; shot air-closed
+  open_air_link; check '통로만 돌아와서는 이어진 것으로 치지 않음' see '^아이폰과 연결이 끊겼습니다$' 8; close_air_link
   check '알림으로도 알림' wait_for 20 notified 5; sleep 1; shot air-lost; sleep 8 # 뜬 알림이 화면 위쪽을 가린다
   tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window
-  turn 1; open_air_link; start_air_phone "$OLD_CODE" # 창이 열려 있는 동안 탭을 돌려도 닫을 줄 알아야 한다
+  tap '^(Quick Share|Nearby Share|Nearby)$' 8; sleep 8; shot air-quick-share # 다른 앱의 창으로 넘어가도 닫을 줄 알아야 한다
+  in_front && { echo 'Quick Share가 스스로 닫힘'; tap '^탭의 공유 창 열기$' 10; wait_for 20 share_window; }
+  turn 1; open_air_link; sleep 2; start_air_phone "$OLD_CODE" # 창이 열려 있는 동안 탭을 돌려도 닫을 줄 알아야 한다
   check '아이폰이 들어오면 공유 창이 저절로 닫힘' wait_for 40 in_front
   check '다시 연결됨' see '^연결되었습니다$' 10; shot air-portrait; turn 0
   check '닫혔다는 알림도 사라짐' not notified 5
@@ -311,7 +316,9 @@ if [ "$ROOT" ]; then
   kill $AIR_PID; start_air_phone "$OLD_CODE" 1; sleep 5; kill $AIR_PID
   check '전에 짝을 지은 아이폰은 들어오지 못함' not vpn
   start_air_phone "$(air_code)"; check '새로 짝을 지은 아이폰은 들어옴' see '^연결되었습니다$' 40
-  check '시험 기록 복사하기' tap '^시험 기록 복사하기$' 8; sleep 1; shot air-copied; sleep 6 # 복사했다는 창이 버튼을 가릴 수 있다
+  adb shell "su 0 sh -c 'cd /data/data/$PKG/files; cp trial.txt kept; yes | head -c 180000 >>trial.txt'" # 가득 찬 기록도 복사되어야 한다
+  check '시험 기록 복사하기' tap '^시험 기록 복사하기$' 8; sleep 1; shot air-copied; sleep 8 # 복사했다는 창이 버튼을 가릴 수 있다
+  adb shell "su 0 sh -c 'cd /data/data/$PKG/files; cat kept >trial.txt; rm kept'"
 fi
 
 step '에어드롭 통로 끊기'

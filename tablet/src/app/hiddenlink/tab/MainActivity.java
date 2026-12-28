@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
             new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override
         public void onChange(boolean selfChange) {
-            withdrawNoticeIfWifiOff();
+            withdrawNoticeIfSettled();
         }
     };
     private SettingsStore store;
@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
         takeOverNotice();
         getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor(Settings.Global.WIFI_ON), false, wifiSwitch);
-        withdrawNoticeIfWifiOff();
+        withdrawNoticeIfSettled();
         StatusHub.setListener(this::render);
         render(StatusHub.current());
     }
@@ -134,10 +134,12 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void withdrawNoticeIfWifiOff() {
+    /** 켜져 있다고 알린 탭의 Wi-Fi를 껐거나, 켜 두어야 하는 방식으로 바꿨을 때. */
+    private void withdrawNoticeIfSettled() {
         LinkStatus status = StatusHub.current();
         if (status.otherWifi() == LinkStatus.OtherWifi.LEFT_ON
-                && !TabNetworks.isWifiSwitchOn(this)) {
+                && (!TabNetworks.isWifiSwitchOn(this)
+                || store.load().wifiMode() == LinkSettings.WifiMode.AIRDROP)) {
             StatusHub.publish(status.withOtherWifi(LinkStatus.OtherWifi.NONE));
         }
     }
@@ -377,6 +379,7 @@ public final class MainActivity extends Activity {
             LinkService.start(this);
         } else {
             showProblem(null); // 앞서 멈춘 이유는 바꾸기 전 설정의 것이다.
+            withdrawNoticeIfSettled();
         }
         showSettings(false);
     }
