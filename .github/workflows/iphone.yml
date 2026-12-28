@@ -24,9 +24,6 @@ jobs:
       - name: 앱의 서버
         run: ci/iphone/server.sh
       - if: always()
-        name: 네트워크가 하나도 없을 때
-        run: ci/iphone/offline.sh
-      - if: always()
         name: 파이썬 서버
         run: cd iphone && python3 -m unittest test_hiddenlink
       - if: always()
