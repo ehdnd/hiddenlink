@@ -395,7 +395,9 @@ def test_framed_client_finishes_first():
     with open_tunnel(options.target_ip, port, FRAMED) as connection:
         connection.sendall(framed(data))
         assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
+        start = time.monotonic()
         expect_closed(connection)
+        assert time.monotonic() - start < 3, "both directions have ended, so nothing is left to wait for"
 
 
 def test_framed_target_finishes_first():
@@ -498,6 +500,30 @@ def test_framed_broken_upload_does_not_look_finished():
                     pass
         ending = endings.get(timeout=TIMEOUT)
         assert ending == "reset", f"{name}: the target saw a normal {ending}"
+
+
+def test_break_while_the_phone_connects_does_not_look_finished():
+    """The device breaks off in the few milliseconds between its request and the answer from the target."""
+    endings = queue.Queue()
+
+    def report_the_ending(connection):
+        try:
+            digest_of(connection)
+            endings.put("end")
+        except ConnectionResetError:
+            endings.put("reset")
+
+    port = TcpTarget(report_the_ending).port
+    for command, data in [(1, b"half"), (FRAMED, framed(b"half", end=False))]:
+        for number in range(100):
+            with connect() as connection:
+                connection.sendall(b"\5\1\2" + credentials() + request(options.target_ip, port, command) + data)
+                assert receive(connection, 4) == b"\5\2\1\0"
+                time.sleep(number % 10 * 0.0003)
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        time.sleep(1)
+        seen = [endings.get() for _ in range(endings.qsize())]
+        assert seen and "end" not in seen, f"command {command}: {seen.count('end')} of {len(seen)} looked finished"
 
 
 def test_framed_broken_download_does_not_look_finished():

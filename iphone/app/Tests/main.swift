@@ -345,7 +345,11 @@ func testStatusText() {
     status.linkAddress = "172.20.10.1"
     expect(status.summary.title, "탭을 기다리고 있습니다")
     expect(status.summary.mood, .waiting)
+    expect(status.summary.advice.contains("케이블"), true)
     expect(status.linkText, "172.20.10.1")
+    status.acceptsTethering = false
+    expect(status.summary.title, "탭을 기다리고 있습니다")
+    expect(status.summary.advice.contains("케이블"), false)
     status.tablet = .withoutCode
     expect(status.summary.title, "탭을 찾았습니다")
     for tablet in [ServerStatus.Tablet.wrongCode, .tooManyWrongCodes] {
@@ -357,6 +361,32 @@ func testStatusText() {
     status.upPerSecond = 1200
     status.downPerSecond = 3_400_000
     expect(status.speedText, "받기 3.4MB/초, 보내기 1.2KB/초")
+}
+
+func testTabletWatch() {
+    func lost(_ steps: [(tablet: ServerStatus.Tablet, isOnCable: Bool, address: String?)]) -> [Bool] {
+        var watch = TabletWatch()
+        return steps.map { step in
+            var status = ServerStatus()
+            status.tablet = step.tablet
+            status.isOnCable = step.isOnCable
+            status.linkAddress = step.address
+            watch.see(status)
+            return watch.isLost
+        }
+    }
+    let home = "192.168.0.5", tab = "192.168.49.50"
+    // Wi-Fi가 끊기거나 다른 Wi-Fi로 옮겨 가면 끊긴 것이고, 돌아오면 아니다.
+    expect(lost([(.absent, false, tab), (.connected, false, tab), (.absent, false, nil), (.absent, false, home),
+                 (.absent, false, tab)]), [false, false, true, true, false])
+    // 연결된 적이 없는 탭은 끊길 수도 없다.
+    expect(lost([(.absent, false, tab), (.withoutCode, false, tab), (.absent, false, nil)]), [false, false, false])
+    // 케이블로 온 탭은 주소가 생기거나 바뀌거나 사라져도 그대로다.
+    expect(lost([(.connected, true, nil), (.connected, true, home), (.connected, true, tab), (.connected, true, nil),
+                 (.absent, false, nil)]), [false, false, false, false, false])
+    // 케이블로도 이어져 있으면 Wi-Fi가 끊겨도 알릴 일이 아니다. 다시 Wi-Fi로 이어졌다가 끊기면 알린다.
+    expect(lost([(.connected, false, tab), (.connected, true, nil), (.connected, false, tab), (.absent, false, nil)]),
+           [false, false, false, true])
 }
 
 func testSilence() {
@@ -379,6 +409,7 @@ testPairingCode()
 testTraffic()
 testLaunchOptions()
 testStatusText()
+testTabletWatch()
 testSilence()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

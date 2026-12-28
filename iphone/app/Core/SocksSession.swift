@@ -88,7 +88,7 @@ final class SocksSession: @unchecked Sendable {
         case .failed where finished.contains(.down):
             endIfClosed()
         case .waiting, .failed, .cancelled:
-            end(broken: phase == .relaying)
+            end(broken: phase == .connecting || phase == .relaying)
         default:
             break
         }

@@ -53,7 +53,10 @@ extension ServerStatus {
                                  advice: "신호가 잡히는지, 다른 앱은 셀룰러로 되는지 봐 주세요. 다른 앱이 된다면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
         case (_, .absent) where acceptsTethering && linkAddress == nil:
             return StatusSummary(mood: .waiting, title: "케이블로 연결할 탭을 기다리고 있습니다",
-                                 advice: "탭과 USB 케이블로 잇고 탭의 앱에서 연결을 시작해 주세요. 탭의 Wi-Fi나 개인용 핫스팟으로 이어도 됩니다.")
+                                 advice: "케이블을 지원하는 탭 앱에서 연결을 시작해 주세요. Wi-Fi로 쓸 때는 iPhone을 탭의 Wi-Fi에 연결해 주세요.")
+        case (_, .absent) where acceptsTethering:
+            return StatusSummary(mood: .waiting, title: "탭을 기다리고 있습니다",
+                                 advice: "탭 앱에서 연결을 시작해 주세요. 케이블로 이은 탭은 그대로 연결됩니다. Wi-Fi로 쓸 때는 iPhone이 탭의 Wi-Fi에 연결되어 있어야 합니다.")
         case (_, .absent):
             return StatusSummary(mood: .waiting, title: "탭을 기다리고 있습니다",
                                  advice: "탭 앱에서 ‘연결 시작’을 눌러 주세요. 그래도 연결되지 않으면 iPhone이 탭의 Wi-Fi에 연결되어 있는지 확인해 주세요.")
