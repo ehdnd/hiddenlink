@@ -126,17 +126,22 @@ final class AirLink {
         long now = SystemClock.elapsedRealtime();
         if (place != null) {
             log.add("통로가 사라짐: " + (now - openedAt) / 1_000 + "초 동안 있었음");
+            leave();
+            report(false);
         }
-        leave();
         if (found != null) {
             log.add((looks == 0 ? "통로가 이미 있음: " : "통로가 생김: ")
                     + found.nif.getName() + ", MTU " + mtu);
+            place = found;
+            openedAt = now;
+            report(true);
         }
-        place = found;
-        openedAt = now;
+    }
+
+    private void report(boolean isOpen) {
         link.post(() -> {
             if (!closed) {
-                onChange.accept(found != null);
+                onChange.accept(isOpen);
             }
         });
     }

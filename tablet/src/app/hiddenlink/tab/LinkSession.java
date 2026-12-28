@@ -224,11 +224,24 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         showAirLink();
         TrialLog log = new TrialLog(service.getFilesDir().toPath());
         trial = new TrialWatch(service, link, log);
-        airLink = new AirLink(service, link, log, isOpen -> {
-            airOpen = isOpen;
-            showAirLink();
-        });
+        airLink = new AirLink(service, link, log, this::onAirLink);
         startSearching();
+    }
+
+    private void onAirLink(boolean isOpen) {
+        airOpen = isOpen;
+        showAirLink();
+        if (!isOpen) {
+            // 그 통로로 들어온 연결은 다시 쓸 수 없는데 엔진은 수십 초가 지나야 알아챈다. 처음부터 다시 기다리게 한다.
+            showPhone(PhoneState.IDLE);
+            if (engineReady) {
+                listen();
+            }
+        }
+    }
+
+    private void listen() {
+        engine.send(EngineProtocol.listen(AIR_PORT, pairing));
     }
 
     private void showAirLink() {
@@ -344,8 +357,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (event instanceof EngineProtocol.Event.Hello) {
             engineReady = true;
             engine.send(EngineProtocol.config(settings));
-            engine.send(airLink == null ? EngineProtocol.nets(status.nets())
-                    : EngineProtocol.listen(AIR_PORT, pairing));
+            if (airLink == null) {
+                engine.send(EngineProtocol.nets(status.nets()));
+            } else {
+                listen();
+            }
             if (tun != null) {
                 useVpn();
             }
