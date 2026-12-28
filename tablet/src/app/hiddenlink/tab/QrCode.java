@@ -22,7 +22,7 @@ final class QrCode {
         try {
             cells = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints(text));
         } catch (WriterException e) {
-            throw new IllegalArgumentException(e); // 이름 32바이트와 비밀번호 63자로는 넘칠 수 없다.
+            throw new IllegalArgumentException(e); // 이 앱이 만드는 글은 길어야 백 자 남짓이라 넘칠 수 없다.
         }
         int size = cells.getWidth();
         int[] pixels = new int[size * size];

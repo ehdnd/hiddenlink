@@ -52,4 +52,13 @@ public class LinkSettingsTest {
                 LinkSettings.WifiMode.EXTERNAL, LinkSettings.Band.GHZ_2, 7890, "",
                 external.dns(), "")));
     }
+
+    @Test
+    public void nameAndPasswordDoNotMatterForTheAirDropLink() {
+        LinkSettings airDrop = LinkSettings.defaults(LinkSettings.WifiMode.AIRDROP, new Random(1));
+        assertTrue(airDrop.usesSameWifi(new LinkSettings("other", "other password",
+                LinkSettings.WifiMode.AIRDROP, LinkSettings.Band.GHZ_2, 7890, "",
+                airDrop.dns(), "")));
+        assertFalse(airDrop.usesSameWifi(DEFAULTS));
+    }
 }
