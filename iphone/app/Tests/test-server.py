@@ -1076,18 +1076,20 @@ def test_only_the_paired_tablet_is_ours():
     stranger.secret = tablet.secret
     stranger.appear()
     try:
-        eventually("the phone looks at the stranger", lambda: stranger.dials)
+        eventually("the phone looks at the stranger", lambda: stranger.dials, seconds=60)  # An app may still be starting.
         eventually("the phone tells its user", lambda: phone.says("airdrop=refused"))
         time.sleep(6)
+        tablet.appear()
+        seconds = eventually("spare connections to our tablet", lambda: tablet.count() == 24)
+        print(f"       the tablet had 24 connections after {seconds:.1f} s")
+        eventually("the phone tells its user", lambda: phone.says("airdrop=open"))
+        # The system may dial a name in more than one way at once.
+        assert stranger.dials[-1] - stranger.dials[0] < 1, f"dialed again: {stranger.dials}"
+        assert stranger.hellos == 0, "the stranger was told our secret"
     finally:
-        tablet.appear()  # All other tests need it.
-    seconds = eventually("spare connections to our tablet", lambda: tablet.count() == 24)
-    print(f"       the tablet had 24 connections after {seconds:.1f} s")
-    eventually("the phone tells its user", lambda: phone.says("airdrop=open"))
-    # The system may dial a name in more than one way at once.
-    assert stranger.dials[-1] - stranger.dials[0] < 1, f"dialed again: {stranger.dials}"
-    assert stranger.hellos == 0
-    stranger.disappear()
+        stranger.disappear()
+        if not tablet.listener:
+            tablet.appear()  # All other tests need it.
 
 
 def test_there_are_always_spares():
@@ -1221,8 +1223,6 @@ def main():
                  if name.startswith("test_") and test not in others and (options.slow or test not in SLOW)]
     if options.phone:
         tests = AIRDROP_BEFORE + [test for test in tests if test not in NOT_FOR_AIRDROP] + AIRDROP_AFTER
-        if os.environ.get("HL_QUICK"):
-            tests = AIRDROP_BEFORE
         tablet = Tablet()
         phone = Phone(options.phone, tablet)
         time.sleep(10 if options.picture else 4)  # The system may need some seconds to show its window.

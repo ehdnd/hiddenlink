@@ -16,14 +16,13 @@ jobs:
   server:
     name: 서버 (macOS)
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: iphone/app/Tests/test-core.sh
       - run: iphone/app/build-cli.sh
-      - run: python3 ci/iphone/diag-server.py
       - name: 앱의 서버
         run: ci/iphone/server.sh
       - if: always()
@@ -40,10 +39,17 @@ jobs:
   app:
     name: 설치 파일과 시뮬레이터
     runs-on: macos-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix: { try: [1, 2, 3, 4] }
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - run: python3 -u ci/iphone/diag-simulator.py ${{ matrix.try }}
+      - run: iphone/app/build-ipa.sh
+      - run: ci/iphone/simulator.sh "$PWD/shots"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hiddenlink-ipa
+          path: iphone/app/build/HiddenLink.ipa
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: screenshots
+          path: shots

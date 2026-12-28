@@ -179,33 +179,17 @@ final class AirLink: @unchecked Sendable {
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv13)
         sec_protocol_options_set_tls_resumption_enabled(options, false)
         sec_protocol_options_set_tls_tickets_enabled(options, false)
-        // Temporary variants. KEY=trust: the key of the trust; else the first certificate of the handshake. QUEUE=server: on the server's queue.
-        sec_protocol_options_set_verify_block(options, { [weak self, queue] handshake, trust, complete in
-            let byTrust = Self.variant["HL_KEY"] == "trust"
-            let isOurs = (byTrust ? Self.pin(by: sec_trust_copy_ref(trust).takeRetainedValue()) : Self.pin(from: handshake)) == tablet.pin
-            if !isOurs {
-                var count = 0
-                sec_protocol_metadata_access_peer_certificate_chain(handshake) { _ in count += 1 }
-                let again = Self.pin(from: handshake) == tablet.pin
-                let other = Self.pin(by: sec_trust_copy_ref(trust).takeRetainedValue()) == tablet.pin
-                queue.async { self?.delegate?.airLink(notes: "NOTOURS call \(id): certificates \(count), again \(again), key of the trust is ours \(other), known \(self?.connections[id] != nil)") }
-            }
+        sec_protocol_options_set_verify_block(options, { [weak self, queue] handshake, _, complete in
+            let isOurs = Self.pin(from: handshake) == tablet.pin
             // 이름으로 건 연결은 열쇠가 달라도 실패했다고 알려 주지 않는다.
             if !isOurs { queue.async { self?.end(id, .stranger) } }
             complete(isOurs)
-        }, Self.variant["HL_QUEUE"] == "server" ? queue : keyQueue)
+        }, keyQueue)
         return Self.nearby(NWParameters(tls: tls, tcp: tcp))
     }
 
     /// 탭이 가진 것이 확인되는 열쇠는 첫 인증서의 것뿐이다. SecTrust에서 꺼내면 안 된다. 다른 프로세스(trustd)가 인증서를 살펴보고
     /// 답할 때까지 기다리는데, 그 답이 1분 넘게 오지 않을 때가 있다.
-    private static let variant = ProcessInfo.processInfo.environment
-    @inline(never)
-    private static func pin(by trust: SecTrust) -> Data? {
-        guard let key = SecTrustCopyKey(trust), let point = SecKeyCopyExternalRepresentation(key, nil) else { return nil }
-        return Data(SHA256.hash(data: point as Data))
-    }
-    @inline(never)
     private static func pin(from handshake: sec_protocol_metadata_t) -> Data? {
         var chain: [sec_certificate_t] = []
         sec_protocol_metadata_access_peer_certificate_chain(handshake) { chain.append($0) }
@@ -245,7 +229,6 @@ final class AirLink: @unchecked Sendable {
 
     private func end(_ id: Int, _ ending: CallEnding) {
         guard let connection = connections.removeValue(forKey: id) else { return }
-        if plan.calls[id]?.isAccepted == false { delegate?.airLink(notes: "END call \(id): \(ending)") }
         connection.abandon()
         plan.callDidEnd(id, ending, now: .now)
         update()
