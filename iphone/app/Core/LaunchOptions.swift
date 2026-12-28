@@ -1,6 +1,7 @@
 import Foundation
 
-/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -cellular 인터페이스, -link 인터페이스, -port N, -code NNNNNN
+/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -cellular 인터페이스, -link 인터페이스, -port N, -code NNNNNN,
+/// -tablet QR 코드의 글자, -window
 struct LaunchOptions: Equatable {
     var autostart = false
     /// 셀룰러 검사를 바로 한다.
@@ -14,6 +15,10 @@ struct LaunchOptions: Equatable {
     var linkAlias: String?
     var port: UInt16?
     var code: String?
+    /// 묻지 않고 짝을 짓고 에어드롭 통로로 잇는다.
+    var tablet: PairedTablet?
+    /// 에어드롭 창을 열어 둔 채 시작한다.
+    var window = false
     /// 모르는 인자와 값이 잘못된 인자.
     var rejected: [String] = []
 
@@ -44,6 +49,11 @@ struct LaunchOptions: Equatable {
             case "code":
                 code = rest.popFirst().flatMap { PairingCode.isValid($0) ? $0 : nil }
                 isValid = code != nil
+            case "tablet":
+                tablet = rest.popFirst().flatMap { PairedTablet($0) }
+                isValid = tablet != nil
+            case "window":
+                window = true
             default:
                 isValid = false
             }

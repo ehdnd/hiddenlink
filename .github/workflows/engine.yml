@@ -24,7 +24,7 @@ jobs:
       - run: test -z "$(gofmt -l engine)" && cd engine && go vet ./... && go test -race ./...
       - run: |
           cd engine && go build -o "$RUNNER_TEMP/phone" ./internal/fakephone/phone
-          HL_PHONE="$RUNNER_TEMP/phone -connect 127.0.0.1:{port} -tablet {tablet}" go test -race -run TestRealPhone ./internal/inbound
+          HL_PHONE="$RUNNER_TEMP/phone -connect 127.0.0.1:{port} -tablet {tablet}" go test -count=1 -race -run TestRealPhone ./internal/inbound
       - run: cd iphone && python3 -m unittest test_hiddenlink
   bench:
     name: 가상망 (탭, 아이폰, 인터넷)

@@ -14,6 +14,7 @@ import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Random;
@@ -32,6 +33,9 @@ final class AirLink {
     private static final long LOOK_MS = 250;
     private static final int LOOKS_PER_HELLO = 2;
     private static final int MDNS_PORT = 5353;
+    private static final int MAX_PACKET = 9_000;
+    private static final int PACKETS_PER_HELLO = 50; // 누가 쏟아부어도 여기까지만 듣는다
+    private static final long SILENCE_MS = 10_000;
     private static final byte[] MDNS_GROUP =
             {(byte) 0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte) 0xfb};
 
@@ -59,6 +63,7 @@ final class AirLink {
     private MulticastSocket socket; // 알리기 시작하기 전에는 null
     private InetSocketAddress group;
     private Announcement announcement; // 알리고 있지 않으면 null
+    private Long phoneHeardAt; // 아이폰 앱의 답이 들리지 않으면 null
     private final Set<String> told = new HashSet<>(); // 이 이름으로 알리는 동안 이미 적은 말
 
     /** @param onChange 통로가 생기면 true, 사라지면 false를 받는다. link 스레드에서 불린다. */
@@ -156,8 +161,10 @@ final class AirLink {
                 announcement = new Announcement("tab" + Integer.toHexString(random.nextInt()),
                         place.address.getAddress(), port);
             }
+            send(Announcement.question());
             send(announcement.hello());
             tell("탭을 알리기 시작함: 포트 " + port);
+            listenForPhone();
         } catch (IOException e) {
             closeSocket(); // 통로가 막 열렸거나 닫히는 중이다. 다음에 다시 연다.
             tell("탭을 알리지 못함: " + e.getMessage());
@@ -172,7 +179,35 @@ final class AirLink {
         socket.bind(new InetSocketAddress(MDNS_PORT)); // 받는 쪽은 이 포트에서 온 것만 믿는다.
         socket.setNetworkInterface(place.nif);
         socket.setTimeToLive(255);
+        socket.setSoTimeout(1); // 이미 와 있는 것만 읽는다.
         socket.joinGroup(group, place.nif);
+    }
+
+    /**
+     * 아이폰 앱의 답이 들리는지 적어 둔다. 답은 하는데 접속해 오지 않으면 통로가 아니라 접속에 문제가 있는 것이다.
+     */
+    private void listenForPhone() throws IOException {
+        long now = SystemClock.elapsedRealtime();
+        DatagramPacket packet = new DatagramPacket(new byte[MAX_PACKET], MAX_PACKET);
+        boolean heard = false;
+        try {
+            for (int i = 0; i < PACKETS_PER_HELLO; i++) {
+                packet.setLength(MAX_PACKET);
+                socket.receive(packet);
+                heard |= Announcement.isAnswer(packet.getData(), packet.getLength());
+            }
+        } catch (SocketTimeoutException e) {
+            // 온 것을 다 읽었다.
+        }
+        if (heard) {
+            if (phoneHeardAt == null) {
+                log.add("아이폰 앱의 답이 들림");
+            }
+            phoneHeardAt = now;
+        } else if (phoneHeardAt != null && now - phoneHeardAt > SILENCE_MS) {
+            log.add("아이폰 앱의 답이 들리지 않음");
+            phoneHeardAt = null;
+        }
     }
 
     private void send(byte[] packet) throws IOException {
@@ -196,6 +231,7 @@ final class AirLink {
         withdraw();
         closeSocket();
         place = null;
+        phoneHeardAt = null;
     }
 
     private void closeSocket() {
