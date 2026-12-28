@@ -23,6 +23,9 @@ final class AirLink: @unchecked Sendable {
     private static let service = "_hiddenlink-tab._tcp"
 
     private let queue: DispatchQueue
+    /// 탭의 열쇠를 살펴보는 곳. 시스템이 그때마다 다른 프로세스의 답을 기다리는데, 그 답이 몇십 초 동안 오지 않을 때가 있다.
+    /// 서버 큐에서 기다리면 탭이 쓰고 있는 연결까지 모두 멈춘다.
+    private let keyQueue = DispatchQueue(label: "app.hiddenlink.key", qos: .userInitiated)
     private var tablet: PairedTablet?
     private var browser: NWBrowser?
     private var lastBrowse = ContinuousClock.now
@@ -178,23 +181,23 @@ final class AirLink: @unchecked Sendable {
         sec_protocol_options_set_tls_resumption_enabled(options, false)
         sec_protocol_options_set_tls_tickets_enabled(options, false)
         sec_protocol_options_set_verify_block(options, { [weak self, queue] handshake, trust, complete in
-            let isOurs = (Self.isOld ? Self.oldPin(of: sec_trust_copy_ref(trust).takeRetainedValue()) : Self.pin(from: handshake)) == tablet.pin
+            let copy = sec_trust_copy_ref(trust).takeRetainedValue()
+            Self.canary.async {
+                let start = ContinuousClock.now
+                _ = SecTrustCopyCertificateChain(copy)
+                let time = ContinuousClock.now - start
+                if time > .seconds(1) { queue.async { self?.delegate?.airLink(notes: "CANARY \(time.components.seconds)") } }
+            }
+            let isOurs = Self.pin(from: handshake) == tablet.pin
             // 이름으로 건 연결은 열쇠가 달라도 실패했다고 알려 주지 않는다.
             if !isOurs { queue.async { self?.end(id, .stranger) } }
             complete(isOurs)
-        }, queue)
+        }, keyQueue)
         return Self.nearby(NWParameters(tls: tls, tcp: tcp))
     }
 
-    /// 탭이 가진 것이 확인되는 열쇠는 첫 인증서의 것뿐이다. SecTrust에서 꺼내면 시스템의 다른 프로세스가 인증서를 다 살펴볼 때까지
-    /// 서버 큐가 함께 멈춘다.
-    private static let isOld = ProcessInfo.processInfo.environment["HL_OLD"] != nil
-    @inline(never)
-    private static func oldPin(of trust: SecTrust) -> Data? {
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first,
-              let key = SecCertificateCopyKey(certificate), let point = SecKeyCopyExternalRepresentation(key, nil) else { return nil }
-        return Data(SHA256.hash(data: point as Data))
-    }
+    /// 탭이 가진 것이 확인되는 열쇠는 첫 인증서의 것뿐이다. SecTrust에서 꺼내면 시스템이 인증서를 다 살펴볼 때까지 기다리게 된다.
+    private static let canary = DispatchQueue(label: "canary")
     @inline(never)
     private static func pin(from handshake: sec_protocol_metadata_t) -> Data? {
         var chain: [sec_certificate_t] = []
