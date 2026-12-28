@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 1;
     private static final int REQUEST_VPN = 2;
     private static final int REQUEST_SYSTEM_PERMISSION = 3;
+    private static final int REQUEST_SHARE_WINDOW = 4;
     private static final long TAP_INTERVAL_MS = 1_000;
     private static final long SHARE_WINDOW_CLOSED_MS = 3_000;
     private static final String STATE_SETTINGS_OPEN = "settings_open";
@@ -97,34 +98,7 @@ public final class MainActivity extends Activity {
             watchShareWindow(state.getBoolean(STATE_SHARE_WINDOW_OPEN));
             showSettings(state.getBoolean(STATE_SETTINGS_OPEN));
         }
-        LinkSettings now = store.load();
-        store.save(new LinkSettings(now.ssid(), now.password(), LinkSettings.WifiMode.AIRDROP, now.band(),
-                now.port(), now.phoneAddress(), now.dns(), now.code()));
-        LinkService.start(this);
-        diagnosis = new android.content.BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                String how = intent.getStringExtra("how");
-                Log.i(TAG, "diag " + how);
-                switch (how) {
-                    case "open" -> startActivity(ShareFile.window());
-                    case "openresult" -> startActivityForResult(ShareFile.window(), 9);
-                    case "top" -> startActivity(uncovering(MainActivity.this));
-                    case "finish" -> finishActivity(9);
-                    default -> {
-                        finishActivity(9);
-                        startActivity(uncovering(MainActivity.this));
-                    }
-                }
-            }
-        };
-        android.content.IntentFilter filter = new android.content.IntentFilter("diag");
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(diagnosis, filter, Context.RECEIVER_EXPORTED);
-        }
     }
-
-    private android.content.BroadcastReceiver diagnosis;
 
     @Override
     protected void onStart() {
@@ -186,7 +160,6 @@ public final class MainActivity extends Activity {
             codeDialog.dismiss();
         }
         watchShareWindow(false);
-        unregisterReceiver(diagnosis);
         super.onDestroy();
     }
 
@@ -340,7 +313,8 @@ public final class MainActivity extends Activity {
     private void openShareWindow() {
         trialLog.add("탭의 공유 창을 엶");
         watchShareWindow(true);
-        startActivity(ShareFile.window());
+        // 결과를 달라고 해야 Quick Share가 이 화면 위에 얹혀 열린다. 따로 열리면 앱이 닫지 못하거나, 가려질 뿐 끝나지 않는다.
+        startActivityForResult(ShareFile.window(), REQUEST_SHARE_WINDOW);
     }
 
     /** 기기를 찾는 동안에는 통로가 아주 느리다. 그래서 아이폰을 만나는 대로 창을 닫는다. */
@@ -351,12 +325,13 @@ public final class MainActivity extends Activity {
     }
 
     private void closeShareWindow() {
-        trialLog.add("아이폰을 만나 탭의 공유 창을 닫음");
-        watchShareWindow(false);
-        startActivity(uncovering(this));
+        trialLog.add("아이폰을 만나 탭의 공유 창을 닫으려 함");
+        StatusHub.setOnPhoneFound(null);
+        finishActivity(REQUEST_SHARE_WINDOW);
+        startActivity(uncovering(this)); // Quick Share가 그 위에 더 띄운 화면까지 닫는다.
     }
 
-    /** 사용자가 공유 창을 닫았다. 창에서 Quick Share로 넘어가는 사이에도 이 화면이 잠깐 앞에 나온다. */
+    /** 공유 창이 닫혔다. 창에서 Quick Share로 넘어가는 사이에도 이 화면이 잠깐 앞에 나온다. */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
