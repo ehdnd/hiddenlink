@@ -80,8 +80,11 @@ def udp_target():
 
 # The tablet on the link of AirDrop
 
-def new_key(folder):
-    """A certificate with a new key, and what the phone knows about it."""
+def new_key(folder, copied=b""):
+    """A certificate with a new key, what the phone knows about it, and the certificate itself.
+
+    Behind its own certificate the tablet also shows the copied one, whose key it does not have.
+    """
     key, certificate = os.path.join(folder, "key.pem"), os.path.join(folder, "certificate.pem")
 
     def openssl(*arguments):
@@ -89,12 +92,15 @@ def new_key(folder):
 
     openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key)
     openssl("req", "-new", "-x509", "-key", key, "-subj", "/CN=tablet", "-days", "2", "-out", certificate)
+    with open(certificate, "rb+") as file:
+        own = file.read()
+        file.write(copied)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.num_tickets = 0
     context.load_cert_chain(certificate, key)
     point = openssl("ec", "-in", key, "-pubout", "-outform", "DER")[-65:]
-    return context, hashlib.sha256(point).digest()
+    return context, hashlib.sha256(point).digest(), own
 
 
 class Secured:
@@ -155,9 +161,9 @@ class Secured:
 class Tablet:
     """Does with the connections of the phone what the engine does on a real tablet."""
 
-    def __init__(self):
+    def __init__(self, copied=b""):
         with tempfile.TemporaryDirectory() as folder:
-            self.context, pin = new_key(folder)
+            self.context, pin, self.certificate = new_key(folder, copied)
         self.secret = os.urandom(32)
         self.link = "hiddenlink://tab?k=" + base64.urlsafe_b64encode(pin + self.secret).rstrip(b"=").decode()
         self.dials = []  # the times
@@ -1063,10 +1069,10 @@ def test_cable_connections_do_not_depend_on_the_address():
 # On the link of AirDrop. These run in this order.
 
 def test_only_the_paired_tablet_is_ours():
-    """Another tablet has another key. It learns nothing from the phone, and the phone leaves it alone."""
+    """Another tablet has another key, even if it shows ours too. It learns nothing from the phone, and the phone leaves it alone."""
     assert phone.says("tablet=absent", "airdrop=searching")
     picture("searching")
-    stranger = Tablet()
+    stranger = Tablet(copied=tablet.certificate)
     stranger.secret = tablet.secret
     stranger.appear()
     try:
