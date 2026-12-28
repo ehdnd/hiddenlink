@@ -153,13 +153,17 @@ final class AppModel: ObservableObject {
     }
 
     func openAirDropWindow() {
-        let isOpen = airDropWindow.open { [weak self] in
+        let wasLinked = status.airDrop == .open
+        airDropWindow.open(onOpen: { [weak self] in
+            guard let self else { return }
+            diary.add("에어드롭 창이 열림")
+            updateIdleTimer()
+            // 창이 뜨는 사이에 이어졌다.
+            if status.airDrop == .open && !wasLinked { airDropWindow.close() }
+        }, onClose: { [weak self] in
             self?.diary.add("에어드롭 창이 닫힘")
             self?.updateIdleTimer()
-        }
-        guard isOpen else { return }
-        diary.add("에어드롭 창을 엶")
-        updateIdleTimer()
+        })
     }
 
     func lookForTabletAgain() {

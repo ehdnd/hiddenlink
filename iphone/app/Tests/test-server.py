@@ -1217,7 +1217,7 @@ def main():
         tests = AIRDROP_BEFORE + [test for test in tests if test not in NOT_FOR_AIRDROP] + AIRDROP_AFTER
         tablet = Tablet()
         phone = Phone(options.phone, tablet)
-        time.sleep(4)
+        time.sleep(10 if options.picture else 4)  # The system may need some seconds to show its window.
     failures = 0
     for test in tests:
         try:
