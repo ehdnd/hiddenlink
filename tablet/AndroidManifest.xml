@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.hiddenlink.tab"
-    android:versionCode="4"
-    android:versionName="1.3">
+    android:versionCode="5"
+    android:versionName="1.4">
 
     <uses-sdk
         android:minSdkVersion="29"
@@ -16,6 +16,8 @@
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
+    <!-- 에어드롭 통로에서 아이폰에게 탭을 알리기 -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- 화면을 닫아도 연결 유지 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -31,6 +33,13 @@
     <uses-feature
         android:name="android.hardware.wifi"
         android:required="true" />
+
+    <!-- 에어드롭 통로를 여는 데 관계가 있는 앱들. 적어 두어야 판을 알아내거나 VPN에서 뺄 수 있다. -->
+    <queries>
+        <package android:name="com.google.android.mosey" />
+        <package android:name="com.google.android.gms" />
+        <package android:name="com.samsung.android.app.sharelive" />
+    </queries>
 
     <!-- extractNativeLibs: 엔진은 라이브러리가 아니라 실행 파일이므로 디스크에 풀려 있어야 한다. -->
     <application
@@ -56,6 +65,13 @@
         <activity
             android:name=".PermissionActivity"
             android:exported="false" />
+
+        <!-- 탭의 공유 창에 올릴 파일 -->
+        <provider
+            android:name=".ShareFile"
+            android:authorities="app.hiddenlink.tab.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".PermissionService"

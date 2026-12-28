@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 켜져 있는 에뮬레이터에서 탭 앱을 화면대로 눌러 가며 시험한다. 아이폰 자리는 이 컴퓨터에서 도는 hiddenlink.py가 맡는다.
-# 사용법: run.sh <apk> <화면 저장 폴더>
+# 켜져 있는 에뮬레이터에서 탭 앱을 화면대로 눌러 가며 시험한다. 아이폰 자리는 이 컴퓨터에서 도는 hiddenlink.py가 맡고, 아이폰이
+# 먼저 접속해 오는 에어드롭 통로에서는 엔진과 함께 만든 프로그램(engine/internal/fakephone/phone)이 맡는다.
+# 사용법: run.sh <apk> <화면 저장 폴더> <먼저 접속해 오는 아이폰>
 set -uo pipefail
-APK=$1 SHOTS=$2; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
-PKG=app.hiddenlink.tab; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"
+APK=$1 SHOTS=$2 AIR_PHONE=$3; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
+PKG=app.hiddenlink.tab; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"; AIR_LOG="$SHOTS/air-phone.log"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 # 정식 빌드의 에뮬레이터는 언어를 바꿀 수 없어 시스템 화면이 영어로 나온다.
 ALLOW='^(허용|Allow)$' OK='^(확인|OK)$'
@@ -62,7 +63,8 @@ used() { python3 netstats.py "$@" <"$SHOTS/netstats.txt"; } # <종류> [uid]
 transports() { # VPN에 붙은 네트워크 표시
   adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o -m1 'Transports: [A-Z_|]*VPN[A-Z_|]*'
 }
-warned() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep 'id=4 ' >/dev/null; }
+notified() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep "id=$1 " >/dev/null; }
+warned() { notified 4; }
 LEFT_ON='^탭의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
@@ -82,6 +84,22 @@ broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거
     grep -A 25 "Process: $PKG"
 }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
+open_air_link() { adb shell 'su 0 ip link add mosey0 type dummy; su 0 ip link set mosey0 mtu 1450 multicast on up'; } # 에어드롭 통로 자리
+close_air_link() { adb shell su 0 ip link del mosey0; }
+answer_as_phone() { # 아이폰 앱이 통로에서 하는 mDNS 답
+  printf '\0\0\204\0\0\0\0\1\0\0\0\0\13_hiddenlink\4_tcp\5local\0\0\14\0\1' >"$SHOTS/answer"
+  adb push "$SHOTS/answer" /data/local/tmp/answer >/dev/null; rm "$SHOTS/answer"
+  adb shell "su 0 sh -c 'nc -u -w 1 ff02::fb%mosey0 5353 </data/local/tmp/answer; rm /data/local/tmp/answer'"
+}
+app_file() { adb shell su 0 cat "/data/data/$PKG/$1"; }
+air_code() { app_file shared_prefs/settings.xml | sed -n 's/.*name="air_code">\([^<]*\)<.*/\1/p'; }
+start_air_phone() { # <QR 코드의 값> [열어 둘 연결 수]. 탭이 마지막으로 알린 포트로 접속한다
+  adb forward tcp:7891 "tcp:$(app_file files/trial.txt | sed -n 's/.*탭을 알리기 시작함: 포트 //p' | tail -1)" >/dev/null
+  "$AIR_PHONE" -tablet "hiddenlink://tab?k=$1" -connect 127.0.0.1:7891 -spare "${2:-16}" >>"$AIR_LOG" 2>&1 & AIR_PID=$!
+}
+share_window() { adb shell dumpsys window | grep mCurrentFocus | grep -i -E 'chooser|resolver' >/dev/null; }
+quick_share() { adb shell dumpsys activity activities | grep 'Hist .*nearby' >/dev/null; } # 다른 화면에 가려져 있어도 찾는다
+turn() { adb shell "settings put system accelerometer_rotation 0; settings put system user_rotation $1"; sleep 3; } # 0은 가로, 1은 세로
 
 at_wireless_debugging() { # 시험이 화면을 넘기지 않아도 보이는가
   local screen; screen=$($UI text .)
@@ -254,7 +272,83 @@ if [ "$ROOT" ]; then
   tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; adb shell su 0 cmd wifi stop-softap >/dev/null
   tap '^설정$' 10; check '이 앱이 만들기로 되돌림' tap '^이 앱이 만들기$' 8; tap '^저장$' 15; sleep 1
   check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+fi
 
+step '에어드롭 통로 고르기'
+adb shell settings put global bluetooth_on 1 # 앱은 스위치만 본다. 블루투스가 꺼진 채로 나오는 판이 있다
+tap '^설정$' 10; check '에어드롭 통로를 고름' tap '^에어드롭 통로 \(시험\)$' 8
+check '쓰지 않는 칸은 숨김' eval 'see "^짝 새로 만들기$" 5 && not see "^(비밀번호|주파수|아이폰의 포트)$" 0'; shot air-settings
+tap '^저장$' 15; check '짝을 지을 QR 코드가 나옴' see '^아이폰과 짝을 짓는 QR 코드$' 8; shot air-steps
+check '통로에 필요한 탭의 Wi-Fi를 끄라던 안내가 사라짐' not see "$LEFT_ON" 0
+tap '^연결 시작$' 10; check '통로를 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10; shot air-waiting
+sleep 8 # 일반 Wi-Fi 경고가 알림으로 떠 있는 동안에는 앱의 버튼이 눌리지 않는 판(17)이 있다
+check '탭의 공유 창 열기를 누름' tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window; sleep 2; shot air-share
+in_front || adb shell input keyevent BACK; check '창을 닫으면 앱으로 돌아옴' wait_for 10 in_front
+adb shell settings put global bluetooth_on 0
+check '블루투스가 꺼지면 켜라고 함' see '^탭의 Wi-Fi와 블루투스를 켜 주세요$' 10; shot air-off
+adb shell settings put global bluetooth_on 1; check '켜면 다시 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10
+
+if [ "$ROOT" ]; then
+  step '에어드롭 통로가 열리고 아이폰이 들어옴'
+  open_air_link; check '통로가 열린 것을 알아봄' see '^아이폰을 기다리는 중입니다$' 10; shot air-open
+  sleep 2; SENT=$(sent mosey0); sleep 4; echo "통로로 나간 양: $SENT → $(sent mosey0)"
+  check '통로에 탭을 계속 알림' [ "$(sent mosey0)" -gt $((SENT + 1000)) ]
+  answer_as_phone
+  OLD_CODE=$(air_code); start_air_phone "$OLD_CODE"
+  check '연결됨' see '^연결되었습니다$' 40; shot air-connected
+  check 'VPN이 열림' vpn
+  check '웹 요청' fetch 1.1.1.1 / 301
+  check '웹 요청이 아이폰 자리를 지남' grep -q 'connects to 1\.1\.1\.1:80' "$AIR_LOG"
+  check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
+  check '일반 Wi-Fi에 붙어 있다고 경고함' warned
+  adb shell 'su 0 kill -9 $(pidof libhlengine.so)'; check '엔진이 죽어도 VPN은 열린 채로 있음' vpn
+  check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
+
+  step '에어드롭 통로가 닫혔다가 다시 열림'
+  kill $AIR_PID; close_air_link
+  check '닫혔다고 나옴' see '^에어드롭 통로가 닫혔습니다$' 10; shot air-closed
+  open_air_link; check '통로만 돌아와서는 이어진 것으로 치지 않음' see '^아이폰과 연결이 끊겼습니다$' 8; close_air_link
+  check '알림으로도 알림' wait_for 20 notified 5; sleep 1; shot air-lost; sleep 8 # 뜬 알림이 화면 위쪽을 가린다
+  tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window
+  tap '^(Quick Share|Nearby Share|Nearby)$' 8; check '그 창에서 Quick Share가 열림' wait_for 10 quick_share
+  tap '^(계속|Continue)$' 8; sleep 8; shot air-quick-share # 기기를 찾는 중인 다른 앱의 창도 닫을 줄 알아야 한다
+  in_front && { echo 'Quick Share가 스스로 닫힘'; tap '^탭의 공유 창 열기$' 10; wait_for 20 share_window; }
+  turn 1; open_air_link; sleep 2; start_air_phone "$OLD_CODE" # 창이 열려 있는 동안 탭을 돌려도 닫을 줄 알아야 한다
+  check '아이폰이 들어오면 공유 창이 저절로 닫힘' wait_for 40 in_front
+  check 'Quick Share가 뒤에 남아 있지도 않음' wait_for 10 not quick_share
+  check '다시 연결됨' see '^연결되었습니다$' 10; shot air-portrait; turn 0
+  check '닫혔다는 알림도 사라짐' not notified 5
+  adb shell input keyevent SLEEP; sleep 4; adb shell input keyevent WAKEUP; sleep 1; adb shell wm dismiss-keyguard
+  check '화면을 껐다 켜도 이어져 있음' see '^연결되었습니다$' 10
+
+  step '짝 새로 만들기'
+  tap '^설정$' 10; check '짝 새로 만들기를 고름' tap '^짝 새로 만들기$' 8; sleep 1; shot air-new-pairing; tap '^저장$' 15
+  check '연결이 끊기고 새로 기다림' see '^아이폰을 기다리는 중입니다$' 15; sleep 3
+  kill $AIR_PID; start_air_phone "$OLD_CODE" 1; sleep 5; kill $AIR_PID
+  check '전에 짝을 지은 아이폰은 들어오지 못함' not vpn
+  start_air_phone "$(air_code)"; check '새로 짝을 지은 아이폰은 들어옴' see '^연결되었습니다$' 40
+  adb shell "su 0 sh -c 'cd /data/data/$PKG/files; cp trial.txt kept; yes | head -c 180000 >>trial.txt'" # 가득 찬 기록도 복사되어야 한다
+  check '시험 기록 복사하기' tap '^시험 기록 복사하기$' 8; sleep 1; shot air-copied; sleep 8 # 복사했다는 창이 버튼을 가릴 수 있다
+  adb shell "su 0 sh -c 'cd /data/data/$PKG/files; cat kept >trial.txt; rm kept'"
+fi
+
+step '에어드롭 통로 끊기'
+tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; sleep 2
+check '통로에 필요한 탭의 Wi-Fi를 끄라고 하지 않음' eval 'on_wifi && not see "$LEFT_ON" 0 && not warned'
+if [ "$ROOT" ]; then
+  kill $AIR_PID; close_air_link; adb forward --remove tcp:7891
+  app_file files/trial.txt >"$SHOTS/trial.txt"; cat "$SHOTS/trial.txt"
+  for line in '시작\. 히든링크 1\.' '통로가 생김: mosey0, MTU 1450' '탭을 알리기 시작함: 포트 [0-9]+$' '엔진 상태: UP' 'VPN 열림' 'VPN 닫힘' \
+    '아이폰 앱의 답이 들림' '통로가 사라짐: [0-9]+초' '탭의 공유 창을 엶' '아이폰을 만나 탭의 공유 창을 닫으려 함' '탭 화면 꺼짐' '탭 화면 켜짐' \
+    '엔진: connections from the phone' '1분 동안 받음 [0-9.]+ MB' '적힌 양 [0-9.]+ MB' '배터리 [0-9]+%' '■ 끝$'; do
+    check "시험 기록에 있음: $line" grep -q -E "$line" "$SHOTS/trial.txt"
+  done
+  check '시험 기록에 공유 창을 연 만큼 닫힌 것도 있음' [ "$(grep -c '공유 창을 엶' "$SHOTS/trial.txt")" = "$(grep -c '공유 창이 닫힘' "$SHOTS/trial.txt")" ]
+  check '시험 기록에 주소와 짝을 짓는 값이 없음' not grep -E "fe80|127\.0\.0\.1|1\.1\.1\.1|$OLD_CODE|$(air_code)" "$SHOTS/trial.txt"
+fi
+tap '^설정$' 10; check '이 앱이 만들기로 되돌림' tap '^이 앱이 만들기$' 8; tap '^저장$' 15; sleep 1
+
+if [ "$ROOT" ]; then
   # 숨김 Wi-Fi가 죽어서 시스템이 Wi-Fi를 스스로 되살린 뒤에는, 연결을 끊어도 일반 Wi-Fi가 돌아오지 않는다(13~15). 그래서 맨 끝에 한다.
   step '숨김 Wi-Fi가 갑자기 죽고, 다시 켜기 전에 일반 Wi-Fi가 돌아왔을 때'
   tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40

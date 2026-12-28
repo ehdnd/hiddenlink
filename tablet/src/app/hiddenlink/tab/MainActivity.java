@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -31,17 +33,20 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 1;
     private static final int REQUEST_VPN = 2;
     private static final int REQUEST_SYSTEM_PERMISSION = 3;
+    private static final int REQUEST_SHARE_WINDOW = 4;
     private static final long TAP_INTERVAL_MS = 1_000;
+    private static final long SHARE_WINDOW_CLOSED_MS = 3_000;
     private static final String STATE_SETTINGS_OPEN = "settings_open";
     private static final String STATE_CODE_POSTPONED = "code_postponed";
     private static final String STATE_TYPED_CODE = "typed_code";
+    private static final String STATE_SHARE_WINDOW_OPEN = "share_window_open";
 
     /** 화면이 열려 있는 동안 탭의 Wi-Fi 스위치가 바뀌면 불린다. */
     private final ContentObserver wifiSwitch =
             new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override
         public void onChange(boolean selfChange) {
-            withdrawNoticeIfWifiOff();
+            withdrawNoticeIfSettled();
         }
     };
     private SettingsStore store;
@@ -52,6 +57,14 @@ public final class MainActivity extends Activity {
     private CodeDialog codeDialog;
     private boolean codePostponed; // 지금 묻는 코드를 사용자가 이미 넣었거나 '나중에'로 미뤘다
     private String typedCode = "";
+    private TrialLog trialLog;
+    private boolean shareWindowOpen;
+    private final Runnable shareWindowClosed = () -> {
+        if (hasWindowFocus()) {
+            trialLog.add("탭의 공유 창이 닫힘");
+            watchShareWindow(false);
+        }
+    };
     private long lastTapMs = -TAP_INTERVAL_MS;
 
     /** 시작 아이콘을 누른 것과 같다. 보고 있던 화면이 그대로 앞으로 나온다. */
@@ -59,19 +72,30 @@ public final class MainActivity extends Activity {
         return context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
     }
 
+    /** 이 화면을 덮고 있던 시스템의 공유 창까지 닫고 앞으로 나온다. */
+    static Intent uncovering(Context context) {
+        return new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_main);
         store = new SettingsStore(this);
+        trialLog = new TrialLog(getFilesDir().toPath());
         mainPage = new MainPage(findViewById(R.id.page_main), this::startOrStop, this::follow);
         settingsPage = new SettingsPage(findViewById(R.id.page_settings));
         findViewById(R.id.open_settings).setOnClickListener(v -> openSettings());
         findViewById(R.id.cancel_settings).setOnClickListener(v -> showSettings(false));
         findViewById(R.id.save_settings).setOnClickListener(v -> saveSettings());
+        findViewById(R.id.copy_trial_log).setOnClickListener(v ->
+                getSystemService(ClipboardManager.class).setPrimaryClip(
+                        ClipData.newPlainText(null, trialLog.read())));
         if (state != null) {
             codePostponed = state.getBoolean(STATE_CODE_POSTPONED);
             typedCode = state.getString(STATE_TYPED_CODE, "");
+            watchShareWindow(state.getBoolean(STATE_SHARE_WINDOW_OPEN));
             showSettings(state.getBoolean(STATE_SETTINGS_OPEN));
         }
     }
@@ -84,7 +108,7 @@ public final class MainActivity extends Activity {
         takeOverNotice();
         getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor(Settings.Global.WIFI_ON), false, wifiSwitch);
-        withdrawNoticeIfWifiOff();
+        withdrawNoticeIfSettled();
         StatusHub.setListener(this::render);
         render(StatusHub.current());
     }
@@ -111,10 +135,12 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void withdrawNoticeIfWifiOff() {
+    /** 켜져 있다고 알린 탭의 Wi-Fi를 껐거나, 켜 두어야 하는 방식으로 바꿨을 때. */
+    private void withdrawNoticeIfSettled() {
         LinkStatus status = StatusHub.current();
         if (status.otherWifi() == LinkStatus.OtherWifi.LEFT_ON
-                && !TabNetworks.isWifiSwitchOn(this)) {
+                && (!TabNetworks.isWifiSwitchOn(this)
+                || store.load().wifiMode() == LinkSettings.WifiMode.AIRDROP)) {
             StatusHub.publish(status.withOtherWifi(LinkStatus.OtherWifi.NONE));
         }
     }
@@ -125,6 +151,7 @@ public final class MainActivity extends Activity {
         state.putBoolean(STATE_SETTINGS_OPEN, settingsOpen);
         state.putBoolean(STATE_CODE_POSTPONED, codePostponed);
         state.putString(STATE_TYPED_CODE, isAskingForCode() ? codeDialog.typed() : "");
+        state.putBoolean(STATE_SHARE_WINDOW_OPEN, shareWindowOpen);
     }
 
     @Override
@@ -132,11 +159,12 @@ public final class MainActivity extends Activity {
         if (codeDialog != null) {
             codeDialog.dismiss();
         }
+        watchShareWindow(false);
         super.onDestroy();
     }
 
     private void render(LinkStatus status) {
-        mainPage.render(status, store.load());
+        mainPage.render(status, store.load(), store.airPairing());
         if (!status.running() && isAskingForCode()) {
             codeDialog.dismiss();
         }
@@ -262,6 +290,7 @@ public final class MainActivity extends Activity {
             case OPEN_HOTSPOT_SETTINGS -> open(new Intent("android.settings.TETHER_SETTINGS"));
             case OPEN_WIFI_SETTINGS -> open(new Intent(Settings.ACTION_WIFI_SETTINGS));
             case OPEN_VPN_SETTINGS -> open(new Intent(Settings.ACTION_VPN_SETTINGS));
+            case OPEN_SHARE_WINDOW -> openShareWindow();
             case OPEN_APP_PERMISSIONS -> open(new Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", getPackageName(), null)));
@@ -275,6 +304,39 @@ public final class MainActivity extends Activity {
         } catch (ActivityNotFoundException | SecurityException e) {
             Log.w(TAG, "설정 화면을 열지 못함", e);
             startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
+    // 탭의 공유 창
+
+    /** 이 창에서 Quick Share가 기기를 찾기 시작하면 에어드롭 통로가 열린다. */
+    private void openShareWindow() {
+        trialLog.add("탭의 공유 창을 엶");
+        watchShareWindow(true);
+        // 결과를 달라고 해야 Quick Share가 이 화면 위에 얹혀 열린다. 따로 열리면 앱이 닫지 못하거나, 가려질 뿐 끝나지 않는다.
+        startActivityForResult(ShareFile.window(), REQUEST_SHARE_WINDOW);
+    }
+
+    /** 기기를 찾는 동안에는 통로가 아주 느리다. 그래서 아이폰을 만나는 대로 창을 닫는다. */
+    private void watchShareWindow(boolean open) {
+        shareWindowOpen = open;
+        StatusHub.setOnPhoneFound(open ? this::closeShareWindow : null);
+        getWindow().getDecorView().removeCallbacks(shareWindowClosed);
+    }
+
+    private void closeShareWindow() {
+        trialLog.add("아이폰을 만나 탭의 공유 창을 닫으려 함");
+        StatusHub.setOnPhoneFound(null);
+        finishActivity(REQUEST_SHARE_WINDOW);
+        startActivity(uncovering(this)); // Quick Share가 그 위에 더 띄운 화면까지 닫는다.
+    }
+
+    /** 공유 창이 닫혔다. 창에서 Quick Share로 넘어가는 사이에도 이 화면이 잠깐 앞에 나온다. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && shareWindowOpen) {
+            getWindow().getDecorView().postDelayed(shareWindowClosed, SHARE_WINDOW_CLOSED_MS);
         }
     }
 
@@ -308,15 +370,19 @@ public final class MainActivity extends Activity {
     }
 
     private void saveSettings() {
-        LinkSettings changed = settingsPage.read(store.load().code());
+        LinkSettings changed = settingsPage.read(store.load());
         if (changed == null) {
             return;
         }
         store.save(changed);
+        if (settingsPage.wantsNewPairing()) {
+            store.renewAirPairing();
+        }
         if (StatusHub.current().running()) {
             LinkService.start(this);
         } else {
             showProblem(null); // 앞서 멈춘 이유는 바꾸기 전 설정의 것이다.
+            withdrawNoticeIfSettled();
         }
         showSettings(false);
     }

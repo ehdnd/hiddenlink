@@ -19,13 +19,15 @@ final class AirLink: @unchecked Sendable {
     weak var delegate: AirLinkDelegate?
     private(set) var state = ServerStatus.AirDrop.off
 
-    /// 탭이 자기를 알리는 이름. Info.plist의 NSBonjourServices에도 있어야 한다.
+    /// 탭이 자기를 알리는 이름과 이 앱이 자기를 알리는 이름. Info.plist의 NSBonjourServices에도 있어야 한다.
     private static let service = "_hiddenlink-tab._tcp"
+    private static let ownService = "_hiddenlink._tcp"
 
     private let queue: DispatchQueue
     /// 탭의 열쇠를 살펴보는 곳. 그 안에서 시스템이 무엇을 기다리더라도 탭이 쓰고 있는 연결까지 멈추지는 않게 서버 큐와 나눈다.
     private let keyQueue = DispatchQueue(label: "app.hiddenlink.key", qos: .userInitiated)
     private var tablet: PairedTablet?
+    private var listener: NWListener?
     private var browser: NWBrowser?
     private var lastBrowse = ContinuousClock.now
     private var isDenied = false
@@ -40,6 +42,7 @@ final class AirLink: @unchecked Sendable {
     func start(with tablet: PairedTablet) {
         self.tablet = tablet
         plan.restart(at: .now, withSameTablet: false)
+        announce()
         browse()
         update()
     }
@@ -48,6 +51,8 @@ final class AirLink: @unchecked Sendable {
         guard tablet != nil else { return }
         if let line = plan.takeLine(at: .now) { delegate?.airLink(notes: line) }
         tablet = nil
+        listener?.cancel()
+        listener = nil
         browser?.cancel()
         browser = nil
         isDenied = false
@@ -60,6 +65,7 @@ final class AirLink: @unchecked Sendable {
         guard tablet != nil else { return }
         hangUp()
         plan.restart(at: .now, withSameTablet: true)
+        announce()
         browse()
         update()
     }
@@ -105,6 +111,19 @@ final class AirLink: @unchecked Sendable {
         parameters.includePeerToPeer = true
         parameters.prohibitedInterfaceTypes = [.cellular]
         return parameters
+    }
+
+    /// 탭이 물으면 이 앱이 통로에 있다고 시스템이 답하게 한다. 들어오는 연결은 받지 않는다.
+    /// 실제 기기에서 이 통로가 되는 것은 이렇게 알리면서 확인했다. 없어도 되는지는 아직 모른다.
+    private func announce() {
+        listener?.cancel()
+        listener = try? NWListener(using: Self.nearby(.tcp))
+        listener?.service = NWListener.Service(name: "HiddenLink", type: Self.ownService)
+        listener?.newConnectionHandler = { $0.cancel() }
+        listener?.stateUpdateHandler = { [weak self] state in
+            if case .failed(let error) = state { self?.delegate?.airLink(notes: "이름을 알리지 못함: \(error.reason)") }
+        }
+        listener?.start(queue: queue)
     }
 
     private func browse() {

@@ -95,7 +95,7 @@ extension ServerStatus {
                                  advice: "탭 앱이 인터넷을 열 때까지 잠시 기다려 주세요.")
         case .refused:
             return StatusSummary(mood: .problem, title: "짝을 지은 탭이 아닙니다",
-                                 advice: "지금 탭 앱에 나온 QR 코드를 iPhone 카메라로 다시 찍어 주세요.")
+                                 advice: "아래 ‘QR 코드 찍기’를 눌러, 지금 탭 앱에 나온 QR 코드를 다시 찍어 주세요.")
         case .denied:
             return StatusSummary(mood: .problem, title: "로컬 네트워크를 쓸 수 없습니다",
                                  advice: "아래 ‘설정 열기’를 눌러 ‘로컬 네트워크’를 켜 주세요. 거기에 없으면 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 ‘히든링크’를 켜 주세요.")

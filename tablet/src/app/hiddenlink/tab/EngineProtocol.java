@@ -18,6 +18,10 @@ final class EngineProtocol {
         record Hello() implements Event {
         }
 
+        /** @param port 아이폰이 접속해 올 수 있는 포트. 이 앱이 바란 것과 다를 수 있다. */
+        record Listening(int port) implements Event {
+        }
+
         /** @param hint 왜 안 되는지 엔진이 짐작한 이유. 없으면 비어 있다. */
         record State(PhoneState phone, String hint) implements Event {
         }
@@ -37,7 +41,8 @@ final class EngineProtocol {
     }
 
     static String config(LinkSettings settings) {
-        String fixedAddress = settings.phoneAddress().isEmpty()
+        boolean phoneComes = settings.wifiMode() == LinkSettings.WifiMode.AIRDROP;
+        String fixedAddress = phoneComes || settings.phoneAddress().isEmpty()
                 ? "" : settings.phoneAddress() + ":" + settings.port();
         return object("t", "config",
                 "port", settings.port(),
@@ -56,6 +61,12 @@ final class EngineProtocol {
         return object("t", "nets", "nets", list).toString();
     }
 
+    /** 아이폰을 찾아가지 말고, 짝을 지은 아이폰이 접속해 오기를 기다리게 한다. */
+    static String listen(int port, AirPairing pairing) {
+        return object("t", "listen", "port", port, "key", pairing.key(),
+                "secret", pairing.secret()).toString();
+    }
+
     /** 이 줄의 바이트에 tun 파일 디스크립터를 붙여 보내야 한다. */
     static String tun(int mtu) {
         return object("t", "tun", "mtu", mtu).toString();
@@ -69,6 +80,7 @@ final class EngineProtocol {
         JSONObject json = new JSONObject(line);
         return switch (json.optString("t")) {
             case "hello" -> new Event.Hello();
+            case "listening" -> new Event.Listening(json.optInt("port"));
             case "state" -> parseState(json);
             case "stats" -> new Event.Stats(json.optLong("up"), json.optLong("down"));
             case "log" -> new Event.Log(json.optString("lvl"), json.optString("msg"));
