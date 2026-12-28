@@ -15,6 +15,8 @@ final class SocksSession: @unchecked Sendable {
     /// 한 번에 읽는 최대 바이트. 방향마다 이만큼까지만 앱 메모리에 머문다.
     static let chunkSize = 64 * 1024
 
+    /// 케이블로 들어왔다. 이 iPhone의 주소가 바뀌어도 쓸 수 있다.
+    let isOnCable: Bool
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
     var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
@@ -33,11 +35,14 @@ final class SocksSession: @unchecked Sendable {
     /// 마지막 조각까지 넘긴 방향.
     private var finished: Set<Traffic.Direction> = []
     private var openDirections = 2
+    /// 탭과 프레임으로 주고받을 때 탭이 보낸 것을 읽는다. 받은 그대로 넘기는 연결이면 nil.
+    private var frames: FrameCodec?
     private var udpRelay: UdpRelay?
 
-    init(client: NWConnection, egress: Egress, traffic: Traffic,
+    init(client: NWConnection, isOnCable: Bool, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
         self.client = client
+        self.isOnCable = isOnCable
         self.handshake = SocksHandshake { [weak delegate] code in
             delegate?.session(from: client.endpoint, tried: code) ?? .refused
         }
@@ -115,11 +120,14 @@ final class SocksSession: @unchecked Sendable {
             close(sending: reply, finishing: false)
         case .close(let reply):
             close(sending: reply)
-        case .connect(let destination):
-            if destination.host == .name(UotCodec.magicName) {
-                startUdpRelay()
-            } else {
+        case .connect(let destination, let inFrames):
+            if destination.host != .name(UotCodec.magicName) {
+                if inFrames { frames = FrameCodec() }
                 connect(to: destination)
+            } else if inFrames {
+                close(sending: SocksReply.badCommand.message)
+            } else {
+                startUdpRelay()
             }
         }
     }
@@ -198,9 +206,9 @@ final class SocksSession: @unchecked Sendable {
         if early.isEmpty && !clientHasFinished {
             pump(.up)
         } else {
-            forward(early, isLast: clientHasFinished, .up)
+            relay(early, isComplete: clientHasFinished, .up)
         }
-        pump(.down)
+        if phase == .relaying { pump(.down) }
     }
 
     /// 한 방향 중계. 읽은 조각을 다 보낸 다음에야 더 읽으므로 느린 쪽에 맞춰 저절로 늦춰진다.
@@ -211,16 +219,35 @@ final class SocksSession: @unchecked Sendable {
             if data == nil && error != nil {
                 self.end(broken: true)
             } else {
-                self.forward(data, isLast: isComplete, direction)
+                self.relay(data, isComplete: isComplete, direction)
             }
+        }
+    }
+
+    private func relay(_ data: Data?, isComplete: Bool, _ direction: Traffic.Direction) {
+        guard direction == .up, frames != nil else { return forward(data, isLast: isComplete, direction) }
+        guard let payload = try? frames?.decode(data ?? Data()), let hasEnded = frames?.hasEnded,
+              !isComplete || hasEnded && finished.contains(.down) else { return end(broken: true) }
+        guard hasEnded || !payload.isEmpty else { return pump(.up) }
+        forward(payload, isLast: hasEnded, .up)
+        if hasEnded && !isComplete { awaitDisconnect() }
+    }
+
+    /// 프레임으로 주고받는 탭은 다 보낸 뒤에도 연결을 열어 둔다. 이쪽이 끝을 보내기 전에 끊으면 받기를 그만둔 것이다.
+    private func awaitDisconnect() {
+        client.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] data, _, _, _ in
+            guard let self, self.phase == .relaying else { return }
+            if data?.isEmpty == false || !self.finished.contains(.down) { self.end(broken: true) }
         }
     }
 
     private func forward(_ data: Data?, isLast: Bool, _ direction: Traffic.Direction) {
         let sink = direction == .up ? upstream : client
+        let isFramed = direction == .down && frames != nil
         if isLast { finished.insert(direction) }
         // finalMessage를 끝내면 FIN이 나간다. 반대 방향은 그대로 열려 있다.
-        sink?.send(content: data, contentContext: isLast ? .finalMessage : .defaultMessage,
+        sink?.send(content: isFramed ? FrameCodec.encode(data ?? Data(), isLast: isLast) : data,
+                   contentContext: isLast && !isFramed ? .finalMessage : .defaultMessage,
                    isComplete: true, completion: .contentProcessed { [weak self] error in
             guard let self, self.phase == .relaying else { return }
             if error == nil { self.traffic.count(data?.count ?? 0, direction) }
@@ -244,6 +271,10 @@ final class SocksSession: @unchecked Sendable {
             end()
         } else if deadline == nil {
             deadline = .now + .seconds(5)
+            // 프레임으로 끝을 알린 연결에는 아직 FIN을 보내지 않았다.
+            if frames != nil {
+                client.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+            }
         }
     }
 

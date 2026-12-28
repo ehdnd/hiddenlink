@@ -67,12 +67,17 @@ func testHandshake() {
         .close(bytes(5, reply, 0, 1, 0, 0, 0, 0, 0, 0))
     }
 
-    checkRequest("IPv4", bytes(5, 1, 0, 1, 93, 184, 216, 34, 1, 187),
-                 .connect(Destination(host: .ipv4([93, 184, 216, 34]), port: 443)))
-    checkRequest("IPv6", join(bytes(5, 1, 0, 4), Data(1...16), bytes(0, 80)),
-                 .connect(Destination(host: .ipv6(Array(1...16)), port: 80)))
-    checkRequest("name", join(bytes(5, 1, 0), socksHost("example.com"), bytes(0, 80)),
-                 .connect(Destination(host: .name("example.com"), port: 80)))
+    for (command, inFrames) in [(1, false), (0x81, true)] as [(UInt8, Bool)] {
+        checkRequest("IPv4", bytes(5, command, 0, 1, 93, 184, 216, 34, 1, 187),
+                     .connect(Destination(host: .ipv4([93, 184, 216, 34]), port: 443), inFrames: inFrames))
+        checkRequest("IPv6", join(bytes(5, command, 0, 4), Data(1...16), bytes(0, 80)),
+                     .connect(Destination(host: .ipv6(Array(1...16)), port: 80), inFrames: inFrames))
+        checkRequest("name", join(bytes(5, command, 0), socksHost("example.com"), bytes(0, 80)),
+                     .connect(Destination(host: .name("example.com"), port: 80), inFrames: inFrames))
+    }
+    for command: UInt8 in [0, 0x80, 0x82, 0xff] {
+        checkRequest("command \(command)", bytes(5, command, 0, 1, 1, 2, 3, 4, 0, 80), failure(7))
+    }
     checkRequest("bind", bytes(5, 2, 0, 1, 1, 2, 3, 4, 0, 80), failure(7))
     checkRequest("udp associate", bytes(5, 3, 0, 1, 0, 0, 0, 0, 0, 0), failure(7))
     checkRequest("address type", bytes(5, 1, 0, 2, 1, 2, 3, 4), failure(8))
@@ -134,6 +139,38 @@ func testReplies() {
     expect(SocksReply(.EHOSTUNREACH), .hostUnreachable)
     expect(SocksReply(.EPERM), .generalFailure)
     expect(SocksReply.succeeded.message, bytes(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+}
+
+// MARK: 프레임으로 주고받는 연결
+
+func testFrames() {
+    let long = Data((0..<FrameCodec.maximumLength).map { UInt8(truncatingIfNeeded: $0) })
+    let stream = join(bytes(0, 0, 0, 3), text("abc"), bytes(0, 0, 0, 1), text("d"), bytes(0, 0, 0, 0))
+    for chunks in chunkings(of: stream) {
+        var codec = FrameCodec()
+        expect(try? chunks.reduce(into: Data()) { $0.append(try codec.decode($1)) }, text("abcd"), "decode")
+        expect(codec.hasEnded, true, "the end")
+    }
+
+    var codec = FrameCodec()
+    expect(try? codec.decode(bytes(0, 0, 0, 3, 97)), text("a"), "the first byte of a frame does not wait for the others")
+    expect(try? codec.decode(join(text("bc"), bytes(0, 1, 0, 0), long)), join(text("bc"), long), "the longest frame")
+    expect(codec.hasEnded, false)
+    expect(try? codec.decode(Data()), Data(), "nothing")
+
+    for broken in [bytes(0, 1, 0, 1), bytes(0xff, 0xff, 0xff, 0xff), bytes(0, 0, 0, 0, 0)] {
+        for chunks in chunkings(of: broken) {
+            var codec = FrameCodec()
+            expect(try? chunks.reduce(into: Data()) { $0.append(try codec.decode($1)) }, nil, "broken stream")
+        }
+    }
+
+    expect(FrameCodec.encode(text("abc"), isLast: false), join(bytes(0, 0, 0, 3), text("abc")))
+    expect(FrameCodec.encode(text("abc"), isLast: true), join(bytes(0, 0, 0, 3), text("abc"), bytes(0, 0, 0, 0)))
+    expect(FrameCodec.encode(Data(), isLast: true), bytes(0, 0, 0, 0))
+    expect(FrameCodec.encode(Data(), isLast: false), Data())
+    expect(FrameCodec.encode(join(long, text("e")), isLast: false),
+           join(bytes(0, 1, 0, 0), long, bytes(0, 0, 0, 1), text("e")), "more than the longest frame")
 }
 
 // MARK: UDP over TCP
@@ -215,6 +252,19 @@ func testDestinations() {
     expect(Destination.Host.name("example.com").normalized, .name("example.com"))
 }
 
+func testWelcome() {
+    let link = [Subnet(address: [172, 20, 10, 1], mask: [255, 255, 255, 240])]
+    let (tablet, stranger, cable): ([UInt8], [UInt8], [UInt8]) = ([172, 20, 10, 2], [172, 20, 10, 17], [127, 0, 0, 1])
+    func welcomed(_ entrance: Entrance, in subnets: [Subnet]) -> [Bool] {
+        [tablet, stranger, cable, [127, 9, 9, 9], [128, 0, 0, 1], nil].map { entrance.welcomes($0, in: subnets) }
+    }
+    expect(welcomed(.wifi, in: link), [true, false, false, false, false, false])
+    expect(welcomed(.wifi, in: []), [false, false, false, false, false, false])
+    expect(welcomed(.wifiAndTethering, in: link), [true, false, true, true, false, false])
+    expect(welcomed(.wifiAndTethering, in: []), [false, false, true, true, false, false])
+    expect(welcomed(.anywhere, in: []), [true, true, true, true, true, true])
+}
+
 // MARK: 나머지
 
 func testPairingCode() {
@@ -256,7 +306,9 @@ func testLaunchOptions() {
     let check = LaunchOptions(["--check", "--cellular", "en0"])
     expect(check.check, true)
     expect(check.cellularAlias, "en0")
+    expect(LaunchOptions(["-link", "bridge100"]).linkAlias, "bridge100")
     expect(LaunchOptions(["-cellular"]).rejected, ["-cellular"])
+    expect(LaunchOptions(["-link"]).rejected, ["-link"])
     let bad = LaunchOptions(["-NSDoubleLocalizedStrings", "YES", "-port", "70000", "-code", "12", "-egress", "wifi", "-port"])
     expect(bad.rejected, ["-NSDoubleLocalizedStrings", "YES", "-port", "-code", "-egress", "-port"])
     expect(bad.anyEgress, false)
@@ -271,9 +323,7 @@ func testStatusText() {
     }
     status.listener = .noLink
     expect(status.summary.title, "탭의 Wi-Fi에 연결되어 있지 않습니다")
-    status.acceptsTethering = true
-    expect(status.summary.title, "탭과 이어져 있지 않습니다")
-    status.acceptsTethering = false
+    expect(status.linkText, "연결 안 됨")
     status.listener = .open
     expect(status.summary.title, "셀룰러 인터넷이 없습니다")
     let advice = status.summary.advice
@@ -287,7 +337,15 @@ func testStatusText() {
     status.cellular = .denied
     expect(status.summary.title, "이 앱의 셀룰러 사용이 꺼져 있습니다")
     status.cellular = .available
+    expect(status.summary.title, "탭을 기다리고 있습니다")
+    status.acceptsTethering = true
+    expect(status.summary.title, "케이블로 연결할 탭을 기다리고 있습니다")
     expect(status.summary.mood, .waiting)
+    expect(status.linkText, "없음, 케이블로만 받음")
+    status.linkAddress = "172.20.10.1"
+    expect(status.summary.title, "탭을 기다리고 있습니다")
+    expect(status.summary.mood, .waiting)
+    expect(status.linkText, "172.20.10.1")
     status.tablet = .withoutCode
     expect(status.summary.title, "탭을 찾았습니다")
     for tablet in [ServerStatus.Tablet.wrongCode, .tooManyWrongCodes] {
@@ -299,16 +357,6 @@ func testStatusText() {
     status.upPerSecond = 1200
     status.downPerSecond = 3_400_000
     expect(status.speedText, "받기 3.4MB/초, 보내기 1.2KB/초")
-}
-
-func testLabResponder() {
-    var responder = LabResponder()
-    let order = text("J") + bytes(0, 0, 0, 4) + text("{\"a\"") + text("E") + bytes(9) + text("J") + bytes(0, 0, 0, 0)
-    for byte in order { responder.feed(Data([byte])) }  // 한 바이트씩 와도 같다.
-    expect(responder.orders, [Data(text("{\"a\"")), Data()])
-    responder.reply(Data(text("{}")))
-    expect(responder.next(atMost: 100), Data(bytes(9) + text("J") + bytes(0, 0, 0, 2) + text("{}")))
-    expect(responder.isBroken, false)
 }
 
 func testSilence() {
@@ -323,13 +371,14 @@ func testSilence() {
 testHandshake()
 testCodeGuard()
 testReplies()
+testFrames()
 testUot()
 testDestinations()
+testWelcome()
 testPairingCode()
 testTraffic()
 testLaunchOptions()
 testStatusText()
-testLabResponder()
 testSilence()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

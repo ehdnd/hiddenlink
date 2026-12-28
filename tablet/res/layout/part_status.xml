@@ -34,20 +34,20 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/other_wifi_title"
             style="@style/Text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:accessibilityLiveRegion="polite"
-            android:text="@string/other_wifi"
             android:textColor="@color/attention"
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/other_wifi_guide"
             style="@style/Text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/other_wifi_guide" />
+            android:layout_marginTop="4dp" />
 
         <Button
             android:id="@+id/open_wifi_settings"

@@ -40,9 +40,12 @@
     <string name="lost">아이폰과 연결이 끊겼습니다</string>
     <string name="lost_guide">다시 찾는 중입니다. 아이폰이 탭의 숨김 Wi-Fi에 연결되어 있고 히든링크가 켜져 있는지 확인해 주세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
 
-    <!-- 연결 중에 탭이 일반 Wi-Fi에도 붙어 있을 때 -->
+    <!-- 탭의 일반 Wi-Fi가 사용량에 남을 때. 앞의 둘은 연결 중에도 붙어 있을 때, 다음 셋은 연결이 끝났을 때 나온다 -->
     <string name="other_wifi">탭이 일반 Wi-Fi에도 연결되어 있습니다</string>
     <string name="other_wifi_guide">그 Wi-Fi의 접속 시간과 시스템 통신이 탭의 Wi-Fi 사용량에 계속 남습니다. Wi-Fi 설정에서 연결을 끊고, 다시 붙지 않게 자동 연결도 꺼 주세요.</string>
+    <string name="link_ended">연결이 끝났습니다</string>
+    <string name="wifi_left_on">탭의 일반 Wi-Fi가 켜져 있습니다</string>
+    <string name="wifi_left_on_guide">탭의 Wi-Fi를 켜 두면 저장해 둔 Wi-Fi에 저절로 붙고, 붙어 있는 동안의 접속 시간과 통신이 Wi-Fi 사용량에 남습니다. 남기지 않으려면 Wi-Fi 설정에서 꺼 주세요.</string>
     <string name="other_wifi_channel">일반 Wi-Fi 연결 경고</string>
 
     <!-- 멈춘 이유와 해결 방법 -->
