@@ -35,6 +35,7 @@ type Phone struct {
 	Pipelined atomic.Int64 // requests that arrived together with the greeting
 	Streams   atomic.Int64 // UoT streams and associations opened so far
 	Open      atomic.Int64 // connections being served now
+	Spare     atomic.Int64 // connections that wait until the tablet uses them
 
 	mu           sync.Mutex
 	code         string
@@ -124,17 +125,21 @@ func (p *Phone) ServeConn(conn net.Conn) {
 	}
 
 	_, offline, noUoT := p.settings()
+	connects := head[1] == 1 || head[1] == 0x81
 	switch {
 	case head[1] == 1 && domain == "sp.v2.udp-over-tcp.arpa" && !noUoT:
 		p.Streams.Add(1)
 		conn.Write(reply(0))
 		p.serveUoT(conn, r)
-	case head[1] == 1 && offline:
+	case connects && offline:
 		conn.Write(reply(3))
-	case head[1] == 1 && domain != "":
+	case connects && domain != "":
 		conn.Write(reply(4))
 	case head[1] == 1:
-		p.connect(conn, r, target)
+		p.connect(conn, r, conn, target)
+	case head[1] == 0x81:
+		stream := &framed{Conn: conn, r: r}
+		p.connect(conn, stream, stream, target)
 	case head[1] == 3 && p.Associate:
 		p.Streams.Add(1)
 		p.serveAssociation(conn, r)
@@ -233,7 +238,8 @@ func readAddr(r io.Reader, atyp byte, types [3]byte) (a netip.AddrPort, domain s
 	return netip.AddrPortFrom(ip, port), "", true
 }
 
-func (p *Phone) connect(conn net.Conn, r *bufio.Reader, target netip.AddrPort) {
+// connect answers on conn and then forwards what comes from r, and to w.
+func (p *Phone) connect(conn net.Conn, r io.Reader, w net.Conn, target netip.AddrPort) {
 	up, err := p.Dial(target)
 	if err != nil {
 		code := Refusal(1)
@@ -250,7 +256,7 @@ func (p *Phone) connect(conn net.Conn, r *bufio.Reader, target netip.AddrPort) {
 		defer close(done)
 		forward(up, r, conn)
 	}()
-	forward(conn, up, up)
+	forward(w, up, up)
 	<-done
 }
 
@@ -267,6 +273,13 @@ func forward(dst net.Conn, src io.Reader, from net.Conn) {
 }
 
 func reset(c net.Conn) {
+	for {
+		outer, ok := c.(interface{ NetConn() net.Conn })
+		if !ok {
+			break
+		}
+		c = outer.NetConn()
+	}
 	if tcp, ok := c.(*net.TCPConn); ok {
 		tcp.SetLinger(0)
 	}
