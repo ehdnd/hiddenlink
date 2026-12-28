@@ -21,6 +21,12 @@ sleep 2; shot waiting
 python3 Tests/test-server.py --code 123456; RESULT=$?
 shot connected
 xcrun simctl terminate "$DEVICE" $PHONE
+# 케이블로 온 접속은 이 iPhone에 주소가 없어도 받는다. 셀룰러 자리는 en0이 대신한다.
+xcrun simctl launch "$DEVICE" $PHONE -autostart -tethering -link none -cellular en0 -port 7890 -code 123456; sleep 6; shot cable-waiting
+curl -sS -m 20 --retry 5 --retry-all-errors -o /dev/null -w '케이블로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7890 \
+  https://www.apple.com/library/test/success.html || RESULT=1
+sleep 2; shot cable-connected
+xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240

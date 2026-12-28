@@ -47,6 +47,8 @@ final class SocksServer: @unchecked Sendable {
     private var sessions: [ObjectIdentifier: SocksSession] = [:]
     private var codeGuard: CodeGuard
     private var lastCorrectCode: ContinuousClock.Instant?
+    /// 케이블로 들어온 탭이 마지막으로 맞는 코드를 낸 때.
+    private var lastCorrectCodeOnCable: ContinuousClock.Instant?
     /// 코드가 맞지 않은 탭의 마지막 모습.
     private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant)?
 
@@ -133,9 +135,13 @@ final class SocksServer: @unchecked Sendable {
         status.acceptsTethering = configuration.entrance == .wifiAndTethering
         status.cellular = cellular
         status.hasVpn = hasVpn
-        status.connections = sessions.values.filter(\.isRelaying).count
-        if status.connections > 0 || isRecent(lastCorrectCode) {
+        let relaying = sessions.values.filter(\.isRelaying)
+        status.connections = relaying.count
+        if relaying.contains(where: { !$0.isOnCable }) || isRecent(lastCorrectCode) {
             status.tablet = .connected
+        } else if !relaying.isEmpty || isRecent(lastCorrectCodeOnCable) {
+            status.tablet = .connected
+            status.isOnCable = true
         } else if let lastAttempt, isRecent(lastAttempt.time) {
             status.tablet = lastAttempt.tablet
         }
@@ -303,13 +309,15 @@ final class SocksServer: @unchecked Sendable {
 
     private func checkLink() {
         let old = link
-        link = LinkAddress.current(through: configuration.entrance.kinds)
+        link = LinkAddress.current(through: configuration.entrance.kinds, alias: configuration.linkAlias)
         guard configuration.entrance != .anywhere else { return }
         egress.localSubnets = link?.subnets ?? []
         if link?.ipv4 != old?.ipv4 {
-            // 옛 주소에 묶인 연결은 더는 쓸 수 없다.
+            // 옛 주소에 묶인 연결은 더는 쓸 수 없다. 케이블로 온 연결은 주소와 상관이 없다.
             closeListener(as: .opening)
-            endSessions()
+            sessions.values.filter { !$0.isOnCable }.forEach { $0.end(broken: true) }
+            lastCorrectCode = nil
+            lastAttempt = nil
         }
     }
 
@@ -317,7 +325,8 @@ final class SocksServer: @unchecked Sendable {
 
     private func openListener() {
         guard listener == nil else { return }
-        if configuration.entrance != .anywhere {
+        // 케이블로도 받을 때는 이 iPhone에 주소가 없어도 연다.
+        if configuration.entrance == .wifi {
             guard let link else {
                 listenerState = .noLink
                 return
@@ -353,13 +362,14 @@ final class SocksServer: @unchecked Sendable {
         let port = NWEndpoint.Port(rawValue: configuration.port) ?? .any
 
         guard configuration.entrance != .anywhere else { return try NWListener(using: parameters, on: port) }
-        // 인터넷이 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다.
-        // 그래서 실패할 때마다 이어진 길의 주소에 직접 묶는 방법과 번갈아 시도한다.
-        if !listenerFailures.isMultiple(of: 2), let link, let address = IPv4Address(Data(link.ipv4)) {
+        // 인터넷이 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다. 네트워크가 하나도 없을 때도 그럴 수 있다.
+        // 그래서 실패할 때마다 이어진 길의 주소에, 그것도 없으면 케이블로 온 접속이 닿는 주소에 직접 묶는 방법과 번갈아 시도한다.
+        if !listenerFailures.isMultiple(of: 2) {
+            let address = link.flatMap { IPv4Address(Data($0.ipv4)) } ?? .loopback
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(address), port: port)
             return try NWListener(using: parameters)
         }
-        // 시스템은 개인용 핫스팟을 나눠 주는 쪽을 길로 치지 않아서, 그쪽도 받을 때는 종류를 정하지 않고 isWelcome에서 가린다.
+        // 시스템은 개인용 핫스팟을 나눠 주는 쪽을 길로 치지 않아서, 그쪽도 받을 때는 종류를 정하지 않고 accept에서 가린다.
         if configuration.entrance == .wifi { parameters.requiredInterfaceType = .wifi }
         return try NWListener(using: parameters, on: port)
     }
@@ -398,24 +408,20 @@ final class SocksServer: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         // 수신을 닫은 뒤에도 이미 줄 서 있던 연결이 올 수 있다.
-        guard listener != nil, sessions.count < Self.maximumSessions, isWelcome(connection.endpoint) else {
+        guard listener != nil, sessions.count < Self.maximumSessions,
+              configuration.entrance.welcomes(connection.endpoint.ipv4, in: link?.subnets ?? []) else {
             return connection.cancel()
         }
-        let session = SocksSession(client: connection, egress: egress, traffic: traffic, queue: queue, delegate: self)
+        let session = SocksSession(client: connection, isOnCable: connection.endpoint.isLoopback,
+                                   egress: egress, traffic: traffic, queue: queue, delegate: self)
         sessions[ObjectIdentifier(session)] = session
         session.start()
-    }
-
-    /// 탭과 이어진 대역 안에 있는 상대만 받는다. 셀룰러로 들어온 연결은 여기서 걸러진다.
-    private func isWelcome(_ peer: NWEndpoint) -> Bool {
-        guard configuration.entrance != .anywhere else { return true }
-        guard let link, let address = peer.ipv4 else { return false }
-        return link.subnets.contains { $0.contains(address) }
     }
 
     private func endSessions() {
         sessions.values.forEach { $0.end(broken: true) }
         lastCorrectCode = nil
+        lastCorrectCodeOnCable = nil
         lastAttempt = nil
     }
 }
@@ -424,6 +430,7 @@ extension SocksServer: SocksSessionDelegate {
     func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict {
         let verdict = codeGuard.judge(code, from: peer.ipv4 ?? [])
         switch verdict {
+        case .right where peer.isLoopback: lastCorrectCodeOnCable = .now
         case .right: lastCorrectCode = .now
         case .wrong: lastAttempt = (.wrongCode, .now)
         case .refused: lastAttempt = (.tooManyWrongCodes, .now)
@@ -441,12 +448,17 @@ extension SocksServer: SocksSessionDelegate {
 }
 
 private extension NWEndpoint {
-    /// 이중 스택 소켓은 IPv4 주소를 ::ffff:1.2.3.4 꼴로 보여 주기도 한다.
+    /// 이중 스택 소켓은 IPv4 주소를 ::ffff:1.2.3.4 꼴로 보여 주기도 한다. ::1은 127.0.0.1로 친다.
     var ipv4: [UInt8]? {
         switch self {
         case .hostPort(.ipv4(let address), _): return Array(address.rawValue)
-        case .hostPort(.ipv6(let address), _): return address.asIPv4.map { Array($0.rawValue) }
+        case .hostPort(.ipv6(let address), _):
+            return (address.isLoopback ? IPv4Address.loopback : address.asIPv4).map { Array($0.rawValue) }
         default: return nil
         }
+    }
+
+    var isLoopback: Bool {
+        ipv4.map(Subnet.loopback.contains) ?? false
     }
 }

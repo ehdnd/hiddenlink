@@ -6,7 +6,7 @@ let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
     let usage = """
         잘못된 인자: \(options.rejected.joined(separator: " "))
-        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering] [--check]
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering] [--link bridge100] [--check]
 
         """
     FileHandle.standardError.write(Data(usage.utf8))
@@ -26,6 +26,7 @@ configuration.port = options.port ?? configuration.port
 configuration.entrance = options.tethering ? .wifiAndTethering : .anywhere
 configuration.cellularOnly = !options.anyEgress
 configuration.cellularAlias = options.cellularAlias
+configuration.linkAlias = options.linkAlias
 
 setvbuf(stdout, nil, _IOLBF, 0)
 print("code \(configuration.code)")
@@ -37,7 +38,7 @@ server.onStatus = { status in
     } else {
         print("not listening: \(status.listener)", terminator: " ")
     }
-    print("address=\(status.linkAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet)",
+    print("address=\(status.linkAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet) cable=\(status.isOnCable)",
           "connections=\(status.connections) up=\(status.up) down=\(status.down)")
 }
 server.start()
