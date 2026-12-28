@@ -126,4 +126,38 @@ public class LinkStatusTest {
         assertEquals(Headline.CONNECTED, external.headline());
         assertEquals(Headline.HOTSPOT_OFF, external.withNets(List.of()).headline());
     }
+
+    @Test
+    public void airDropLinkNeedsNoNetworkOfTheTablet() {
+        LinkStatus open = LinkStatus.STOPPED.withWifi(Wifi.AIR_OPEN);
+        assertShows(open, Headline.SEARCHING, Step.DONE, Step.WORKING, Step.OFF);
+        LinkStatus up = open.withPhone(new PhoneState(PhoneState.Kind.UP, "", true));
+        assertShows(up, Headline.CONNECTING, Step.DONE, Step.DONE, Step.WORKING);
+        assertShows(up.withVpn(true), Headline.CONNECTED, Step.DONE, Step.DONE, Step.DONE);
+    }
+
+    @Test
+    public void airDropLinkCanBeClosed() {
+        LinkStatus up = found(PhoneState.Kind.UP, true).withNets(List.of());
+        assertShows(up.withWifi(Wifi.AIR_WAITING), Headline.AIR_WAITING,
+                Step.WORKING, Step.OFF, Step.OFF);
+        assertShows(up.withWifi(Wifi.AIR_OFF), Headline.AIR_OFF,
+                Step.NEEDS_USER, Step.OFF, Step.OFF);
+    }
+
+    @Test
+    public void tellsWhenAPhoneThatWasConnectedOverTheAirIsGone() {
+        LinkStatus before = LinkStatus.STOPPED.withWifi(Wifi.AIR_OPEN);
+        assertFalse("아직 연결된 적이 없다", before.lostOverAir());
+        LinkStatus connected = before.withVpn(true)
+                .withPhone(new PhoneState(PhoneState.Kind.UP, "", true));
+        assertFalse(connected.lostOverAir());
+        assertFalse(connected.withPhone(new PhoneState(PhoneState.Kind.NO_INTERNET, "", false))
+                .lostOverAir());
+        assertTrue(connected.withPhone(PhoneState.IDLE).lostOverAir());
+        assertTrue(connected.withWifi(Wifi.AIR_WAITING).lostOverAir());
+        assertTrue(connected.withWifi(Wifi.AIR_OFF).lostOverAir());
+        assertFalse(LinkStatus.STOPPED.lostOverAir());
+        assertFalse("숨김 Wi-Fi", found(PhoneState.Kind.SEARCHING, true).lostOverAir());
+    }
 }

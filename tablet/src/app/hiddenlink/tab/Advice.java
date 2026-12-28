@@ -12,7 +12,7 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
 
     enum Action {
         NONE, ENTER_CODE, OPEN_HOTSPOT_SETTINGS, OPEN_APP_PERMISSIONS, OPEN_VPN_SETTINGS,
-        OPEN_OUR_SETTINGS, GET_SYSTEM_PERMISSION, OPEN_WIFI_SETTINGS
+        OPEN_OUR_SETTINGS, GET_SYSTEM_PERMISSION, OPEN_WIFI_SETTINGS, OPEN_SHARE_WINDOW
     }
 
     private static Advice tell(int title, int guide) {
@@ -34,15 +34,26 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
             case WIFI_STARTING -> tell(R.string.wifi_starting, R.string.please_wait);
             case HOTSPOT_OFF -> first(Action.OPEN_HOTSPOT_SETTINGS, R.string.hotspot_off,
                     status.vpn() ? R.string.hotspot_lost_guide : R.string.hotspot_off_guide);
-            case SEARCHING -> tell(R.string.searching, R.string.searching_guide);
+            case AIR_OFF -> tell(R.string.air_off, R.string.air_off_guide);
+            case AIR_WAITING -> openAirLink(status,
+                    status.vpn() ? R.string.air_closed : R.string.air_waiting);
+            case SEARCHING -> status.overAir() ? openAirLink(status, R.string.searching)
+                    : tell(R.string.searching, R.string.searching_guide);
             case CODE_NEEDED -> first(Action.ENTER_CODE,
                     R.string.code_needed, R.string.code_needed_guide);
             case CHECKING_CODE -> tell(R.string.checking_code, R.string.please_wait);
             case NO_CELLULAR -> tell(R.string.no_cellular, R.string.no_cellular_guide);
             case CONNECTING -> tell(R.string.connecting, R.string.please_wait);
             case CONNECTED -> tell(R.string.connected, R.string.connected_guide);
-            case LOST -> tell(R.string.lost, R.string.lost_guide);
+            case LOST -> status.overAir() ? openAirLink(status, R.string.lost)
+                    : tell(R.string.lost, R.string.lost_guide);
         };
+    }
+
+    /** 통로가 열려 있어도 아이폰에는 닿지 않는 것일 수 있어서, 아이폰을 기다리는 동안에는 할 일이 늘 같다. */
+    private static Advice openAirLink(LinkStatus status, int title) {
+        return retryOr(Action.OPEN_SHARE_WINDOW, title,
+                status.vpn() ? R.string.air_lost_guide : R.string.air_guide);
     }
 
     /** 상태와 함께 알릴, 탭의 일반 Wi-Fi 이야기. 없으면 null이다. */
