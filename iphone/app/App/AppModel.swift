@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
     private let server: SocksServer
     private let keepAlive = KeepAlive()
 
-    /// 탭이 연결되어 있을 때 이 iPhone의 주소. 다른 Wi-Fi로 옮겨 간 것도 탭과 끊긴 것으로 본다.
+    /// 탭이 연결되어 있을 때 이 iPhone의 주소. 다른 Wi-Fi로 옮겨 간 것도 탭과 끊긴 것으로 본다. 케이블로 온 탭은 주소와 상관이 없어 적지 않는다.
     private var addressForTablet: String?
     private var tabletIsLost = false
 
@@ -67,6 +67,7 @@ final class AppModel: ObservableObject {
         configuration.entrance = options.anyEgress ? .anywhere : acceptsTethering ? .wifiAndTethering : .wifi
         configuration.cellularOnly = !options.anyEgress
         configuration.cellularAlias = options.cellularAlias
+        configuration.linkAlias = options.linkAlias
         self.code = configuration.code
         server = SocksServer(configuration: configuration)
         keepsScreenOn = defaults.bool(forKey: Key.keepsScreenOn)
@@ -127,7 +128,7 @@ final class AppModel: ObservableObject {
     private func statusDidChange(to status: ServerStatus) {
         self.status = status
         guard isOn else { return }
-        if status.tablet == .connected { addressForTablet = status.linkAddress }
+        if status.tablet == .connected { addressForTablet = status.isOnCable ? nil : status.linkAddress }
         let isLost = addressForTablet != nil && status.linkAddress != addressForTablet
         guard isLost != tabletIsLost else { return }
         tabletIsLost = isLost
