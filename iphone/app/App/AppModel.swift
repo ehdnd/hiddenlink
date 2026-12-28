@@ -132,6 +132,23 @@ final class AppModel: ObservableObject {
 
     /// 이런 링크는 아무 웹페이지나 열 수 있으므로 반드시 물어보고 나서 짝을 짓는다.
     func open(_ url: URL) {
+        if url.host == "do" {  // Temporary: the fingers of the test.
+            diary.add("DO \(url.query ?? "")")
+            switch url.query {
+            case "pair":
+                isAskingToPair = false
+                if let candidate { pair(with: candidate) }
+            case "unpair": unpair()
+            case "on": isSwitchedOn = true
+            case "off": isSwitchedOn = false
+            case "use": usesAirDrop = true
+            case "unuse": usesAirDrop = false
+            case "window": openAirDropWindow()
+            case "code": makeNewCode()
+            default: diary.add("DO what?")
+            }
+            return
+        }
         airDropWindow.close { [self] in
             candidate = PairedTablet(url.absoluteString)
             isAskingToPair = true
