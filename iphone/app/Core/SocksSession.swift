@@ -2,21 +2,20 @@ import Foundation
 import Network
 
 protocol SocksSessionDelegate: AnyObject {
-    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict
+    func session(from peer: NWEndpoint, over way: TabletWay, tried code: [UInt8]) -> CodeGuard.Verdict
     func sessionDidEnd(_ session: SocksSession)
 }
 
-/// 탭에서 온 TCP 연결 하나. 모든 함수와 콜백은 서버 큐에서만 돈다.
+/// 탭이 쓰는 TCP 연결 하나. 모든 함수와 콜백은 서버 큐에서만 돈다.
 final class SocksSession: @unchecked Sendable {
     private enum Phase {
-        case handshake, connecting, relaying, closing, ended
+        case opening, handshake, connecting, relaying, closing, ended
     }
 
     /// 한 번에 읽는 최대 바이트. 방향마다 이만큼까지만 앱 메모리에 머문다.
     static let chunkSize = 64 * 1024
 
-    /// 케이블로 들어왔다. 이 iPhone의 주소가 바뀌어도 쓸 수 있다.
-    let isOnCable: Bool
+    let way: TabletWay
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
     var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
@@ -26,7 +25,7 @@ final class SocksSession: @unchecked Sendable {
     private let queue: DispatchQueue
     private weak var delegate: SocksSessionDelegate?
 
-    private var phase = Phase.handshake
+    private var phase = Phase.opening
     private var deadline: ContinuousClock.Instant?
     private var handshake: SocksHandshake
     private var clientHasFinished = false
@@ -39,12 +38,12 @@ final class SocksSession: @unchecked Sendable {
     private var frames: FrameCodec?
     private var udpRelay: UdpRelay?
 
-    init(client: NWConnection, isOnCable: Bool, egress: Egress, traffic: Traffic,
+    init(client: NWConnection, way: TabletWay, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
         self.client = client
-        self.isOnCable = isOnCable
-        self.handshake = SocksHandshake { [weak delegate] code in
-            delegate?.session(from: client.endpoint, tried: code) ?? .refused
+        self.way = way
+        self.handshake = SocksHandshake(isTrusted: way == .airDrop) { [weak delegate] code in
+            delegate?.session(from: client.endpoint, over: way, tried: code) ?? .refused
         }
         self.egress = egress
         self.traffic = traffic
@@ -53,9 +52,20 @@ final class SocksSession: @unchecked Sendable {
     }
 
     func start() {
+        watchClient()
+        client.start(queue: queue)
+    }
+
+    /// 이미 이어져 있던 연결을 탭이 쓰기 시작했다. first는 탭이 보낸 첫 바이트다.
+    func start(after first: Data, isComplete: Bool) {
+        phase = .handshake
+        watchClient()
+        takeHandshake(first, isComplete: isComplete)
+    }
+
+    private func watchClient() {
         deadline = .now + .seconds(30)
         client.stateUpdateHandler = { [weak self] state in self?.clientDidChange(to: state) }
-        client.start(queue: queue)
     }
 
     /// 전송이 깨졌으면 받던 쪽이 끝까지 받은 줄 알지 않게 RST로 끊는다.
@@ -83,7 +93,8 @@ final class SocksSession: @unchecked Sendable {
 
     private func clientDidChange(to state: NWConnection.State) {
         switch state {
-        case .ready:
+        case .ready where phase == .opening:
+            phase = .handshake
             readHandshake()
         case .failed where finished.contains(.down):
             endIfClosed()
@@ -99,16 +110,20 @@ final class SocksSession: @unchecked Sendable {
     private func readHandshake() {
         client.receive(minimumIncompleteLength: 1, maximumLength: Self.chunkSize) { [weak self] data, _, isComplete, error in
             guard let self, self.phase == .handshake else { return }
-            self.clientHasFinished = isComplete
-            for action in self.handshake.feed(data ?? Data()) {
-                self.perform(action)
-            }
-            guard self.phase == .handshake else { return }
-            if isComplete || error != nil {
-                self.end()
-            } else {
-                self.readHandshake()
-            }
+            self.takeHandshake(data ?? Data(), isComplete: isComplete, isBroken: error != nil)
+        }
+    }
+
+    private func takeHandshake(_ data: Data, isComplete: Bool, isBroken: Bool = false) {
+        clientHasFinished = isComplete
+        for action in handshake.feed(data) {
+            perform(action)
+        }
+        guard phase == .handshake else { return }
+        if isComplete || isBroken {
+            end()
+        } else {
+            readHandshake()
         }
     }
 

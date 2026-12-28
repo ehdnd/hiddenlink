@@ -17,10 +17,21 @@ enum Entrance {
     }
 }
 
+/// 탭이 들어온 길.
+enum TabletWay {
+    /// Wi-Fi나 개인용 핫스팟. 이 iPhone의 주소가 바뀌면 끊긴다.
+    case network
+    case cable
+    /// 이 iPhone이 탭에 걸어 둔 연결.
+    case airDrop
+}
+
 struct ServerConfiguration: Equatable {
     var port: UInt16 = 7890
     var code: String
     var entrance = Entrance.wifi
+    /// 에어드롭 통로로 이을 탭.
+    var tablet: PairedTablet?
     /// 시험할 때만 푼다.
     var cellularOnly = true
     /// 셀룰러로 여길 인터페이스. 셀룰러가 없는 Mac에서 시험할 때만 정한다.
@@ -63,17 +74,31 @@ struct ServerStatus: Equatable {
         case connected
     }
 
+    /// 에어드롭 통로로 탭과 잇는 일이 어디까지 왔는지.
+    enum AirDrop {
+        case off
+        case searching
+        /// 어디에 걸지는 알지만 아직 이어지지 않았다.
+        case connecting
+        case open
+        /// 찾은 탭이 짝이 아니다.
+        case refused
+        /// 설정에서 이 앱의 로컬 네트워크 사용을 껐다.
+        case denied
+    }
+
     var listener = Listener.stopped
     var port: UInt16 = 0
     var linkAddress: String?
     /// Wi-Fi가 아닌 길로 오는 탭도 받는다.
     var acceptsTethering = false
-    /// 연결된 탭이 케이블로만 들어와 있다. 이 iPhone의 주소가 바뀌어도 끊기지 않는다.
-    var isOnCable = false
+    var airDrop = AirDrop.off
     var cellular = Cellular.unavailable
     /// 다른 VPN 앱이 켜져 있다.
     var hasVpn = false
     var tablet = Tablet.absent
+    /// 연결된 탭이 들어와 있는 길. 여럿이면 가장 쉽게 끊기는 길이다.
+    var way: TabletWay?
     var connections = 0
     var up = 0
     var down = 0
