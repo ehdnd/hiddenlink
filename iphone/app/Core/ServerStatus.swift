@@ -93,6 +93,8 @@ struct ServerStatus: Equatable {
     /// Wi-Fi가 아닌 길로 오는 탭도 받는다.
     var acceptsTethering = false
     var airDrop = AirDrop.off
+    /// 에어드롭 통로로 이어져 있다는 것을 확인한 횟수. 방금 늘었으면 지금 정말 이어져 있다.
+    var airDropProofs = 0
     var cellular = Cellular.unavailable
     /// 다른 VPN 앱이 켜져 있다.
     var hasVpn = false
