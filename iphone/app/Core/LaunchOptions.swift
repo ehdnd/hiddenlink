@@ -54,6 +54,8 @@ struct LaunchOptions: Equatable {
                 isValid = tablet != nil
             case "window":
                 window = true
+            case "scan":
+                break
             default:
                 isValid = false
             }

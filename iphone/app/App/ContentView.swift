@@ -8,7 +8,7 @@ struct ContentView: View {
     @State private var isConfirmingNewCode = false
     @State private var isConfirmingUnpairing = false
     @State private var hasCopiedLog = false
-    @State private var isScanning = false
+    @State private var isScanning = CommandLine.arguments.contains("-scan")
     /// QR 코드를 찍는 화면을 닫고 나서 열 링크.
     @State private var link: URL?
 
