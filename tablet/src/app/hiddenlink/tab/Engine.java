@@ -27,7 +27,10 @@ final class Engine {
     interface Listener {
         void onEngineEvent(Engine engine, EngineProtocol.Event event);
 
-        void onEngineExit(Engine engine);
+        /** 엔진이 메시지가 아니라 출력으로 남긴 말. 대개 죽으면서 적는 까닭이다. */
+        void onEngineOutput(Engine engine, String line);
+
+        void onEngineExit(Engine engine, int code);
     }
 
     private static final String TAG = "HiddenLink";
@@ -143,16 +146,21 @@ final class Engine {
         try (BufferedReader output = reader(process.getInputStream())) {
             for (String line = output.readLine(); line != null; line = output.readLine()) {
                 Log.w(TAG, "엔진 출력: " + line);
+                String said = line;
+                link.post(() -> listener.onEngineOutput(this, said));
             }
         } catch (IOException e) {
             Log.w(TAG, "엔진 출력이 닫힘: " + e.getMessage()); // 강제로 끝내면 읽던 출력이 닫힌다.
         }
+        int code = -1;
         try {
-            Log.i(TAG, "엔진 종료: " + process.waitFor());
+            code = process.waitFor();
+            Log.i(TAG, "엔진 종료: " + code);
         } catch (InterruptedException e) {
             Log.w(TAG, "엔진 종료를 기다리다 중단됨", e);
         }
-        link.post(() -> listener.onEngineExit(this));
+        int last = code;
+        link.post(() -> listener.onEngineExit(this, last));
     }
 
     private static BufferedReader reader(InputStream in) {

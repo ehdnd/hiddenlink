@@ -89,7 +89,7 @@ extension ServerStatus {
                                  advice: "탭 앱에서 연결을 시작하고, 아래 ‘에어드롭 창 열기’를 눌러 AirDrop을 고른 채 기다려 주세요. 연결되면 창이 저절로 닫힙니다.")
         case .connecting:
             return StatusSummary(mood: .waiting, title: "탭에 접속하고 있습니다",
-                                 advice: "두 기기를 가까이 두고 기다려 주세요. 1분이 지나도 그대로면 ‘에어드롭 창 열기’를 다시 눌러 주세요.")
+                                 advice: "탭의 화면을 켜고 두 기기를 가까이 두어 주세요. 20초가 지나도 그대로면 ‘에어드롭 창 열기’를 누르고 AirDrop을 골라 주세요.")
         case .open:
             return StatusSummary(mood: .waiting, title: "탭에 접속했습니다",
                                  advice: "탭 앱이 인터넷을 열 때까지 잠시 기다려 주세요.")

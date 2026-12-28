@@ -24,24 +24,37 @@ public class TrialLogTest {
     @Test
     public void keepsLinesWithTheirTime() {
         assertEquals("", log.read());
+        assertFalse(log.exists());
         log.add("통로가 생김");
+        assertTrue(log.exists());
         new TrialLog(folder.getRoot().toPath()).add("통로가 사라짐"); // 앱이 다시 실행된 것
         assertTrue(log.read(), log.read().matches("\\d\\d:\\d\\d:\\d\\d\\.\\d 통로가 생김\\n"
                 + "\\d\\d:\\d\\d:\\d\\d\\.\\d 통로가 사라짐\\n"));
     }
 
     @Test
-    public void forgetsTheOldestWhenItGrowsTooLong() {
+    public void forgetsTheMiddleWhenItGrowsTooLong() {
         String text = "가나다라마바사아자차".repeat(20);
         int lines = 0;
-        while (log.read().contains(" 0 ") || lines == 0) {
-            log.add(lines++ + " " + text);
-            assertTrue(size() <= TrialLog.LIMIT_BYTES);
-        }
-        assertTrue("반만 버린다: " + size(), size() > TrialLog.LIMIT_BYTES / 2 - 1_000);
-        String[] left = log.read().split("\n");
-        for (int i = 0; i < left.length; i++) { // 줄이 중간에 잘리거나 빠지지 않는다.
-            assertTrue(left[i], left[i].matches("\\S+ " + (lines - left.length + i) + " " + text));
+        for (int round = 0; round < 3; round++) {
+            int before;
+            do {
+                before = size();
+                log.add(lines++ + " " + text);
+                assertTrue(size() <= TrialLog.LIMIT_BYTES);
+            } while (size() > before);
+            assertTrue("너무 많이 버리지 않는다: " + size(), size() > TrialLog.LIMIT_BYTES / 2);
+            String[] left = log.read().split("\n");
+            int gap = 0;
+            while (!left[gap].startsWith("……")) { // 첫머리는 처음 적은 그대로다.
+                assertTrue(left[gap], left[gap].matches("\\S+ " + gap + " " + text));
+                gap++;
+            }
+            assertTrue("첫머리 " + gap + "줄", gap > TrialLog.HEAD_BYTES / (text.length() * 3 + 20));
+            for (int i = gap + 1; i < left.length; i++) { // 그 뒤로는 줄이 잘리거나 빠지지 않는다.
+                assertTrue(left[i],
+                        left[i].matches("\\S+ " + (lines - left.length + i) + " " + text));
+            }
         }
     }
 

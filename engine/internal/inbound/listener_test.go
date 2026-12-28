@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -158,7 +159,7 @@ func TestStrangers(t *testing.T) {
 		}
 		conn.Write(send)
 		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if n, err := conn.Read(make([]byte, 1)); n != 0 || errors.Is(err, context.DeadlineExceeded) {
+		if n, err := conn.Read(make([]byte, 1)); n != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Errorf("%s: %v", name, err)
 		}
 		conn.Close()
@@ -197,7 +198,7 @@ func TestLimits(t *testing.T) {
 		t.Errorf("%d spare connections, want %d", n, maxSpare)
 	}
 	oldest.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := oldest.Read(make([]byte, 1)); err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if _, err := oldest.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("the oldest one: %v", err)
 	}
 
@@ -211,12 +212,15 @@ func TestLimits(t *testing.T) {
 		defer conn.Close()
 		silent = append(silent, conn)
 	}
-	last := silent[len(silent)-1]
-	last.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := last.Read(make([]byte, 1)); err == nil || errors.Is(err, context.DeadlineExceeded) {
+	first := silent[0]
+	first.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := first.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("one too many: %v", err)
 	}
+	// The phone comes in all the same.
 	dial(t, l)
+	phone := connect(t, l, tablet)
+	expectPair(t, dial(t, l), phone)
 }
 
 func TestClose(t *testing.T) {
@@ -234,7 +238,7 @@ func TestClose(t *testing.T) {
 		t.Errorf("after the end: %v", err)
 	}
 	spare.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := spare.Read(make([]byte, 1)); err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if _, err := spare.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("a spare connection after the end: %v", err)
 	}
 	expectPair(t, used, conn) // not our business any more
