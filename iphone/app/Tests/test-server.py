@@ -17,6 +17,7 @@ import queue
 import random
 import select
 import shlex
+import signal
 import socket
 import ssl
 import struct
@@ -256,6 +257,14 @@ class Phone:
         """Is all of this in its last line about its state? The app in the simulator says nothing about it."""
         states = [line for line in self.lines if " tablet=" in line]
         return not states or all(word in states[-1] for word in words)
+
+    def suspend(self, seconds):
+        """As the system does with an app in the background. simctl only starts the app and says which process it is."""
+        launched = [line for line in self.lines if line.startswith("app.hiddenlink.phone: ")]
+        process = int(launched[0].split()[-1]) if launched else self.process.pid
+        os.kill(process, signal.SIGSTOP)
+        time.sleep(seconds)
+        os.kill(process, signal.SIGCONT)
 
     def stop(self):
         self.process.terminate()
@@ -1139,6 +1148,14 @@ def test_without_a_name_the_address_is_enough():
     print(f"       everything was back {seconds:.1f} s after all connections broke")
 
 
+def test_a_suspended_phone_starts_over():
+    old = list(tablet.spares)
+    phone.suspend(8)
+    seconds = eventually("only new connections", lambda: tablet.count() == 24 and not set(old) & set(tablet.spares))
+    print(f"       everything was new {seconds:.1f} s after the phone had been suspended")
+    open_tunnel(options.target_ip, TcpTarget(echo).port).close()
+
+
 def test_the_tablet_comes_back_somewhere_else():
     tunnel = open_tunnel(options.target_ip, TcpTarget(echo).port)
     tablet.disappear()
@@ -1173,8 +1190,8 @@ GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 CABLE = [test_cable_connections_do_not_depend_on_the_address]
 AIRDROP_BEFORE = [test_only_the_paired_tablet_is_ours, test_there_are_always_spares, test_the_tablet_needs_no_code]
-AIRDROP_AFTER = [test_without_a_name_the_address_is_enough, test_the_tablet_comes_back_somewhere_else,
-                 test_a_tablet_that_hangs_up_is_left_alone]
+AIRDROP_AFTER = [test_without_a_name_the_address_is_enough, test_a_suspended_phone_starts_over,
+                 test_the_tablet_comes_back_somewhere_else, test_a_tablet_that_hangs_up_is_left_alone]
 # TLS cannot carry the end of only one direction, therefore the tablet asks for frames there. And it needs no password.
 NOT_FOR_AIRDROP = [test_pipelined_handshake_with_data_and_fin, test_client_finishes_first, test_target_finishes_first,
                    test_nothing_is_lost_when_one_side_finishes_early, test_bulk_in_both_directions,
@@ -1188,16 +1205,16 @@ def own_address():
 
 
 def link_local_address():
-    """There is no other kind on the link of AirDrop. It means nothing without its interface."""
+    """The link of AirDrop has no other kind. The phone cannot use such an address without its interface."""
     for index, name in socket.if_nameindex():
-        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
-            try:
-                probe.connect(("fe80::1", 9, 0, index))
-            except OSError:
-                continue
-            if name.startswith("en"):
-                return probe.getsockname()[0], 0, 0, index
-    raise OSError("no link-local address")
+        if name.startswith("en"):
+            with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+                try:
+                    probe.connect(("fe80::1", 9, 0, index))
+                    return probe.getsockname()[0], 0, 0, index
+                except OSError:
+                    pass  # not connected
+    raise OSError("this machine has no link-local address")
 
 
 def host_and_port(text):
@@ -1236,8 +1253,6 @@ def main():
                  if name.startswith("test_") and test not in others and (options.slow or test not in SLOW)]
     if options.phone:
         tests = AIRDROP_BEFORE + [test for test in tests if test not in NOT_FOR_AIRDROP] + AIRDROP_AFTER
-        if os.environ.get("HL_QUICK"):
-            tests = AIRDROP_BEFORE + AIRDROP_AFTER
         tablet = Tablet()
         phone = Phone(options.phone, tablet)
         time.sleep(10 if options.picture else 4)  # The system may need some seconds to show its window.

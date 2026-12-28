@@ -20,11 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: iphone/app/build-cli.sh
-      - run: python3 -u ci/iphone/diag.py server
+      - run: cd iphone/app && python3 Tests/test-server.py --code 123456 --phone "build/hiddenlink-cli --port 7896 --code 123456 --egress any --tablet {tablet}"
   app:
     name: 설치 파일과 시뮬레이터
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - run: python3 -u ci/iphone/diag.py app
+      - run: python3 -u ci/iphone/diag.py
