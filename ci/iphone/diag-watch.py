@@ -39,10 +39,8 @@ while True:
     print("app", app, "trustd", trust)
     if app:
         run("sample", app[0], "2", "10", "-file", f"/tmp/app-{count}.txt")
-        print(stacks(f"/tmp/app-{count}.txt", ["app.hiddenlink.server", "AirLink", "SocksServer"]))
-    for pid in trust[:2]:
-        run("sample", pid, "2", "10", "-file", f"/tmp/trust-{count}-{pid}.txt")
-        print(f"-- trustd {pid}\n" + stacks(f"/tmp/trust-{count}-{pid}.txt", ["Sec", "sqlite", "xpc"])[:9000])
+        print(stacks(f"/tmp/app-{count}.txt", ["app.hiddenlink.server", "SocksServer"]))
+        print(run(sys.executable, "../../ci/iphone/diag-waits.py", f"/tmp/app-{count}.txt"))
     while True:
         try:
             with socket.create_connection(("127.0.0.1", 7890), timeout=3) as connection:
@@ -54,4 +52,3 @@ while True:
             if time.monotonic() - start > 150:
                 break
     print(f"@@STALL {count} lasted {time.monotonic() - start:.0f} s", flush=True)
-    print(run("xcrun", "simctl", "spawn", device, "log", "show", "--last", "3m", "--style", "compact", "--predicate", 'process == "trustd"')[-9000:], flush=True)
