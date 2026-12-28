@@ -347,7 +347,7 @@ struct FakeAir {
     /// 이름이나 주소로 걸었을 때의 답.
     var answers: [String: Answer] = [:]
     /// 이름으로 건 연결이 닿는 주소.
-    var address = "주소"
+    var address: String? = "주소"
     var dialed: [String] = []
     private var events: [(time: ContinuousClock.Instant, happen: (inout FakeAir) -> Void)] = []
     private var lastTick: ContinuousClock.Instant
@@ -526,12 +526,33 @@ func testDialPlanWithoutAddress() {
     air.run(1)
     expect(air.dialed, Array(repeating: "이름", count: 24))
     expect(air.plan.spares, 24)
+    // 같은 이름의 주소가 다르게 보여도 탭이 옮긴 것이 아니다. 이어 둔 것을 버리지 않는다.
+    air.dialed = []
+    for number in 1...10 {
+        air.address = "주소 \(number)"
+        air.use(5)
+        air.run(1)
+        expect(air.plan.spares, 24)
+    }
+    expect(air.dialed.count, 50)
     // 이름으로 걸 수 없게 되면 다시 주소로 건다.
     air.answers = ["주소": .open]
     air.use(24)
     air.run(20)
     expect(air.plan.spares, 24)
     expect(air.dialed.last, "주소")
+
+    // 주소를 알 수 없으면 이름이 사라진 뒤에는 걸 곳이 없다.
+    var hidden = FakeAir()
+    hidden.address = nil
+    hidden.answers = ["이름": .open]
+    hidden.plan.see(["이름"])
+    hidden.run(4)
+    expect(hidden.plan.spares, 24)
+    hidden.plan.see([])
+    expect(hidden.plan.state, .open)
+    hidden.use(24)
+    expect(hidden.plan.state, .searching)
 }
 
 func testDialPlanMoves() {
@@ -552,6 +573,18 @@ func testDialPlanMoves() {
     air.run(4)
     expect(air.plan.spares, 24)
     expect(Set(air.plan.calls.values.compactMap(\.address)), ["둘째 주소"])
+
+    // 옛 이름으로 이은 것을 지켜보는 동안 탭이 옮겼다. 그것이 맞는 것으로 보이더라도 새 이름에 걸던 것은 놓아둔다.
+    var hasty = FakeAir()
+    hasty.answers = ["이름": .open]
+    hasty.plan.see(["이름"])
+    hasty.run(2.98)
+    hasty.answers = ["둘째 이름": .open, "둘째 주소": .open]
+    hasty.address = "둘째 주소"
+    hasty.plan.see(["이름", "둘째 이름"])
+    hasty.run(1)
+    expect(hasty.plan.spares, 24)
+    expect(Set(hasty.plan.calls.values.map(\.name)), ["둘째 이름"])
 
     // 앱이 멈췄다 깨어나면 다 버리고 옛 주소부터 걸어 본다. 이름은 새로 찾는다.
     air.dialed = []
@@ -603,6 +636,17 @@ func testDialPlanWithWrongTablet() {
     shut.run(34)
     expect(shut.plan.state, .open)
     expect(shut.plan.spares, 24)
+
+    // 드물게 거는 것은 우리를 모르는 탭뿐이다. 옛 주소가 거절했다고 또 30초를 기다리지는 않는다.
+    shut.loseAll()
+    shut.answers = ["새 이름": .hangUp, "주소": .refuse]
+    shut.address = "새 주소"
+    shut.plan.see(["새 이름"])
+    shut.run(10)
+    expect(shut.plan.state, .refused)
+    shut.answers = ["새 이름": .open, "새 주소": .open, "주소": .refuse]
+    shut.run(36)
+    expect(shut.plan.spares, 24)
 }
 
 /// 무슨 일이 어떤 차례로 일어나도, 탭이 받아 주기 시작하면 곧 여분이 다 찬다.
@@ -613,9 +657,10 @@ func testDialPlanAtRandom() {
             let answers: [FakeAir.Answer] = [.open, .open, .refuse, .silence, .stranger, .hangUp]
             switch Int.random(in: 0..<7) {
             case 0:
-                air.address = "주소 \(Int.random(in: 0...step))"
+                let address = "주소 \(Int.random(in: 0...step))"
+                air.address = address
                 air.answers["이름 \(step)"] = answers.randomElement()
-                air.answers[air.address] = answers.randomElement()
+                air.answers[address] = answers.randomElement()
                 air.plan.see(["이름 \(step)"])
             case 1: air.plan.see([])
             case 2: air.use(Int.random(in: 1...30))
@@ -639,14 +684,14 @@ func testDialPlanAtRandom() {
 func testDialTally() {
     let start = ContinuousClock.now
     var tally = DialTally()
-    expect(tally.takeLine(at: start, spares: 0), nil)
+    expect(tally.takeLine(at: start, spares: 0, unusable: 0), nil)
     tally.countReady(byName: true, after: .milliseconds(1500), over: "awdl0")
     tally.countReady(byName: false, after: .milliseconds(100), over: "awdl0")
     tally.used = 3
     expect(tally.isDue(at: start), true)
-    expect(tally.takeLine(at: start, spares: 21),
+    expect(tally.takeLine(at: start, spares: 21, unusable: 0),
            "접속됨 2번(이름으로 1, 주소로 1, 평균 0.80초, 최대 1.50초, awdl0), 탭이 쓴 것 3개, 지금 여분 21개")
-    expect(tally.takeLine(at: start, spares: 21), nil)
+    expect(tally.takeLine(at: start, spares: 21, unusable: 0), nil)
     tally.used = 1
     expect(tally.isDue(at: start + .seconds(59)), false)
     expect(tally.isDue(at: start + .seconds(60)), true)
@@ -657,8 +702,8 @@ func testDialTally() {
     tally.countLost(because: .broken("답이 없음"))
     expect(tally.isDue(at: start + .seconds(9)), false)
     expect(tally.isDue(at: start + .seconds(10)), true)
-    expect(tally.takeLine(at: start + .seconds(10), spares: 0),
-           "접속 안 됨 4번(이름으로 비밀값을 보내자 탭이 닫음 1, 이름으로 열쇠가 다름 1, 주소로 시간 초과 2), 끊긴 여분 1번(답이 없음 1), 탭이 쓴 것 1개, 지금 여분 0개")
+    expect(tally.takeLine(at: start + .seconds(10), spares: 0, unusable: 20),
+           "접속 안 됨 4번(이름으로 비밀값을 보내자 탭이 닫음 1, 이름으로 열쇠가 다름 1, 주소로 시간 초과 2), 끊긴 여분 1번(답이 없음 1), 탭이 쓴 것 1개, 지금 여분 0개와 쓸 수 없게 된 것 20개")
 }
 
 func testTrialLog() {

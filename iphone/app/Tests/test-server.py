@@ -697,7 +697,7 @@ def test_framed_slow_reader_slows_the_sender():
 
 def test_framed_end_reaches_a_very_slow_reader():
     """The phone is through with a connection long before the device reads the rest."""
-    data = os.urandom(1_000_000)
+    data = os.urandom(300_000)  # The buffers on the way can hold this.
     with open_tunnel(options.target_ip, TcpTarget(lambda connection: connection.sendall(data)).port, FRAMED) as connection:
         connection.sendall(bytes(4))
         time.sleep(9)
@@ -1148,6 +1148,7 @@ def test_the_tablet_comes_back_somewhere_else():
 def test_a_tablet_that_hangs_up_is_left_alone():
     tablet.knows_the_phone = False
     tablet.disappear()
+    time.sleep(1)  # A connection to the old place may still be saying hello.
     hellos = tablet.hellos
     tablet.appear()
     eventually("the phone tells its user", lambda: phone.says("tablet=absent", "airdrop=refused"))

@@ -32,7 +32,7 @@ struct DialTally {
     }
 
     /// 지난번에 적은 뒤로 아무 일도 없었으면 nil.
-    mutating func takeLine(at now: ContinuousClock.Instant, spares: Int) -> String? {
+    mutating func takeLine(at now: ContinuousClock.Instant, spares: Int, unusable: Int) -> String? {
         let count = ready.byName + ready.byAddress
         guard used + count + failed.count + lost.count > 0 else { return nil }
         var parts: [String] = []
@@ -46,7 +46,7 @@ struct DialTally {
             parts.append("\(name) \(counts.values.reduce(0, +))번(\(details.joined(separator: ", ")))")
         }
         parts.append("탭이 쓴 것 \(used)개")
-        parts.append("지금 여분 \(spares)개")
+        parts.append("지금 여분 \(spares)개\(unusable > 0 ? "와 쓸 수 없게 된 것 \(unusable)개" : "")")
         self = DialTally()
         lastLine = now
         return parts.joined(separator: ", ")

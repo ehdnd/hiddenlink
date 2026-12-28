@@ -7,23 +7,19 @@ struct ContentView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 54
     @State private var isConfirmingNewCode = false
     @State private var isConfirmingUnpairing = false
+    @State private var hasCopiedLog = false
 
     var body: some View {
         NavigationStack {
             Form {
                 powerSection
-                if model.tablet != nil {
-                    airDropSection
-                }
+                airDropSection
                 codeSection
                 if model.isOn {
                     statusSection
                 }
                 checkSection
                 helpSection
-                if model.tablet == nil {
-                    airDropSection
-                }
                 tetheringSection
                 screenSection
             }
@@ -159,15 +155,27 @@ struct ContentView: View {
                     }
             }
             if model.hasTrialLog {
-                Button("시험 기록 복사하기") { UIPasteboard.general.string = model.trialLog }
+                Button(hasCopiedLog ? "복사했습니다" : "시험 기록 복사하기") {
+                    UIPasteboard.general.string = model.trialLog
+                    hasCopiedLog = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { hasCopiedLog = false }
+                }
             }
         } header: {
             Text("에어드롭 통로 (시험)")
         } footer: {
-            Text(model.tablet == nil
-                 ? "Wi-Fi 목록에 나오지 않는 무선으로 탭과 잇는 시험 기능입니다. 탭 앱에서 ‘에어드롭 통로 (시험)’을 고르고, 거기 나온 QR 코드를 iPhone 카메라로 찍어 짝을 지어 주세요."
-                 : "탭 앱에서 연결을 시작한 뒤 ‘에어드롭 창 열기’를 누르고 AirDrop을 고릅니다. 받을 기기는 고르지 않고 기다립니다. 연결되면 창이 저절로 닫힙니다. 시험을 마치면 ‘시험 기록 복사하기’를 눌러 보내 주세요.")
+            Text(airDropAdvice)
         }
+    }
+
+    private var airDropAdvice: String {
+        if model.tablet == nil {
+            return "Wi-Fi 목록에 나오지 않는 무선으로 탭과 잇는 시험 기능입니다. 탭 앱에서 ‘에어드롭 통로 (시험)’을 고르고, 거기 나온 QR 코드를 iPhone 카메라로 찍어 짝을 지어 주세요."
+        }
+        if !model.isOn || !model.usesAirDrop {
+            return "‘탭에 인터넷 나눠 주기’와 ‘에어드롭 통로로 연결’을 모두 켜면 ‘에어드롭 창 열기’가 나옵니다."
+        }
+        return "탭 앱에서 연결을 시작한 뒤 ‘에어드롭 창 열기’를 누르고 AirDrop을 고릅니다. 받을 기기는 고르지 않고 기다립니다. 연결되면 창이 저절로 닫힙니다. 시험을 마치면 ‘시험 기록 복사하기’를 눌러 보내 주세요."
     }
 
     private var tetheringSection: some View {
