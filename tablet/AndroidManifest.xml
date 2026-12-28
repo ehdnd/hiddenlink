@@ -18,6 +18,8 @@
         android:usesPermissionFlags="neverForLocation" />
     <!-- 에어드롭 통로에서 아이폰에게 탭을 알리기 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- 그 통로가 열리기를 기다리는 동안 화면 켜 두기 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 화면을 닫아도 연결 유지 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />

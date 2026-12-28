@@ -165,6 +165,9 @@ public final class MainActivity extends Activity {
 
     private void render(LinkStatus status) {
         mainPage.render(status, store.load(), store.airPairing());
+        // 시험을 마치고 다른 방식으로 돌아가야 인터넷이 되어 기록을 보낼 수 있으니, 방식과 상관없이 보여 준다.
+        findViewById(R.id.copy_trial_log).setVisibility(
+                trialLog.exists() ? View.VISIBLE : View.GONE);
         if (!status.running() && isAskingForCode()) {
             codeDialog.dismiss();
         }
@@ -313,6 +316,7 @@ public final class MainActivity extends Activity {
     private void openShareWindow() {
         trialLog.add("탭의 공유 창을 엶");
         watchShareWindow(true);
+        LinkService.start(this); // 기다리는 동안 화면이 꺼지지 않게 한다.
         // 결과를 달라고 해야 Quick Share가 이 화면 위에 얹혀 열린다. 따로 열리면 앱이 닫지 못하거나, 가려질 뿐 끝나지 않는다.
         startActivityForResult(ShareFile.window(), REQUEST_SHARE_WINDOW);
     }
@@ -335,6 +339,10 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (store.airPairing() != null) {
+            // 언제 Quick Share의 설정을 바꾸러 갔는지, 언제 다른 창이 덮었는지 알 수 있다.
+            trialLog.add(hasFocus ? "이 앱의 화면이 앞에 나옴" : "이 앱의 화면이 가려짐");
+        }
         if (hasFocus && shareWindowOpen) {
             getWindow().getDecorView().postDelayed(shareWindowClosed, SHARE_WINDOW_CLOSED_MS);
         }
@@ -375,6 +383,9 @@ public final class MainActivity extends Activity {
             return;
         }
         store.save(changed);
+        if (changed.wifiMode() != LinkSettings.WifiMode.BUILT_IN) {
+            PermissionService.cancel(this); // 숨김 Wi-Fi를 만들 때만 필요한 권한이다. 받으라는 알림도 거둔다.
+        }
         if (settingsPage.wantsNewPairing()) {
             store.renewAirPairing();
         }
