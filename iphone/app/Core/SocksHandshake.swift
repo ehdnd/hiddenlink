@@ -54,11 +54,14 @@ struct SocksHandshake {
     /// 인사말까지만 주고받았다. 코드를 아직 모르는 탭은 여기서 끊고 간다.
     var isWaitingForCode: Bool { stage == .credentials }
 
+    private let isTrusted: Bool
     private let judge: ([UInt8]) -> CodeGuard.Verdict
     private var stage = Stage.greeting
     private var input = ByteBuffer()
 
-    init(judge: @escaping ([UInt8]) -> CodeGuard.Verdict) {
+    /// isTrusted면 이미 서로를 확인한 탭이다. 탭이 바라면 코드를 묻지 않는다.
+    init(isTrusted: Bool = false, judge: @escaping ([UInt8]) -> CodeGuard.Verdict) {
+        self.isTrusted = isTrusted
         self.judge = judge
     }
 
@@ -80,7 +83,8 @@ struct SocksHandshake {
     private mutating func nextStep() -> Step? {
         switch stage {
         case .greeting:
-            return input.attempt(Self.readGreeting)
+            let isTrusted = isTrusted
+            return input.attempt { Self.readGreeting(from: &$0, isTrusted: isTrusted) }
         case .credentials:
             let judge = judge
             return input.attempt { Self.readCredentials(from: &$0, judge: judge) }
@@ -91,10 +95,11 @@ struct SocksHandshake {
         }
     }
 
-    private static func readGreeting(from input: inout ByteBuffer) -> Step? {
+    private static func readGreeting(from input: inout ByteBuffer, isTrusted: Bool) -> Step? {
         guard let version = input.readByte() else { return nil }
         guard version == 5 else { return (.close(Data()), .finished) }
         guard let count = input.readByte(), let methods = input.readBytes(Int(count)) else { return nil }
+        if isTrusted && methods.contains(0) { return (.send(Data([5, 0])), .request) }
         return methods.contains(2)
             ? (.send(Data([5, 2])), .credentials)
             : (.close(Data([5, 0xff])), .finished)

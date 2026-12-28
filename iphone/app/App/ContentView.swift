@@ -6,23 +6,47 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 54
     @State private var isConfirmingNewCode = false
+    @State private var isConfirmingUnpairing = false
+    @State private var hasCopiedLog = false
 
     var body: some View {
         NavigationStack {
             Form {
                 powerSection
+                if model.tablet != nil {
+                    airDropSection
+                }
                 codeSection
                 if model.isOn {
                     statusSection
                 }
                 checkSection
                 helpSection
+                if model.tablet == nil {
+                    airDropSection
+                }
                 tetheringSection
                 screenSection
             }
             .navigationTitle("히든링크")
         }
         .onAppear { model.restore() }
+        .onOpenURL { model.open($0) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            model.lookForTabletAgain()
+        }
+        .alert(model.candidate == nil ? "짝을 지을 수 없습니다" : "이 탭과 짝을 지을까요?", isPresented: $model.isAskingToPair) {
+            if let candidate = model.candidate {
+                Button("짝 짓기") { model.pair(with: candidate) }
+                Button("취소", role: .cancel) {}
+            } else {
+                Button("확인", role: .cancel) {}
+            }
+        } message: {
+            Text(model.candidate == nil
+                 ? "히든링크 탭 앱의 QR 코드가 아닙니다. 탭 앱에 나온 QR 코드를 다시 찍어 주세요."
+                 : "방금 내 탭의 QR 코드를 찍었을 때만 받아들여 주세요. 짝을 지은 탭은 에어드롭 통로로 이 iPhone의 셀룰러 데이터를 씁니다.")
+        }
     }
 
     private var powerSection: some View {
@@ -32,7 +56,7 @@ struct ContentView: View {
                     .font(.headline)
             }
             summaryRow
-            if model.isOn && model.status.cellular == .denied {
+            if model.isOn && (model.status.cellular == .denied || model.status.airDrop == .denied) {
                 Button("설정 열기") {
                     if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
                 }
@@ -117,6 +141,46 @@ struct ContentView: View {
         } header: {
             Text("사용 방법")
         }
+    }
+
+    private var airDropSection: some View {
+        Section {
+            Toggle("에어드롭 통로로 연결", isOn: $model.usesAirDrop)
+                .disabled(model.tablet == nil)
+            if model.isOn && model.usesAirDrop {
+                LabeledContent("상태", value: model.status.airDropText)
+                Button("에어드롭 창 열기") { model.openAirDropWindow() }
+            }
+            if model.tablet != nil {
+                Button("짝 지우기", role: .destructive) { isConfirmingUnpairing = true }
+                    .confirmationDialog("탭과 맺은 짝을 지울까요?", isPresented: $isConfirmingUnpairing, titleVisibility: .visible) {
+                        Button("짝 지우기", role: .destructive) { model.unpair() }
+                    } message: {
+                        Text("다시 쓰려면 탭 앱의 QR 코드를 다시 찍어야 합니다.")
+                    }
+            }
+            if model.hasTrialLog {
+                Button(hasCopiedLog ? "복사했습니다" : "시험 기록 복사하기") {
+                    UIPasteboard.general.string = model.trialLog
+                    hasCopiedLog = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { hasCopiedLog = false }
+                }
+            }
+        } header: {
+            Text("에어드롭 통로 (시험)")
+        } footer: {
+            Text(airDropAdvice)
+        }
+    }
+
+    private var airDropAdvice: String {
+        if model.tablet == nil {
+            return "Wi-Fi 목록에 나오지 않는 무선으로 탭과 잇는 시험 기능입니다. 탭 앱에서 ‘에어드롭 통로 (시험)’을 고르고, 거기 나온 QR 코드를 iPhone 카메라로 찍어 짝을 지어 주세요."
+        }
+        if !model.isOn || !model.usesAirDrop {
+            return "‘탭에 인터넷 나눠 주기’와 ‘에어드롭 통로로 연결’을 모두 켜면 ‘에어드롭 창 열기’가 나옵니다."
+        }
+        return "탭 앱에서 연결을 시작한 뒤 ‘에어드롭 창 열기’를 누르고 AirDrop을 고릅니다. 받을 기기는 고르지 않고 기다립니다. 연결되면 창이 저절로 닫힙니다. 시험을 마치면 ‘시험 기록 복사하기’를 눌러 보내 주세요."
     }
 
     private var tetheringSection: some View {
