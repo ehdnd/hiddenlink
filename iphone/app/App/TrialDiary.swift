@@ -25,7 +25,7 @@ final class TrialDiary {
         guard timer == nil else { return }
         let info = Bundle.main.infoDictionary
         let version = [info?["CFBundleShortVersionString"], info?["CFBundleVersion"]].map { $0 as? String ?? "?" }.joined(separator: " 빌드 ")
-        let day = Date().formatted(.iso8601.year().month().day())
+        let day = Date().formatted(date: .numeric, time: .omitted)
         log.add("==== \(day) \(event). 히든링크 \(version), iOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         watch = TrialWatch()
         observers = Self.moments.map { name, text in

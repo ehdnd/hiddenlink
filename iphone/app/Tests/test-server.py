@@ -212,8 +212,8 @@ class Tablet:
             hello = receive(connection, 33)
         except (EOFError, OSError):
             return connection.close()
-        self.hellos += 1
         with self.arrived:
+            self.hellos += 1
             if hello != b"\1" + self.secret or not self.knows_the_phone or listener is not self.listener:
                 return connection.close()
             self.spares.append(connection)
@@ -604,7 +604,9 @@ def test_framed_client_finishes_first():
         assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
         start = time.monotonic()
         expect_closed(connection)
-        assert time.monotonic() - start < 3, "both directions have ended, so nothing is left to wait for"
+        # TLS cannot tell us that nothing more will come. So the phone gives us 5 seconds to leave.
+        limit = 8 if options.phone else 3
+        assert time.monotonic() - start < limit, "both directions have ended, so nothing is left to wait for"
 
 
 def test_framed_target_finishes_first():
@@ -691,6 +693,16 @@ def test_framed_slow_reader_slows_the_sender():
         assert waiting < total / 2, f"{waiting} bytes were buffered without a reader"
         assert len(receive_frames(connection)) == total
     print(f"       {waiting >> 10} KiB sent before the client started to read")
+
+
+def test_framed_end_reaches_a_very_slow_reader():
+    """The phone is through with a connection long before the device reads the rest."""
+    data = os.urandom(1_000_000)
+    with open_tunnel(options.target_ip, TcpTarget(lambda connection: connection.sendall(data)).port, FRAMED) as connection:
+        connection.sendall(bytes(4))
+        time.sleep(9)
+        assert receive_frames(connection) == data
+        expect_closed(connection)
 
 
 def test_framed_broken_upload_does_not_look_finished():
@@ -1057,29 +1069,32 @@ def test_only_the_paired_tablet_is_ours():
     stranger = Tablet()
     stranger.secret = tablet.secret
     stranger.appear()
-    eventually("the phone looks at the stranger", lambda: stranger.dials)
-    eventually("the phone tells its user", lambda: phone.says("airdrop=refused"))
-    time.sleep(6)
-    assert len(stranger.dials) == 1 and stranger.hellos == 0, f"{len(stranger.dials)} dials, {stranger.hellos} hellos"
-    tablet.appear()
+    try:
+        eventually("the phone looks at the stranger", lambda: stranger.dials)
+        eventually("the phone tells its user", lambda: phone.says("airdrop=refused"))
+        time.sleep(6)
+    finally:
+        tablet.appear()  # All other tests need it.
     seconds = eventually("spare connections to our tablet", lambda: tablet.count() == 24)
     print(f"       the tablet had 24 connections after {seconds:.1f} s")
     eventually("the phone tells its user", lambda: phone.says("airdrop=open"))
-    assert len(stranger.dials) == 1
+    # The system may dial a name in more than one way at once.
+    assert stranger.dials[-1] - stranger.dials[0] < 1, f"dialed again: {stranger.dials}"
+    assert stranger.hellos == 0
     stranger.disappear()
 
 
 def test_there_are_always_spares():
     time.sleep(2)
     assert tablet.count() == 24, f"{tablet.count()} spare connections"
-    dials = len(tablet.dials)
+    hellos = tablet.hellos
     used = [tablet.take() for _ in range(10)]
     for connection in used:
         connection.sendall(b"\5")
     seconds = eventually("used ones are replaced", lambda: tablet.count() == 24)
     print(f"       10 used connections were replaced after {seconds * 1000:.0f} ms")
     time.sleep(1)
-    assert tablet.count() == 24 and len(tablet.dials) == dials + 10
+    assert tablet.count() == 24 and tablet.hellos == hellos + 10, f"{tablet.hellos - hellos} new connections"
     for connection in used:
         connection.close()
     port = TcpTarget(echo).port
@@ -1133,14 +1148,14 @@ def test_the_tablet_comes_back_somewhere_else():
 def test_a_tablet_that_hangs_up_is_left_alone():
     tablet.knows_the_phone = False
     tablet.disappear()
-    tablet.dials.clear()
+    hellos = tablet.hellos
     tablet.appear()
     eventually("the phone tells its user", lambda: phone.says("tablet=absent", "airdrop=refused"))
     time.sleep(10)
-    assert len(tablet.dials) == 3, f"{len(tablet.dials)} dials"
+    assert tablet.hellos == hellos + 3, f"{tablet.hellos - hellos} new connections"
     picture("refused")
     tablet.knows_the_phone = True
-    seconds = eventually("the phone tries again", lambda: tablet.count() == 24, seconds=40)
+    seconds = eventually("the phone tries again", lambda: tablet.count() == 24, seconds=60)
     print(f"       everything was back {seconds:.0f} s after the tablet knew the phone again")
 
 

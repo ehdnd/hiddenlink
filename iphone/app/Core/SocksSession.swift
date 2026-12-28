@@ -252,7 +252,9 @@ final class SocksSession: @unchecked Sendable {
     private func awaitDisconnect() {
         client.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] data, _, _, _ in
             guard let self, self.phase == .relaying else { return }
-            if data?.isEmpty == false || !self.finished.contains(.down) { self.end(broken: true) }
+            guard data?.isEmpty != false, self.finished.contains(.down) else { return self.end(broken: true) }
+            self.clientHasFinished = true
+            self.endIfClosed()
         }
     }
 
@@ -282,11 +284,13 @@ final class SocksSession: @unchecked Sendable {
     /// pump가 마저 읽어 넘기기 전에는 세션을 끝내지 않는다.
     private func endIfClosed() {
         guard phase == .relaying, openDirections == 0 else { return }
-        if client.hasFailed && upstream?.hasFailed != false {
+        // TLS 위에서는 탭이 끊어도 .failed가 오지 않는다.
+        let clientHasLeft = client.hasFailed || frames != nil && clientHasFinished
+        if clientHasLeft && upstream?.hasFailed != false {
             end()
         } else if deadline == nil {
             deadline = .now + .seconds(5)
-            // 프레임으로 끝을 알린 연결에는 아직 FIN을 보내지 않았다.
+            // 프레임으로 끝을 알린 연결에는 아직 FIN을 보내지 않았다. TLS 위에서는 이것이 전해지지 않아서, 탭이 끊지 않으면 5초 뒤에 이쪽이 끊는다.
             if frames != nil {
                 client.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
             }

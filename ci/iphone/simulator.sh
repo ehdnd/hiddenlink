@@ -32,7 +32,7 @@ xcrun simctl ui "$DEVICE" content_size extra-small; xcrun simctl launch "$DEVICE
 xcrun simctl ui "$DEVICE" content_size large; xcrun simctl terminate "$DEVICE" $PHONE
 python3 Tests/test-server.py --code 123456 --picture "xcrun simctl io $DEVICE screenshot $SHOTS/airdrop-{}.png" \
   --phone "xcrun simctl launch $DEVICE $PHONE -autostart -window -egress any -port 7890 -code 123456 -tablet {tablet}" || RESULT=1
-for name in searching connected lost refused; do show airdrop-$name; done
+for name in searching connected lost refused; do [ -f "$SHOTS/airdrop-$name.png" ] && show airdrop-$name; done
 xcrun simctl terminate "$DEVICE" $PHONE
 echo '시험 기록:'; cat "$(xcrun simctl get_app_container "$DEVICE" $PHONE data)/Documents/trial.log"
 # 카메라로 QR 코드를 찍으면 이런 링크가 열린다. 시스템이 앱을 열어도 되는지 묻는 것은 미리 허락해 둔다.

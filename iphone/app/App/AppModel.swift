@@ -153,8 +153,13 @@ final class AppModel: ObservableObject {
     }
 
     func openAirDropWindow() {
-        guard airDropWindow.open(onClose: { [diary] in diary.add("에어드롭 창이 닫힘") }) else { return }
+        let isOpen = airDropWindow.open { [weak self] in
+            self?.diary.add("에어드롭 창이 닫힘")
+            self?.updateIdleTimer()
+        }
+        guard isOpen else { return }
         diary.add("에어드롭 창을 엶")
+        updateIdleTimer()
     }
 
     func lookForTabletAgain() {
@@ -189,7 +194,8 @@ final class AppModel: ObservableObject {
     }
 
     private func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = isOn && keepsScreenOn
+        // 에어드롭 창은 손대지 않고 기다리는 창이라, 그대로 두면 그사이에 화면이 꺼진다.
+        UIApplication.shared.isIdleTimerDisabled = isOn && (keepsScreenOn || airDropWindow.isOpen)
     }
 
     private func statusDidChange(to status: ServerStatus) {
