@@ -17,9 +17,6 @@ extension ServerStatus {
         case .stopped:
             return StatusSummary(mood: .off, title: "꺼져 있습니다",
                                  advice: "켜면 탭이 이 iPhone의 셀룰러 데이터로 인터넷을 씁니다.")
-        case .noLink where acceptsTethering:
-            return StatusSummary(mood: .problem, title: "탭과 이어져 있지 않습니다",
-                                 advice: "탭의 Wi-Fi에 연결하거나, USB 케이블이나 블루투스로 이어 주세요.")
         case .noLink:
             return StatusSummary(mood: .problem, title: "탭의 Wi-Fi에 연결되어 있지 않습니다",
                                  advice: "탭 앱에 나온 QR 코드를 iPhone 카메라로 찍어 연결해 주세요.")
@@ -54,6 +51,9 @@ extension ServerStatus {
         case (.silent, _):
             return StatusSummary(mood: .problem, title: "셀룰러에서 아무 답이 없습니다",
                                  advice: "신호가 잡히는지, 다른 앱은 셀룰러로 되는지 봐 주세요. 다른 앱이 된다면 아래 ‘셀룰러 검사하기’를 눌러 주세요.")
+        case (_, .absent) where acceptsTethering && linkAddress == nil:
+            return StatusSummary(mood: .waiting, title: "케이블로 연결할 탭을 기다리고 있습니다",
+                                 advice: "탭과 USB 케이블로 잇고 탭의 앱에서 연결을 시작해 주세요. 탭의 Wi-Fi나 개인용 핫스팟으로 이어도 됩니다.")
         case (_, .absent):
             return StatusSummary(mood: .waiting, title: "탭을 기다리고 있습니다",
                                  advice: "탭 앱에서 ‘연결 시작’을 눌러 주세요. 그래도 연결되지 않으면 iPhone이 탭의 Wi-Fi에 연결되어 있는지 확인해 주세요.")
@@ -73,7 +73,7 @@ extension ServerStatus {
     }
 
     var linkText: String {
-        linkAddress ?? "연결 안 됨"
+        linkAddress ?? (acceptsTethering ? "없음, 케이블로만 받음" : "연결 안 됨")
     }
 
     var cellularText: String {
