@@ -314,7 +314,8 @@ final class SocksServer: @unchecked Sendable {
         egress.localSubnets = link?.subnets ?? []
         if link?.ipv4 != old?.ipv4 {
             // 옛 주소에 묶인 연결은 더는 쓸 수 없다. 케이블로 온 연결은 주소와 상관이 없다.
-            closeListener(as: .opening)
+            // 그런 접속도 받는 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
+            if configuration.entrance == .wifi { closeListener(as: .opening) }
             sessions.values.filter { !$0.isOnCable }.forEach { $0.end(broken: true) }
             lastCorrectCode = nil
             lastAttempt = nil
@@ -361,16 +362,16 @@ final class SocksServer: @unchecked Sendable {
         parameters.allowLocalEndpointReuse = true
         let port = NWEndpoint.Port(rawValue: configuration.port) ?? .any
 
-        guard configuration.entrance != .anywhere else { return try NWListener(using: parameters, on: port) }
-        // 인터넷이 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다. 네트워크가 하나도 없을 때도 그럴 수 있다.
-        // 그래서 실패할 때마다 이어진 길의 주소에, 그것도 없으면 케이블로 온 접속이 닿는 주소에 직접 묶는 방법과 번갈아 시도한다.
-        if !listenerFailures.isMultiple(of: 2) {
-            let address = link.flatMap { IPv4Address(Data($0.ipv4)) } ?? .loopback
+        // 케이블로도 받을 때는 주소에도 네트워크의 종류에도 묶지 않는다. 그래야 네트워크가 하나도 없어도 열리고, 주소가 바뀌어도 그대로 쓴다.
+        // 게다가 시스템은 개인용 핫스팟을 나눠 주는 쪽을 길로 치지 않는다. 누구를 받을지는 accept에서 가린다.
+        guard configuration.entrance == .wifi else { return try NWListener(using: parameters, on: port) }
+        // 인터넷이 없는 Wi-Fi에서는 종류만 지정한 수신이 .waiting에 머물 수 있다.
+        // 그래서 실패할 때마다 이어진 길의 주소에 직접 묶는 방법과 번갈아 시도한다.
+        if !listenerFailures.isMultiple(of: 2), let link, let address = IPv4Address(Data(link.ipv4)) {
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(address), port: port)
             return try NWListener(using: parameters)
         }
-        // 시스템은 개인용 핫스팟을 나눠 주는 쪽을 길로 치지 않아서, 그쪽도 받을 때는 종류를 정하지 않고 accept에서 가린다.
-        if configuration.entrance == .wifi { parameters.requiredInterfaceType = .wifi }
+        parameters.requiredInterfaceType = .wifi
         return try NWListener(using: parameters, on: port)
     }
 

@@ -21,14 +21,14 @@ grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|av
 # 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다.
 python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log"; TETHERING=$?
-# 다른 프로그램이 쓰던 포트가 비면 연다. 세 번 실패했을 때 비워 주므로 다음에는 127.0.0.1에 직접 묶는다.
+# 다른 프로그램이 쓰고 있으면 못 연다고 알리고, 비면 저절로 연다.
 python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); print("ready", flush=True); time.sleep(60)' >"$LOGS/port.log" & HOLDER=$!
 for _ in {1..100}; do [ -s "$LOGS/port.log" ] && break; sleep 0.1; done
 build/hiddenlink-cli --port 7895 --code 123456 --egress any --tethering --link none >"$LOGS/busy.log" 2>&1 &
-for _ in {1..200}; do grep -q '^not listening: failed' "$LOGS/busy.log" && break; sleep 0.05; done
-kill $HOLDER; sleep 3; lsof -nP -iTCP:7895 -sTCP:LISTEN
-lsof -nP -iTCP:7895 -sTCP:LISTEN | grep -q 'hiddenlin.* 127.0.0.1:7895 ' &&
-  curl -sS -m 20 -o /dev/null -w '127.0.0.1에만 묶은 수신으로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7895 \
+for _ in {1..100}; do grep -q '^not listening: failed' "$LOGS/busy.log" && break; sleep 0.1; done
+kill $HOLDER; sleep 3
+grep -q '^not listening: failed' "$LOGS/busy.log" &&
+  curl -sS -m 20 -o /dev/null -w '비워 준 포트로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7895 \
     https://www.apple.com/library/test/success.html; BUSY=$?
 build/hiddenlink-cli --check --cellular en0 | tee "$LOGS/check.log"
 grep -q '^\[en0\] DNS 1.1.1.1: 됨' "$LOGS/check.log" && grep -q '^\[en0\] UDP 소켓: 됨' "$LOGS/check.log" && grep -q '^\[시스템\] DNS 1.1.1.1: 안 됨' "$LOGS/check.log"; CHECK=$?

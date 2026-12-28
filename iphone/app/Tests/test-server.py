@@ -729,6 +729,15 @@ def test_cable_connections_do_not_depend_on_the_address():
 
     port = TcpTarget(echo).port
     port_for_hotspot = TcpTarget(echo_until_dropped).port
+    finished = threading.Event()
+    failures = []
+
+    def keep_entering():
+        while not finished.wait(0.01):
+            try:
+                open_tunnel(options.target_ip, port).close()
+            except (AssertionError, EOFError, OSError) as error:
+                failures.append(repr(error))
 
     def bridge(*arguments):
         subprocess.run(["sudo", "ifconfig", "bridge100", *arguments], check=True)
@@ -740,40 +749,47 @@ def test_cable_connections_do_not_depend_on_the_address():
         except (EOFError, OSError):
             return False
 
-    def enter(address, port):
-        """The server listens anew when its address has changed, so it may refuse for a moment."""
+    def enter(address):
+        """The server looks at its addresses once a second and knows nobody from a new one before that."""
         for _ in range(50):
             try:
-                return open_tunnel(options.target_ip, port, server=address)
+                return open_tunnel(options.target_ip, port_for_hotspot, server=address)
             except (EOFError, OSError):
                 time.sleep(0.1)
         raise AssertionError(f"nobody listens at {address}")
 
     cable = open_tunnel(options.target_ip, port)
-    with connect(options.target_ip) as stranger:  # not from the cable
-        try:
-            expect_closed(stranger)
-        except ConnectionResetError:
-            pass
-    bridge("create")
+    entering = threading.Thread(target=keep_entering)
+    entering.start()
     try:
-        bridge("inet", "172.20.10.1", "netmask", netmask, "up")
-        hotspot = enter("172.20.10.1", port_for_hotspot)
-        assert is_alive(cable) and is_alive(hotspot)
-        assert endings.empty(), "dropped without a reason"
-        bridge("inet", "172.20.10.1", "delete")
-        bridge("inet", "172.20.10.3", "netmask", netmask)
+        with connect(options.target_ip) as stranger:  # not from the cable
+            try:
+                expect_closed(stranger)
+            except ConnectionResetError:
+                pass
+        bridge("create")
+        try:
+            bridge("inet", "172.20.10.1", "netmask", netmask, "up")
+            hotspot = enter("172.20.10.1")
+            time.sleep(1.5)  # The server also tells its state once a second.
+            assert is_alive(cable) and is_alive(hotspot)
+            assert endings.empty(), "dropped without a reason"
+            bridge("inet", "172.20.10.1", "delete")
+            bridge("inet", "172.20.10.3", "netmask", netmask)
+            assert endings.get(timeout=TIMEOUT) == "reset"
+            assert is_alive(cable), "dropped with the address of the hotspot"
+            another_hotspot = enter("172.20.10.3")
+            assert is_alive(cable) and is_alive(another_hotspot)
+        finally:
+            bridge("destroy")
         assert endings.get(timeout=TIMEOUT) == "reset"
-        assert is_alive(cable), "dropped with the address of the hotspot"
-        another_hotspot = enter("172.20.10.3", port_for_hotspot)
-        assert is_alive(cable) and is_alive(another_hotspot)
+        time.sleep(1.5)
+        assert is_alive(cable), "dropped with the hotspot"
     finally:
-        bridge("destroy")
-    assert endings.get(timeout=TIMEOUT) == "reset"
-    assert is_alive(cable), "dropped with the hotspot"
-    another_cable = enter(options.server[0], port)
-    assert is_alive(another_cable)
-    for connection in (cable, another_cable, hotspot, another_hotspot):
+        finished.set()
+        entering.join()
+    assert not failures, f"{len(failures)} connections failed meanwhile: {failures[:3]}"
+    for connection in (cable, hotspot, another_hotspot):
         connection.close()
 
 
