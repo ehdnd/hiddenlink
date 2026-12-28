@@ -1221,6 +1221,8 @@ def main():
                  if name.startswith("test_") and test not in others and (options.slow or test not in SLOW)]
     if options.phone:
         tests = AIRDROP_BEFORE + [test for test in tests if test not in NOT_FOR_AIRDROP] + AIRDROP_AFTER
+        if os.environ.get("HL_QUICK"):
+            tests = AIRDROP_BEFORE
         tablet = Tablet()
         phone = Phone(options.phone, tablet)
         time.sleep(10 if options.picture else 4)  # The system may need some seconds to show its window.

@@ -23,7 +23,7 @@ jobs:
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: iphone/app/Tests/test-core.sh
       - run: iphone/app/build-cli.sh
-      - run: ci/iphone/diag-server.sh
+      - run: python3 ci/iphone/diag-server.py
       - name: 앱의 서버
         run: ci/iphone/server.sh
       - if: always()
@@ -46,4 +46,4 @@ jobs:
       matrix: { try: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v5
-      - run: ci/iphone/diag-simulator.sh
+      - run: python3 -u ci/iphone/diag-simulator.py ${{ matrix.try }}
