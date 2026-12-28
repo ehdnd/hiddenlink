@@ -38,6 +38,8 @@ final class SocksSession: @unchecked Sendable {
     /// 탭과 프레임으로 주고받을 때 탭이 보낸 것을 읽는다. 받은 그대로 넘기는 연결이면 nil.
     private var frames: FrameCodec?
     private var udpRelay: UdpRelay?
+    private var trace: [String] = []
+    private func note(_ text: String) { trace.append("\(phase):\(text)") }
 
     init(client: NWConnection, isOnCable: Bool, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
@@ -61,6 +63,9 @@ final class SocksSession: @unchecked Sendable {
     /// 전송이 깨졌으면 받던 쪽이 끝까지 받은 줄 알지 않게 RST로 끊는다.
     func end(broken: Bool = false) {
         guard phase != .ended else { return }
+        note("end(broken=\(broken))")
+        func port(_ e: NWEndpoint?) -> String { if case .hostPort(_, let p)? = e { return "\(p)" }; return "-" }
+        print("TRACE client=\(port(client.endpoint)) up=\(port(upstream?.currentPath?.localEndpoint)) upstate=\(upstream.map { "\($0.state)" } ?? "nil") \(trace.joined(separator: " "))")
         phase = .ended
         udpRelay?.stop()
         for connection in [client, upstream] {
@@ -82,6 +87,7 @@ final class SocksSession: @unchecked Sendable {
     }
 
     private func clientDidChange(to state: NWConnection.State) {
+        note("client=\(state)")
         switch state {
         case .ready:
             readHandshake()
@@ -100,6 +106,7 @@ final class SocksSession: @unchecked Sendable {
         client.receive(minimumIncompleteLength: 1, maximumLength: Self.chunkSize) { [weak self] data, _, isComplete, error in
             guard let self, self.phase == .handshake else { return }
             self.clientHasFinished = isComplete
+            self.note("hs(\(data?.count ?? -1),\(isComplete),\(error.map { "\($0)" } ?? "ok"))")
             for action in self.handshake.feed(data ?? Data()) {
                 self.perform(action)
             }
@@ -133,7 +140,7 @@ final class SocksSession: @unchecked Sendable {
     }
 
     private func send(_ reply: Data) {
-        client.send(content: reply, completion: .contentProcessed { _ in })
+        client.send(content: reply, completion: .contentProcessed { [weak self] in self?.note("sent(\($0.map { "\($0)" } ?? "ok"))") })
     }
 
     /// 마지막 응답을 보내고 1초 안에 닫는다. 남은 입력을 읽어 버려야 RST가 응답을 지우지 않는다.
@@ -176,6 +183,7 @@ final class SocksSession: @unchecked Sendable {
     }
 
     private func upstreamDidChange(to state: NWConnection.State) {
+        note("upstream=\(state)")
         switch (phase, state) {
         case (.connecting, .ready):
             startRelay()
@@ -216,6 +224,7 @@ final class SocksSession: @unchecked Sendable {
         let source = direction == .up ? client : upstream
         source?.receive(minimumIncompleteLength: 1, maximumLength: Self.chunkSize) { [weak self] data, _, isComplete, error in
             guard let self, self.phase == .relaying else { return }
+            self.note("read-\(direction)(\(data?.count ?? -1),\(isComplete),\(error.map { "\($0)" } ?? "ok"))")
             if data == nil && error != nil {
                 self.end(broken: true)
             } else {
@@ -250,6 +259,7 @@ final class SocksSession: @unchecked Sendable {
                    contentContext: isLast && !isFramed ? .finalMessage : .defaultMessage,
                    isComplete: true, completion: .contentProcessed { [weak self] error in
             guard let self, self.phase == .relaying else { return }
+            self.note("wrote-\(direction)(\(error.map { "\($0)" } ?? "ok"))")
             if error == nil { self.traffic.count(data?.count ?? 0, direction) }
             if isLast || error != nil {
                 // 받는 쪽이 죽었다면 반대 방향의 읽기도 곧 실패하므로 거기서 세션이 끝난다.
