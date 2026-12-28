@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"hiddenlink/engine/internal/control"
+	"hiddenlink/engine/internal/inbound"
 	"hiddenlink/engine/internal/link"
 	"hiddenlink/engine/internal/tunnel"
 )
@@ -27,9 +29,14 @@ const (
 
 	minMTU = 1280
 	maxMTU = 65535
+
+	minSecret = 16
 )
 
-var defaultDNS = netip.MustParseAddr("172.19.0.2")
+var (
+	defaultDNS     = netip.MustParseAddr("172.19.0.2")
+	errShortSecret = errors.New("the secret is too short")
+)
 
 // message is anything that the app sends. T says which of the fields matter.
 type message struct {
@@ -51,6 +58,10 @@ type message struct {
 
 	// tun
 	MTU uint32 `json:"mtu"`
+
+	// listen, together with Port
+	Key    []byte `json:"key"`    // PKCS #8
+	Secret []byte `json:"secret"` // what the phone has to say
 }
 
 // engine follows the orders of the app.
@@ -58,6 +69,8 @@ type engine struct {
 	conn    *control.Conn
 	out     *outbox
 	manager *link.Manager
+	config  link.Config
+	inbound *inbound.Listener // nil as long as we connect to the phone and not the other way round
 	stats   tunnel.Stats
 	dnsIP   atomic.Pointer[netip.Addr] // where the apps of the tablet find their DNS server
 	tunnel  *tunnel.Tunnel             // nil while there is no tun device
@@ -82,6 +95,12 @@ func newEngine(conn *control.Conn) *engine {
 // them, and the apps lose their patience with the answer.
 const unsentLimit = 128 << 10
 
+func limitUnsent(_, _ string, c syscall.RawConn) error {
+	return c.Control(func(fd uintptr) {
+		unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, unsentLimit)
+	})
+}
+
 // newDialer checks idle connections, because a phone that was restarted knows
 // nothing of them, and the apps wait for messages that never come.
 func newDialer() *net.Dialer {
@@ -89,12 +108,23 @@ func newDialer() *net.Dialer {
 		KeepAliveConfig: net.KeepAliveConfig{
 			Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4,
 		},
-		Control: func(_, _ string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, unsentLimit)
-			})
-		},
+		Control: limitUnsent,
 	}
+}
+
+// newListenConfig checks idle connections more often, because an app that wants
+// to use one would have to wait before it learns that it is dead. What Control
+// does to the listening socket holds for the connections as well, but not with
+// Multipath TCP, which Go would choose on its own.
+func newListenConfig() net.ListenConfig {
+	config := net.ListenConfig{
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable: true, Idle: 30 * time.Second, Interval: 5 * time.Second, Count: 3,
+		},
+		Control: limitUnsent,
+	}
+	config.SetMultipathTCP(false)
+	return config
 }
 
 // run works until the app says so or closes the connection.
@@ -106,6 +136,7 @@ func (e *engine) run() error {
 	defer cancel()
 	go e.out.run(ctx)
 	go e.manager.Run(ctx)
+	defer e.stopListening()
 	defer e.stopTunnel()
 	for {
 		line, err := e.conn.ReadLine()
@@ -125,6 +156,8 @@ func (e *engine) run() error {
 			e.configure(&msg)
 		case "nets":
 			e.setNets(&msg)
+		case "listen":
+			e.listen(&msg)
 		case "tun":
 			e.startTunnel(msg.MTU)
 		case "untun":
@@ -137,9 +170,10 @@ func (e *engine) run() error {
 
 func (e *engine) configure(msg *message) {
 	config := link.Config{
-		Port: cmp.Or(msg.Port, defaultPort),
-		User: cmp.Or(msg.User, defaultUser),
-		Pass: msg.Pass,
+		Port:    cmp.Or(msg.Port, defaultPort),
+		User:    cmp.Or(msg.User, defaultUser),
+		Pass:    msg.Pass,
+		Inbound: e.config.Inbound,
 	}
 	if len(config.User) > maxCredential || len(config.Pass) > maxCredential {
 		e.out.log("error", "ignored a configuration with too long credentials")
@@ -162,7 +196,37 @@ func (e *engine) configure(msg *message) {
 	if addr, err := netip.ParseAddr(msg.DNSIP); err == nil && addr.Is4() {
 		e.dnsIP.Store(&addr)
 	}
+	e.config = config
 	e.manager.Configure(config)
+}
+
+// listen makes the phone the one that connects.
+func (e *engine) listen(msg *message) {
+	identity, err := inbound.Identity(msg.Key)
+	if err == nil && len(msg.Secret) < minSecret {
+		err = errShortSecret
+	}
+	if err != nil {
+		e.out.log("error", "cannot listen: %v", err)
+		return
+	}
+	e.stopListening()
+	l, err := inbound.Listen(inbound.Config{
+		Net: newListenConfig(), Port: msg.Port, TLS: identity, Secret: msg.Secret, Log: e.out.log,
+	})
+	if err != nil {
+		e.out.log("error", "cannot listen: %v", err)
+		return
+	}
+	e.inbound, e.config.Inbound = l, l
+	e.manager.Configure(e.config)
+	e.out.listening(l.Port())
+}
+
+func (e *engine) stopListening() {
+	if e.inbound != nil {
+		e.inbound.Close()
+	}
 }
 
 // parseFixed takes an IPv4 address with or without a port. The result is not
