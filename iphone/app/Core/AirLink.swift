@@ -44,7 +44,7 @@ final class AirLink: @unchecked Sendable {
 
     func stop() {
         guard tablet != nil else { return }
-        if let line = plan.tally.takeLine(at: .now, spares: plan.spares) { delegate?.airLink(notes: line) }
+        if let line = plan.takeLine(at: .now) { delegate?.airLink(notes: line) }
         tablet = nil
         browser?.cancel()
         browser = nil
@@ -65,14 +65,14 @@ final class AirLink: @unchecked Sendable {
     /// 한 번 사라진 이름은 다시 나타나도 알려 주지 않을 때가 있고, 사용자가 권한을 주어도 스스로 깨어나지 않을 때가 있다.
     /// 그래서 이름이 필요한데 보이지 않으면 찾는 일을 새로 시작한다.
     func lookAgain() {
-        if tablet != nil && plan.needsName { browse() }
+        if tablet != nil && (browser == nil || plan.needsName) { browse() }
     }
 
     func tick(_ now: ContinuousClock.Instant, isInUse: Bool) {
         guard tablet != nil else { return }
         plan.tick(at: now, isInUse: isInUse)
         if now - lastBrowse >= .seconds(30) { lookAgain() }
-        if plan.tally.isDue(at: now), let line = plan.tally.takeLine(at: now, spares: plan.spares) { delegate?.airLink(notes: line) }
+        if plan.tally.isDue(at: now), let line = plan.takeLine(at: now) { delegate?.airLink(notes: line) }
         update()
     }
 
@@ -129,6 +129,12 @@ final class AirLink: @unchecked Sendable {
         case .waiting(let error), .failed(let error):
             isDenied = error.isPolicy
             if !isDenied { delegate?.airLink(notes: "탭을 찾지 못함: \(error.reason)") }
+            if case .failed = state {
+                // 이 브라우저는 더 알려 주지 않는다. 다음 lookAgain이 새로 시작한다.
+                browser?.cancel()
+                browser = nil
+                see([])
+            }
         default:
             break
         }

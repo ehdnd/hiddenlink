@@ -290,7 +290,8 @@ final class SocksSession: @unchecked Sendable {
             end()
         } else if deadline == nil {
             deadline = .now + .seconds(5)
-            // 프레임으로 끝을 알린 연결에는 아직 FIN을 보내지 않았다. TLS 위에서는 이것이 전해지지 않아서, 탭이 끊지 않으면 5초 뒤에 이쪽이 끊는다.
+            // 프레임으로 끝을 알린 연결에는 아직 FIN을 보내지 않았다.
+            // TLS 위에서는 이것이 전해지지 않아서, 탭이 끊지 않으면 5초 뒤에 이쪽이 끊는다.
             if frames != nil {
                 client.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
             }
