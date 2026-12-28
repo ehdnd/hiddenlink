@@ -76,6 +76,7 @@ final class TrialDiary {
         case .unplugged: power = "충전하지 않음"
         default: power = "충전 여부 모름"
         }
-        add("배터리 \(device.batteryLevel < 0 ? "모름" : "\(Int((device.batteryLevel * 100).rounded()))%"), \(power)")
+        let level = device.batteryLevel < 0 ? "모름" : "\(Int((device.batteryLevel * 100).rounded()))%"
+        add("배터리 \(level), \(power)\(ProcessInfo.processInfo.isLowPowerModeEnabled ? ", 저전력 모드" : "")")
     }
 }

@@ -59,10 +59,9 @@ struct DialPlan<Place: Hashable> {
     /// 새로 보여서 바로 걸어 볼 이름.
     private var fresh: [Place] = []
     private var strangers: Set<Place> = []
-    /// 우리 탭의 주소와 그것을 알려 준 이름. 통로나 포트가 바뀌면 이름도 바뀌므로, 이름이 같으면 같은 자리다.
-    private var address: (place: Place, name: Place)?
-    /// 이 주소로 걸어 본 결과. 걸어 보지 않았으면 nil.
-    private var addressWorks: Bool?
+    /// 우리 탭의 주소, 그것을 알려 준 이름, 그 주소로 걸어 본 결과. 걸어 보지 않았으면 works가 nil이다.
+    /// 통로나 포트가 바뀌면 이름도 바뀌므로, 이름이 같으면 같은 자리다.
+    private var address: (place: Place, name: Place, works: Bool?)?
     /// 이름이나 연결이 마지막으로 있던 때. 그 뒤로 2분이 지나면 옛 주소도 버린다.
     private var lastSign: Instant
 
@@ -82,7 +81,7 @@ struct DialPlan<Place: Hashable> {
     mutating func restart(at now: Instant, withSameTablet isSame: Bool) {
         var plan = DialPlan(at: now)
         (plan.lastID, plan.tally) = (lastID, tally)
-        if isSame { (plan.address, plan.addressWorks, plan.strangers) = (address, addressWorks, strangers) }
+        if isSame { (plan.address, plan.strangers) = (address, strangers) }
         self = plan
     }
 
@@ -187,7 +186,7 @@ struct DialPlan<Place: Hashable> {
                 // 쓸 수 없게 된 여분은 깨어날 수도 있어서 놓아두지만, 그런 것이 끝없이 늘게 하지는 않는다.
                 let room = min(Self.size - open, 2 * Self.size - calls.count) - places.count
                 places += Array(repeating: target, count: max(0, room))
-                if let address, addressWorks == nil, room > 0, !calls.values.contains(where: { $0.place == address.place }) {
+                if let address, address.works == nil, room > 0, !calls.values.contains(where: { $0.place == address.place }) {
                     places[places.count - 1] = address.place
                 }
             } else if !places.contains(target), !calls.values.contains(where: { $0.place == target && !$0.isAccepted }) {
@@ -213,7 +212,7 @@ struct DialPlan<Place: Hashable> {
         var places = names
         if let address {
             if places.isEmpty { places = [address.name] }
-            places.insert(address.place, at: addressWorks == true ? 0 : places.count)
+            places.insert(address.place, at: address.works == true ? 0 : places.count)
         }
         return places.isEmpty ? nil : places[turn % places.count]
     }
@@ -226,22 +225,23 @@ struct DialPlan<Place: Hashable> {
     private mutating func accept(_ call: Call) {
         (isProven, failures, hangUps, retry) = (true, 0, 0, nil)
         if call.name != address?.name, let place = call.address {
-            (address, addressWorks) = ((place, call.name), nil)
+            address = (place, call.name, nil)
             // 탭이 자리를 옮겼다. 앞의 자리에 이어 두었거나 걸던 것은 버린다. 그사이 더 새로 보인 이름에 걸던 것은 놓아둔다.
             let newer = names.prefix { $0 != call.name }
             for (id, old) in calls where old.name != call.name && !newer.contains(old.name) { drop(id) }
         }
         if !call.isByName {
-            (addressWorks, turn) = (true, 0)
-        } else if addressWorks != true {
+            address?.works = true
+            turn = 0
+        } else if address?.works != true {
             turn = names.firstIndex(of: call.place) ?? 0
         }
     }
 
     private mutating func fail(_ call: Call, at now: Instant) {
         let wasNext = call.place == target
-        let hadWorkingAddress = addressWorks == true
-        if call.place == address?.place { addressWorks = false }
+        let hadWorkingAddress = address?.works == true
+        if call.place == address?.place { address?.works = false }
         // 함께 건 것들이 함께 실패하면 한 번으로 친다. 지금 걸 차례가 아닌 곳의 실패는 세지 않는다.
         guard wasNext, call.start >= lastFailure ?? call.start else { return }
         lastFailure = now

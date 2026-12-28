@@ -32,7 +32,7 @@ sudo ifconfig bridge100 destroy; sleep 2.5
 python3 Tests/test-server.py --code 123456 --phone "build/hiddenlink-cli --port 7896 --code 123456 --egress any --tablet {tablet}"; AIRDROP=$?
 # 탭 앱에 들어 있는 엔진이 그 연결들을 쓴다.
 CLI=$PWD/build/hiddenlink-cli
-(cd ../../engine && HL_PHONE="$CLI --port 7897 --code 123456 --egress any --tablet {tablet}" go test -race -run TestRealPhone -v ./internal/inbound); ENGINE=$?
+(cd ../../engine && HL_PHONE="$CLI --port 7897 --code 123456 --egress any --tablet {tablet}" go test -count=1 -race -run TestRealPhone -v ./internal/inbound); ENGINE=$?
 # 다른 프로그램이 쓰고 있으면 못 연다고 알리고, 비면 저절로 연다.
 python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); print("ready", flush=True); time.sleep(60)' >"$LOGS/port.log" & HOLDER=$!
 for _ in {1..100}; do [ -s "$LOGS/port.log" ] && break; sleep 0.1; done
