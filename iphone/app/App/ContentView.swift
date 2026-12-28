@@ -164,7 +164,7 @@ struct ContentView: View {
                 LabeledContent("상태", value: model.status.airDropText)
                 Button("에어드롭 창 열기") { model.openAirDropWindow() }
             }
-            if model.tablet == nil || model.status.airDrop == .refused {
+            if model.tablet == nil || model.status.airDrop != .open {
                 Button("QR 코드 찍기") { isScanning = true }
             }
             if model.tablet != nil {

@@ -18,7 +18,7 @@ struct QrScanner: View {
                 if isAllowed == true {
                     CameraView(onRead: read)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
-                    Text(sawOtherCode ? "히든링크 탭 앱의 QR 코드가 아닙니다. 탭 앱에 나온 QR 코드를 비춰 주세요."
+                    Text(sawOtherCode ? "짝을 짓는 QR 코드가 아닙니다. 탭 앱의 설정 > 연결 방식에서 ‘에어드롭 통로 (시험)’을 고르고 저장하면 나오는 QR 코드를 비춰 주세요."
                                       : "탭 앱에 나온 QR 코드를 비춰 주세요.")
                 } else if isAllowed == false {
                     Text("카메라를 쓸 수 없습니다. 아래 ‘설정 열기’를 눌러 ‘카메라’를 켜 주세요.")

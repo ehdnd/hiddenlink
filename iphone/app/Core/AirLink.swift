@@ -18,6 +18,8 @@ protocol AirLinkDelegate: AnyObject {
 final class AirLink: @unchecked Sendable {
     weak var delegate: AirLinkDelegate?
     private(set) var state = ServerStatus.AirDrop.off
+    /// 이어져 있다는 것을 확인한 횟수.
+    var proofs: Int { plan.proofs }
 
     /// 탭이 자기를 알리는 이름과 이 앱이 자기를 알리는 이름. Info.plist의 NSBonjourServices에도 있어야 한다.
     private static let service = "_hiddenlink-tab._tcp"
@@ -28,6 +30,13 @@ final class AirLink: @unchecked Sendable {
     private let keyQueue = DispatchQueue(label: "app.hiddenlink.key", qos: .userInitiated)
     private var tablet: PairedTablet?
     private var listener: NWListener?
+    private var lastAnnouncement = ContinuousClock.now
+    /// 되지 않는다는 말을 듣기 전에는 이름을 알리고 있는 것으로 본다.
+    private var isAnnouncing = false
+    /// 이름을 알리는 일을 두고 마지막으로 적은 말.
+    private var announcement: String?
+    /// 이 iPhone의 에어드롭 무선이 켜져 있는지. 아직 보지 않았으면 nil.
+    private var hasRadio: Bool?
     private var browser: NWBrowser?
     private var lastBrowse = ContinuousClock.now
     private var isDenied = false
@@ -55,6 +64,7 @@ final class AirLink: @unchecked Sendable {
         listener = nil
         browser?.cancel()
         browser = nil
+        (announcement, hasRadio) = (nil, nil)
         isDenied = false
         hangUp()
         state = .off
@@ -70,16 +80,25 @@ final class AirLink: @unchecked Sendable {
         update()
     }
 
-    /// 한 번 사라진 이름은 다시 나타나도 알려 주지 않을 때가 있고, 사용자가 권한을 주어도 스스로 깨어나지 않을 때가 있다.
-    /// 그래서 이름이 필요한데 보이지 않으면 찾는 일을 새로 시작한다.
+    /// 사용자가 앱으로 돌아왔다. 설정에서 권한을 주고 왔을 수 있다.
     func lookAgain() {
-        if tablet != nil && (browser == nil || plan.needsName) { browse() }
+        if tablet != nil { renew(after: .seconds(1), at: .now) }
+    }
+
+    /// 한 번 사라진 이름은 다시 나타나도 알려 주지 않을 때가 있고, 사용자가 권한을 주어도 스스로 깨어나지 않을 때가 있다.
+    /// 그래서 이름이 필요한데 보이지 않으면 찾는 일을 새로 시작한다. 알리는 일도 되지 않고 있으면 그렇게 한다.
+    private func renew(after age: Duration, at now: ContinuousClock.Instant) {
+        if !isAnnouncing && now - lastAnnouncement >= age { announce() }
+        if (browser == nil || plan.needsName) && now - lastBrowse >= age { browse() }
     }
 
     func tick(_ now: ContinuousClock.Instant, isInUse: Bool) {
         guard tablet != nil else { return }
+        checkRadio()
         plan.tick(at: now, isInUse: isInUse)
-        if now - lastBrowse >= .seconds(30) { lookAgain() }
+        renew(after: .seconds(30), at: now)
+        // 권한이 없어도 처음에는 잘 찾고 있는 것처럼 알려 온다. 조금 지나도 그대로여야 정말 그런 것이다.
+        if isDenied && browser?.state == .ready && now - lastBrowse >= .seconds(2) { isDenied = false }
         if plan.tally.isDue(at: now), let line = plan.takeLine(at: now) { delegate?.airLink(notes: line) }
         update()
     }
@@ -100,6 +119,14 @@ final class AirLink: @unchecked Sendable {
         delegate?.airLinkDidChange()
     }
 
+    /// 이 무선은 쓰는 앱이 있을 때만 켜지고, 그동안에만 주소가 있다. 무엇이 통로를 여는지 시험 기록에서 알 수 있다.
+    private func checkRadio() {
+        let isOn = InterfaceAddress.all().contains { $0.name == "awdl0" }
+        guard isOn != hasRadio else { return }
+        hasRadio = isOn
+        delegate?.airLink(notes: "이 iPhone의 에어드롭 무선: \(isOn ? "켜짐" : "꺼짐")")
+    }
+
     private func hangUp() {
         connections.values.forEach { $0.abandon() }
         connections = [:]
@@ -118,16 +145,41 @@ final class AirLink: @unchecked Sendable {
     private func announce() {
         listener?.cancel()
         listener = try? NWListener(using: Self.nearby(.tcp))
-        listener?.service = NWListener.Service(name: "HiddenLink", type: Self.ownService)
-        listener?.newConnectionHandler = { $0.cancel() }
-        listener?.stateUpdateHandler = { [weak self] state in
-            if case .failed(let error) = state { self?.delegate?.airLink(notes: "이름을 알리지 못함: \(error.reason)") }
+        lastAnnouncement = .now
+        guard let listener else { return announcementDidFail("시작할 수 없음") }
+        isAnnouncing = true
+        listener.service = NWListener.Service(name: "HiddenLink", type: Self.ownService)
+        listener.newConnectionHandler = { $0.cancel() }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self, let listener, listener === self.listener else { return }
+            switch state {
+            case .waiting(let error), .failed(let error): self.announcementDidFail(error.reason)
+            default: break
+            }
         }
-        listener?.start(queue: queue)
+        listener.serviceRegistrationUpdateHandler = { [weak self, weak listener] change in
+            guard let self, let listener, listener === self.listener, case .add = change else { return }
+            self.isAnnouncing = true
+            self.note(announcement: "이 앱의 이름을 알리기 시작함")
+        }
+        listener.start(queue: queue)
+    }
+
+    private func announcementDidFail(_ reason: String) {
+        isAnnouncing = false
+        note(announcement: "이 앱의 이름을 알리지 못함: \(reason)")
+    }
+
+    /// 다시 해 볼 때마다 같은 말을 적지는 않는다.
+    private func note(announcement line: String) {
+        guard line != announcement else { return }
+        announcement = line
+        delegate?.airLink(notes: line)
     }
 
     private func browse() {
-        let old = browser
+        // 먼저 끝내야 한다. 같은 것을 찾는 일이 이미 있으면 시스템은 새로 찾지 않고 그 일에 얹기만 한다.
+        self.browser?.cancel()
         let browser = NWBrowser(for: .bonjour(type: Self.service, domain: nil), using: Self.nearby(NWParameters()))
         browser.stateUpdateHandler = { [weak self, weak browser] state in
             guard let self, let browser, browser === self.browser else { return }
@@ -140,13 +192,10 @@ final class AirLink: @unchecked Sendable {
         browser.start(queue: queue)
         self.browser = browser
         lastBrowse = .now
-        old?.cancel()
     }
 
     private func browserDidChange(to state: NWBrowser.State) {
         switch state {
-        case .ready:
-            isDenied = false
         case .waiting(let error), .failed(let error):
             isDenied = error.isPolicy
             if !isDenied { delegate?.airLink(notes: "탭을 찾지 못함: \(error.reason)") }
@@ -163,6 +212,7 @@ final class AirLink: @unchecked Sendable {
     }
 
     private func see(_ names: Set<NWEndpoint>) {
+        if !names.isEmpty { isDenied = false }
         let hadNames = !plan.names.isEmpty
         if plan.see(names) {
             delegate?.airLink(notes: "탭의 이름이 보임")

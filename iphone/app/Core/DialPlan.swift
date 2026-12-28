@@ -47,6 +47,8 @@ struct DialPlan<Place: Hashable> {
     /// 걸고 있거나 이어 둔 연결. 탭이 쓰기 시작한 것은 빠진다.
     var calls: [Int: Call] = [:]
     var tally = DialTally()
+    /// 이어져 있다는 것을 확인한 횟수. 방금 늘었으면 지금 정말 이어져 있다. state는 끊긴 뒤에도 45초까지 open일 때가 있다.
+    private(set) var proofs = 0
     /// 이때까지는 새로 걸지 않는다.
     private(set) var retry: Instant?
 
@@ -80,7 +82,7 @@ struct DialPlan<Place: Hashable> {
     /// 이어 둔 연결을 다 버리고 처음부터 다시 한다. 번호는 이어 가야 버린 연결의 소식이 새 연결의 것으로 들리지 않는다.
     mutating func restart(at now: Instant, withSameTablet isSame: Bool) {
         var plan = DialPlan(at: now)
-        (plan.lastID, plan.tally) = (lastID, tally)
+        (plan.lastID, plan.tally, plan.proofs) = (lastID, tally, proofs)
         if isSame { (plan.address, plan.strangers) = (address, strangers) }
         self = plan
     }
@@ -141,7 +143,7 @@ struct DialPlan<Place: Hashable> {
         guard let call = calls.removeValue(forKey: id) else { return }
         guard !call.isAccepted else {
             tally.countLost(because: ending)
-            if call.isViable { lose(at: now) }
+            if call.isViable || !calls.values.contains(where: { $0.isAccepted && $0.isViable }) { lose(at: now) }
             return
         }
         tally.countFailed(byName: call.isByName, because: ending, afterHello: call.readyAt != nil)
@@ -178,7 +180,7 @@ struct DialPlan<Place: Hashable> {
 
     /// 지금 걸 연결과 그만둘 연결. 무슨 일이 있을 때마다 부른다.
     mutating func next(at now: Instant) -> (dials: [(id: Int, place: Place)], drops: [Int]) {
-        var places = fresh
+        var places = Array(fresh.prefix(Self.size))
         fresh = []
         if let target, now >= retry ?? now {
             if isProven {
@@ -223,8 +225,10 @@ struct DialPlan<Place: Hashable> {
     }
 
     private mutating func accept(_ call: Call) {
+        proofs += 1
         (isProven, failures, hangUps, retry) = (true, 0, 0, nil)
         if call.name != address?.name, let place = call.address {
+            if address != nil { tally.moves += 1 }
             address = (place, call.name, nil)
             // 탭이 자리를 옮겼다. 앞의 자리에 이어 두었거나 걸던 것은 버린다. 그사이 더 새로 보인 이름에 걸던 것은 놓아둔다.
             let newer = names.prefix { $0 != call.name }
