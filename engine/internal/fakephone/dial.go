@@ -5,10 +5,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,6 +20,23 @@ type Tablet struct {
 	Addr   string
 	Pin    [32]byte // SHA-256 of the uncompressed point that is its key
 	Secret []byte
+}
+
+const codePrefix = "hiddenlink://tab?k="
+
+// Code returns the text of the QR code.
+func (t Tablet) Code() string {
+	return codePrefix + base64.RawURLEncoding.EncodeToString(append(t.Pin[:], t.Secret...))
+}
+
+// ParseTablet reads the text of a QR code. It does not say where the tablet is.
+func ParseTablet(code string) (Tablet, error) {
+	k, ok := strings.CutPrefix(code, codePrefix)
+	b, err := base64.RawURLEncoding.DecodeString(k)
+	if !ok || err != nil || len(b) != 64 {
+		return Tablet{}, errors.New("this is not the code of a tablet")
+	}
+	return Tablet{Pin: [32]byte(b), Secret: b[32:]}, nil
 }
 
 // Pin returns what a Tablet with this key has as its Pin.
