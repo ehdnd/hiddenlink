@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,13 +51,13 @@ type Config struct {
 type Listener struct {
 	config   Config
 	listener *net.TCPListener
-	greeting chan struct{} // limits the strangers
 	done     chan struct{} // closed by Close
 
-	mu      sync.Mutex
-	spare   []*tls.Conn   // the newest one is the last
-	arrived chan struct{} // closed when there is a new one
-	news    tally
+	mu       sync.Mutex
+	greeting []*net.TCPConn // the newest one is the last, here and below
+	spare    []*tls.Conn
+	arrived  chan struct{} // closed when there is a new spare one
+	news     tally
 }
 
 // Listen starts to take connections.
@@ -72,7 +73,6 @@ func Listen(config Config) (*Listener, error) {
 	l := &Listener{
 		config:   config,
 		listener: socket.(*net.TCPListener),
-		greeting: make(chan struct{}, maxGreeting),
 		done:     make(chan struct{}),
 		arrived:  make(chan struct{}),
 	}
@@ -122,13 +122,33 @@ func (l *Listener) accept() {
 			l.refuse(conn, errFarAway)
 			continue
 		}
-		select {
-		case l.greeting <- struct{}{}:
-			go l.greet(conn)
-		default:
-			l.refuse(conn, errTooMany)
-		}
+		l.expect(conn)
+		go l.greet(conn)
 	}
+}
+
+// expect makes room for a connection that has not said who it is yet. The
+// longer one keeps silent, the less it looks like the phone.
+func (l *Listener) expect(conn *net.TCPConn) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.greeting) == maxGreeting {
+		l.greeting[0].Close()
+		l.greeting = l.greeting[1:]
+	}
+	l.greeting = append(l.greeting, conn)
+}
+
+// forget reports whether conn still had its place among the silent ones.
+func (l *Listener) forget(conn *net.TCPConn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.Index(l.greeting, conn)
+	if i < 0 {
+		return false
+	}
+	l.greeting = slices.Delete(l.greeting, i, i+1)
+	return true
 }
 
 func (l *Listener) refuse(conn net.Conn, why error) {
@@ -147,11 +167,13 @@ func isNeighbor(addr netip.Addr) bool {
 }
 
 func (l *Listener) greet(tcp *net.TCPConn) {
-	defer func() { <-l.greeting }()
 	conn := tls.Server(tcp, l.config.TLS)
 	conn.SetDeadline(time.Now().Add(helloTimeout))
 	hello := make([]byte, 1+len(l.config.Secret))
 	_, err := io.ReadFull(conn, hello)
+	if !l.forget(tcp) {
+		err = errTooMany
+	}
 	if err == nil && (hello[0] != helloVersion || subtle.ConstantTimeCompare(hello[1:], l.config.Secret) != 1) {
 		err = errStranger
 	}
