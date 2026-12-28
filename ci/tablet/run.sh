@@ -275,8 +275,9 @@ check '쓰지 않는 칸은 숨김' eval 'see "^짝 새로 만들기$" 5 && not 
 tap '^저장$' 15; check '짝을 지을 QR 코드가 나옴' see '^아이폰과 짝을 짓는 QR 코드$' 8; shot air-steps
 check '통로에 필요한 탭의 Wi-Fi를 끄라던 안내가 사라짐' not see "$LEFT_ON" 0
 tap '^연결 시작$' 10; check '통로를 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10; shot air-waiting
+sleep 8 # 일반 Wi-Fi 경고가 알림으로 떠 있는 동안에는 앱의 버튼이 눌리지 않는 판(17)이 있다
 check '탭의 공유 창 열기를 누름' tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window; sleep 2; shot air-share
-adb shell input keyevent BACK; check '창을 닫으면 앱으로 돌아옴' wait_for 10 in_front
+in_front || adb shell input keyevent BACK; check '창을 닫으면 앱으로 돌아옴' wait_for 10 in_front
 adb shell settings put global bluetooth_on 0
 check '블루투스가 꺼지면 켜라고 함' see '^탭의 Wi-Fi와 블루투스를 켜 주세요$' 10; shot air-off
 adb shell settings put global bluetooth_on 1; check '켜면 다시 기다림' see '^에어드롭 통로를 기다리는 중입니다$' 10
@@ -316,7 +317,7 @@ if [ "$ROOT" ]; then
   check '전에 짝을 지은 아이폰은 들어오지 못함' not vpn
   start_air_phone "$(air_code)"; check '새로 짝을 지은 아이폰은 들어옴' see '^연결되었습니다$' 40
   adb shell "su 0 sh -c 'cd /data/data/$PKG/files; cp trial.txt kept; yes | head -c 180000 >>trial.txt'" # 가득 찬 기록도 복사되어야 한다
-  check '시험 기록 복사하기' tap '^시험 기록 복사하기$' 8; sleep 1; shot air-copied; sleep 6 # 복사했다는 창이 버튼을 가릴 수 있다
+  check '시험 기록 복사하기' tap '^시험 기록 복사하기$' 8; sleep 1; shot air-copied; sleep 8 # 복사했다는 창이 버튼을 가릴 수 있다
   adb shell "su 0 sh -c 'cd /data/data/$PKG/files; cat kept >trial.txt; rm kept'"
 fi
 
