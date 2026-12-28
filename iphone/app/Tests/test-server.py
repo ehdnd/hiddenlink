@@ -8,14 +8,18 @@ import argparse
 import hashlib
 import ipaddress
 import os
+import queue
+import random
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
 import traceback
 
 MAGIC_NAME = "sp.v2.udp-over-tcp.arpa"
+FRAMED = 0x81
 TIMEOUT = 15
 
 
@@ -110,12 +114,12 @@ def request(host, port, command=1):
     return bytes([5, command, 0]) + address(host, port)
 
 
-def connect():
-    return socket.create_connection(options.server, timeout=TIMEOUT)
+def connect(host=None):
+    return socket.create_connection((host or options.server[0], options.server[1]), timeout=TIMEOUT)
 
 
-def signed_in():
-    connection = connect()
+def signed_in(server=None):
+    connection = connect(server)
     connection.sendall(b"\5\1\2")
     assert receive(connection, 2) == b"\5\2"
     connection.sendall(credentials())
@@ -129,9 +133,9 @@ def reply(connection):
     return answer[1]
 
 
-def open_tunnel(host, port):
-    connection = signed_in()
-    connection.sendall(request(host, port))
+def open_tunnel(host, port, command=1, server=None):
+    connection = signed_in(server)
+    connection.sendall(request(host, port, command))
     result = reply(connection)
     assert result == 0, f"reply {result}"
     return connection
@@ -364,6 +368,192 @@ def test_many_connections():
         connection.close()
 
 
+# Connections with the data in frames, for ways that cannot carry the end of one direction
+
+def framed(data, end=True):
+    """Frames of random length, up to the longest one that is allowed. The empty frame is the end of the direction."""
+    frames = []
+    while data:
+        size = random.choice([1, random.randint(1, 65536), 65536])
+        frames.append(struct.pack(">I", len(data[:size])) + data[:size])
+        data = data[size:]
+    return b"".join(frames) + (bytes(4) if end else b"")
+
+
+def receive_frames(connection):
+    """Everything up to the end of the direction. It is an error if the connection ends before that."""
+    data = bytearray()
+    while length := struct.unpack(">I", receive(connection, 4))[0]:
+        assert length <= 65536, f"a frame of {length} bytes"
+        data += receive(connection, length)
+    return bytes(data)
+
+
+def test_framed_client_finishes_first():
+    port = TcpTarget(digest_after_eof).port
+    data = os.urandom(300_000)
+    with open_tunnel(options.target_ip, port, FRAMED) as connection:
+        connection.sendall(framed(data))
+        assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
+        start = time.monotonic()
+        expect_closed(connection)
+        assert time.monotonic() - start < 3, "both directions have ended, so nothing is left to wait for"
+
+
+def test_framed_target_finishes_first():
+    received = queue.Queue()
+
+    def goodbye_then_listen(connection):
+        connection.sendall(b"bye")
+        connection.shutdown(socket.SHUT_WR)
+        time.sleep(1)
+        received.put(digest_of(connection))
+
+    data = os.urandom(3_000_000)
+    with open_tunnel(options.target_ip, TcpTarget(goodbye_then_listen).port, FRAMED) as connection:
+        assert receive_frames(connection) == b"bye"
+        connection.sendall(framed(data))
+        # Both directions have ended, so this device leaves at once. The target still reads.
+    assert received.get(timeout=TIMEOUT) == hashlib.sha256(data).hexdigest(), "the upload was cut"
+
+
+def test_framed_early_data_and_nothing():
+    for data in (b"", b"early", os.urandom(200_000)):
+        with connect() as connection:
+            target = request(options.target_ip, TcpTarget(digest_after_eof).port, FRAMED)
+            connection.sendall(b"\5\1\2" + credentials() + target + framed(data))
+            assert receive(connection, 4) == b"\5\2\1\0"
+            assert reply(connection) == 0
+            assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
+            expect_closed(connection)
+    with open_tunnel(options.target_ip, TcpTarget(digest_of).port, FRAMED) as connection:
+        connection.sendall(bytes(4))
+        assert receive_frames(connection) == b""
+        expect_closed(connection)
+
+
+def test_framed_byte_by_byte():
+    with open_tunnel(options.target_ip, TcpTarget(echo).port, FRAMED) as connection:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for number, byte in enumerate(b"\0\0\0\3abc\0\0\0\1d"):
+            connection.sendall(bytes([byte]))
+            time.sleep(0.002)
+            if number == 4:  # the first byte of a frame does not wait for the others
+                assert receive(connection, 5) == b"\0\0\0\1a"
+        connection.sendall(bytes(4))
+        assert receive_frames(connection) == b"bcd"
+        expect_closed(connection)
+
+
+def test_framed_bulk_in_both_directions():
+    data = os.urandom(32 << 20)
+
+    def send_and_receive(connection):
+        sender = threading.Thread(target=lambda: (connection.sendall(data), connection.shutdown(socket.SHUT_WR)))
+        sender.start()
+        received.put(digest_of(connection))
+        sender.join()
+
+    received = queue.Queue()
+    frames = framed(data)
+    start = time.monotonic()
+    with open_tunnel(options.target_ip, TcpTarget(send_and_receive).port, FRAMED) as connection:
+        sender = threading.Thread(target=connection.sendall, args=(frames,))
+        sender.start()
+        assert receive_frames(connection) == data
+        sender.join()
+        expect_closed(connection)
+    seconds = time.monotonic() - start
+    assert received.get(timeout=TIMEOUT) == hashlib.sha256(data).hexdigest()
+    print(f"       {len(data) >> 20} MiB each way in {seconds:.2f} s, {2 * len(data) * 8 / 1e6 / seconds:.0f} Mbit/s")
+
+
+def test_framed_broken_upload_does_not_look_finished():
+    """What the target sees when the device breaks off or does not keep to the format."""
+    endings = queue.Queue()
+
+    def report_the_ending(connection):
+        try:
+            digest_of(connection)
+        except ConnectionResetError:
+            return endings.put("reset")
+        # The device has finished its direction. Has it left in the meantime?
+        for _ in range(60):
+            if connection.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                return endings.put("reset")
+            time.sleep(0.05)
+        endings.put("end")
+
+    port = TcpTarget(report_the_ending).port
+    for name, data in [("no end", framed(b"half", end=False)),
+                       ("half a frame", b"\0\0\0\7half"),
+                       ("left before the answer", framed(b"whole")),
+                       ("too long", b"\0\1\0\1"),
+                       ("data after the end", framed(b"whole") + b"\0")]:
+        with open_tunnel(options.target_ip, port, FRAMED) as connection:
+            connection.sendall(data)
+            time.sleep(0.2)
+            if name in ("too long", "data after the end"):
+                try:
+                    assert connection.recv(100) == b"", name
+                except ConnectionResetError:
+                    pass
+        ending = endings.get(timeout=TIMEOUT)
+        assert ending == "reset", f"{name}: the target saw a normal {ending}"
+
+
+def test_break_while_the_phone_connects_does_not_look_finished():
+    """The device breaks off in the few milliseconds between its request and the answer from the target."""
+    endings = queue.Queue()
+
+    def report_the_ending(connection):
+        try:
+            digest_of(connection)
+            endings.put("end")
+        except ConnectionResetError:
+            endings.put("reset")
+
+    port = TcpTarget(report_the_ending).port
+    for command, data in [(1, b"half"), (FRAMED, framed(b"half", end=False))]:
+        for number in range(100):
+            with connect() as connection:
+                connection.sendall(b"\5\1\2" + credentials() + request(options.target_ip, port, command) + data)
+                assert receive(connection, 4) == b"\5\2\1\0"
+                time.sleep(number % 10 * 0.0003)
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        time.sleep(1)
+        seen = [endings.get() for _ in range(endings.qsize())]
+        assert seen and "end" not in seen, f"command {command}: {seen.count('end')} of {len(seen)} looked finished"
+
+
+def test_framed_broken_download_does_not_look_finished():
+    def reset(connection):
+        connection.sendall(b"half")
+        receive(connection, 1)
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+    with open_tunnel(options.target_ip, TcpTarget(reset).port, FRAMED) as connection:
+        assert receive(connection, 8) == b"\0\0\0\4half"
+        connection.sendall(framed(b"x", end=False))
+        try:
+            data = connection.recv(100)
+        except ConnectionResetError:
+            data = b""
+        assert data == b"", f"got {data!r} after the reset"
+
+
+def test_framed_refusals():
+    with socket.create_server((options.target_ip, 0)) as listener:
+        closed_port = listener.getsockname()[1]
+    expect_refusal(options.target_ip, closed_port, 5, command=FRAMED)
+    expect_refusal("127.0.0.1", 80, 2, command=FRAMED)
+    expect_refusal(MAGIC_NAME, 0, 7, command=FRAMED)
+    for command in (0x80, 0x82):
+        expect_refusal(options.target_ip, 80, 7, command=command)
+
+
+# UDP
+
 def test_udp_with_address_in_every_frame():
     ports = [udp_target(), udp_target()]
     with open_tunnel(MAGIC_NAME, 0) as connection:
@@ -549,9 +739,90 @@ def test_codes_cannot_be_guessed():
     assert answer_to(options.code) == b""
 
 
+def test_cable_connections_do_not_depend_on_the_address():
+    """The tablet on the cable seems to be on this device, whatever happens to the hotspot, which is bridge100 here."""
+    netmask = "255.255.255.240"
+    endings = queue.Queue()
+
+    def echo_until_dropped(connection):
+        """This device cannot see that a connection was dropped after its address is gone, but the target can."""
+        try:
+            echo(connection)
+        except ConnectionResetError:
+            endings.put("reset")
+        else:
+            endings.put("end")
+
+    port = TcpTarget(echo).port
+    port_for_hotspot = TcpTarget(echo_until_dropped).port
+    finished = threading.Event()
+    failures = []
+
+    def keep_entering():
+        while not finished.wait(0.01):
+            try:
+                open_tunnel(options.target_ip, port).close()
+            except (AssertionError, EOFError, OSError) as error:
+                failures.append(repr(error))
+
+    def bridge(*arguments):
+        subprocess.run(["sudo", "ifconfig", "bridge100", *arguments], check=True)
+
+    def is_alive(connection):
+        try:
+            connection.sendall(b"ping")
+            return receive(connection, 4) == b"ping"
+        except (EOFError, OSError):
+            return False
+
+    def enter(address):
+        """The server looks at its addresses once a second and knows nobody from a new one before that."""
+        for _ in range(50):
+            try:
+                return open_tunnel(options.target_ip, port_for_hotspot, server=address)
+            except (EOFError, OSError):
+                time.sleep(0.1)
+        raise AssertionError(f"nobody listens at {address}")
+
+    cable = open_tunnel(options.target_ip, port)
+    entering = threading.Thread(target=keep_entering)
+    entering.start()
+    try:
+        with connect(options.target_ip) as stranger:  # not from the cable
+            try:
+                expect_closed(stranger)
+            except ConnectionResetError:
+                pass
+        bridge("create")
+        try:
+            bridge("inet", "172.20.10.1", "netmask", netmask, "up")
+            hotspot = enter("172.20.10.1")
+            time.sleep(1.5)  # The server also tells its state once a second.
+            assert is_alive(cable) and is_alive(hotspot)
+            assert endings.empty(), "dropped without a reason"
+            bridge("inet", "172.20.10.1", "delete")
+            bridge("inet", "172.20.10.3", "netmask", netmask)
+            assert endings.get(timeout=TIMEOUT) == "reset"
+            assert is_alive(cable), "dropped with the address of the hotspot"
+            another_hotspot = enter("172.20.10.3")
+            assert is_alive(cable) and is_alive(another_hotspot)
+        finally:
+            bridge("destroy")
+        assert endings.get(timeout=TIMEOUT) == "reset"
+        time.sleep(1.5)
+        assert is_alive(cable), "dropped with the hotspot"
+    finally:
+        finished.set()
+        entering.join()
+    assert not failures, f"{len(failures)} connections failed meanwhile: {failures[:3]}"
+    for connection in (cable, hotspot, another_hotspot):
+        connection.close()
+
+
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
+CABLE = [test_cable_connections_do_not_depend_on_the_address]
 
 
 def own_address():
@@ -574,6 +845,8 @@ def main():
     parser.add_argument("--slow", action="store_true", help="also run the tests that wait for timeouts")
     parser.add_argument("--no-cellular", action="store_true",
                         help="the server runs with --egress cellular on a machine without cellular")
+    parser.add_argument("--cable", action="store_true",
+                        help="only change the address: the server runs with --tethering --link bridge100. Uses sudo ifconfig")
     parser.add_argument("--guessing", action="store_true",
                         help="only try many codes: the server answers nobody new for ten minutes after that")
     options = parser.parse_args()
@@ -583,9 +856,11 @@ def main():
         tests = NO_CELLULAR
     elif options.guessing:
         tests = GUESSING
+    elif options.cable:
+        tests = CABLE
     else:
         tests = [test for name, test in globals().items()
-                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING and (options.slow or test not in SLOW)]
+                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE and (options.slow or test not in SLOW)]
     failures = 0
     for test in tests:
         try:

@@ -123,7 +123,7 @@ struct ContentView: View {
         Section {
             Toggle("USB와 블루투스로도 받기", isOn: $model.acceptsTethering)
         } footer: {
-            Text("USB 케이블이나 블루투스로 이어진 탭도 받습니다. Wi-Fi로 쓸 때는 꺼 둡니다.")
+            Text("USB 케이블이나 블루투스로 연결하는 다른 탭 앱을 쓸 때만 켭니다. 히든링크 탭 앱은 Wi-Fi로 연결하므로 꺼 둡니다.")
         }
     }
 

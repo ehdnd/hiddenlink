@@ -52,9 +52,7 @@ final class AppModel: ObservableObject {
     private let server: SocksServer
     private let keepAlive = KeepAlive()
 
-    /// 탭이 연결되어 있을 때 이 iPhone의 주소. 다른 Wi-Fi로 옮겨 간 것도 탭과 끊긴 것으로 본다.
-    private var addressForTablet: String?
-    private var tabletIsLost = false
+    private var tabletWatch = TabletWatch()
 
     init() {
         let savedCode = defaults.string(forKey: Key.code).flatMap { PairingCode.isValid($0) ? $0 : nil }
@@ -67,6 +65,7 @@ final class AppModel: ObservableObject {
         configuration.entrance = options.anyEgress ? .anywhere : acceptsTethering ? .wifiAndTethering : .wifi
         configuration.cellularOnly = !options.anyEgress
         configuration.cellularAlias = options.cellularAlias
+        configuration.linkAlias = options.linkAlias
         self.code = configuration.code
         server = SocksServer(configuration: configuration)
         keepsScreenOn = defaults.bool(forKey: Key.keepsScreenOn)
@@ -115,8 +114,7 @@ final class AppModel: ObservableObject {
         server.stop()
         keepAlive.stop()
         updateIdleTimer()
-        addressForTablet = nil
-        tabletIsLost = false
+        tabletWatch = TabletWatch()
         Notice.tabletLost.withdraw()
     }
 
@@ -127,11 +125,10 @@ final class AppModel: ObservableObject {
     private func statusDidChange(to status: ServerStatus) {
         self.status = status
         guard isOn else { return }
-        if status.tablet == .connected { addressForTablet = status.linkAddress }
-        let isLost = addressForTablet != nil && status.linkAddress != addressForTablet
-        guard isLost != tabletIsLost else { return }
-        tabletIsLost = isLost
-        if isLost {
+        let wasLost = tabletWatch.isLost
+        tabletWatch.see(status)
+        guard tabletWatch.isLost != wasLost else { return }
+        if tabletWatch.isLost {
             // 잠깐 끊겼다 바로 돌아오는 경우에는 알리지 않는다.
             Notice.tabletLost.post(after: 5)
         } else {
