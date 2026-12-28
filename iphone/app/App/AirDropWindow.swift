@@ -8,11 +8,12 @@ final class AirDropWindow {
     private weak var sheet: UIActivityViewController?
     private var onClose: (() -> Void)?
 
+    var isOpen: Bool { sheet?.presentingViewController != nil }
+
     /// 창을 띄울 수 없거나 이미 떠 있으면 false.
     func open(onClose: @escaping () -> Void) -> Bool {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard sheet?.presentingViewController == nil,
-              var top = scenes.compactMap(\.keyWindow).first?.rootViewController else { return false }
+        guard !isOpen, var top = scenes.compactMap(\.keyWindow).first?.rootViewController else { return false }
         while let next = top.presentedViewController { top = next }
         try? Data("탭과 연결하려고 연 창에서 보낸 파일입니다. 지워도 됩니다.\n".utf8).write(to: Self.file)
         let sheet = UIActivityViewController(activityItems: [Self.file], applicationActivities: nil)

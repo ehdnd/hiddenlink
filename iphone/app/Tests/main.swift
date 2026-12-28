@@ -425,7 +425,7 @@ struct FakeAir {
 }
 
 func testDialPlan() {
-    // 처음에는 이름으로 하나만 걸고, 탭이 맞는지 보고 나서 주소로 채운다.
+    // 처음에는 이름으로 하나만 걸고, 탭이 맞는지 보고 나서 채운다. 주소로도 하나를 걸어 본다.
     var air = FakeAir()
     air.answers = ["이름": .open, "주소": .open]
     air.run(1)
@@ -438,17 +438,19 @@ func testDialPlan() {
     expect(air.dialed, ["이름"])
     expect(air.plan.state, .connecting)
     air.run(3)
-    expect(air.dialed, ["이름"] + Array(repeating: "주소", count: 23))
+    expect(air.dialed, Array(repeating: "이름", count: 23) + ["주소"])
     expect(air.plan.spares, 24)
     expect(air.plan.state, .open)
 
-    // 탭이 쓴 만큼 바로 채운다. 이름이 사라져도 주소로 건다.
+    // 주소로도 되는 것을 보았으면 그때부터는 주소로 건다. 탭이 쓴 만큼 바로 채운다. 이름이 사라져도 된다.
+    air.run(3)
     air.dialed = []
     air.use(10)
     expect(air.dialed.count, 10)
     air.plan.see([])
     air.use(14)
-    expect(air.plan.state, .connecting)
+    expect(air.plan.spares, 0)
+    expect(air.plan.state, .open)
     air.run(0.5)
     expect(air.dialed, Array(repeating: "주소", count: 24))
     expect(air.plan.spares, 24)
@@ -462,7 +464,9 @@ func testDialPlan() {
     expect(quick.dialed.count, 25)
 
     // 쓸 수 없게 된 여분은 세지 않는다.
+    quick.run(0.5)
     for id in quick.plan.calls.keys { quick.plan.calls[id]?.isViable = false }
+    expect(quick.plan.spares, 0)
     expect(quick.plan.state, .connecting)
     quick.run(0.5)
     expect(quick.plan.spares, 24)
@@ -508,12 +512,15 @@ func testDialPlan() {
 }
 
 func testDialPlanWithoutAddress() {
-    // 주소로 걸 수 없는 통로라면 이름으로 채운다.
+    // 주소로 걸 수 없는 통로라면 이름으로 채운다. 그것을 알아보는 동안에도 여분은 넉넉하다.
     var air = FakeAir()
     air.answers = ["이름": .open]
     air.plan.see(["이름"])
-    air.run(20)
+    air.run(4)
+    expect(air.plan.spares, 23)
+    air.run(7)
     expect(air.plan.spares, 24)
+    expect(air.plan.state, .open)
     air.dialed = []
     air.use(24)
     air.run(1)
