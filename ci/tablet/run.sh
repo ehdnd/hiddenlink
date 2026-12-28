@@ -93,6 +93,7 @@ start_air_phone() { # <QR 코드의 값> [열어 둘 연결 수]. 탭이 마지�
   "$AIR_PHONE" -tablet "hiddenlink://tab?k=$1" -connect 127.0.0.1:7891 -spare "${2:-16}" >>"$AIR_LOG" 2>&1 & AIR_PID=$!
 }
 share_window() { adb shell dumpsys window | grep mCurrentFocus | grep -i -E 'chooser|resolver' >/dev/null; }
+quick_share() { adb shell dumpsys activity activities | grep 'Hist .*nearby' >/dev/null; } # 다른 화면에 가려져 있어도 찾는다
 turn() { adb shell "settings put system accelerometer_rotation 0; settings put system user_rotation $1"; sleep 3; } # 0은 가로, 1은 세로
 
 at_wireless_debugging() { # 시험이 화면을 넘기지 않아도 보이는가
@@ -303,12 +304,16 @@ if [ "$ROOT" ]; then
   open_air_link; check '통로만 돌아와서는 이어진 것으로 치지 않음' see '^아이폰과 연결이 끊겼습니다$' 8; close_air_link
   check '알림으로도 알림' wait_for 20 notified 5; sleep 1; shot air-lost; sleep 8 # 뜬 알림이 화면 위쪽을 가린다
   tap '^탭의 공유 창 열기$' 10; check '공유 창이 열림' wait_for 20 share_window
-  tap '^(Quick Share|Nearby Share|Nearby)$' 8; sleep 8; shot air-quick-share # 다른 앱의 창으로 넘어가도 닫을 줄 알아야 한다
+  tap '^(Quick Share|Nearby Share|Nearby)$' 8; check '그 창에서 Quick Share가 열림' wait_for 10 quick_share
+  tap '^(계속|Continue)$' 8; sleep 8; shot air-quick-share # 기기를 찾는 중인 다른 앱의 창도 닫을 줄 알아야 한다
   in_front && { echo 'Quick Share가 스스로 닫힘'; tap '^탭의 공유 창 열기$' 10; wait_for 20 share_window; }
   turn 1; open_air_link; sleep 2; start_air_phone "$OLD_CODE" # 창이 열려 있는 동안 탭을 돌려도 닫을 줄 알아야 한다
   check '아이폰이 들어오면 공유 창이 저절로 닫힘' wait_for 40 in_front
+  check 'Quick Share가 뒤에 남아 있지도 않음' wait_for 10 not quick_share
   check '다시 연결됨' see '^연결되었습니다$' 10; shot air-portrait; turn 0
   check '닫혔다는 알림도 사라짐' not notified 5
+  adb shell input keyevent SLEEP; sleep 4; adb shell input keyevent WAKEUP; sleep 1; adb shell wm dismiss-keyguard
+  check '화면을 껐다 켜도 이어져 있음' see '^연결되었습니다$' 10
 
   step '짝 새로 만들기'
   tap '^설정$' 10; check '짝 새로 만들기를 고름' tap '^짝 새로 만들기$' 8; sleep 1; shot air-new-pairing; tap '^저장$' 15
@@ -328,10 +333,11 @@ if [ "$ROOT" ]; then
   kill $AIR_PID; close_air_link; adb forward --remove tcp:7891
   app_file files/trial.txt >"$SHOTS/trial.txt"; cat "$SHOTS/trial.txt"
   for line in '시작\. 히든링크 1\.' '통로가 생김: mosey0, MTU 1450' '탭을 알리기 시작함: 포트 [0-9]+$' '엔진 상태: UP' 'VPN 열림' 'VPN 닫힘' \
-    '통로가 사라짐: [0-9]+초' '탭의 공유 창을 엶' '탭의 공유 창이 닫힘' '아이폰을 만나 탭의 공유 창을 닫음' \
+    '통로가 사라짐: [0-9]+초' '탭의 공유 창을 엶' '아이폰을 만나 탭의 공유 창을 닫으려 함' '탭 화면 꺼짐' '탭 화면 켜짐' \
     '엔진: connections from the phone' '1분 동안 받음 [0-9.]+ MB' '적힌 양 [0-9.]+ MB' '배터리 [0-9]+%' '■ 끝$'; do
     check "시험 기록에 있음: $line" grep -q -E "$line" "$SHOTS/trial.txt"
   done
+  check '시험 기록에 공유 창을 연 만큼 닫힌 것도 있음' [ "$(grep -c '공유 창을 엶' "$SHOTS/trial.txt")" = "$(grep -c '공유 창이 닫힘' "$SHOTS/trial.txt")" ]
   check '시험 기록에 주소와 짝을 짓는 값이 없음' not grep -E "fe80|127\.0\.0\.1|1\.1\.1\.1|$OLD_CODE|$(air_code)" "$SHOTS/trial.txt"
 fi
 tap '^설정$' 10; check '이 앱이 만들기로 되돌림' tap '^이 앱이 만들기$' 8; tap '^저장$' 15; sleep 1
