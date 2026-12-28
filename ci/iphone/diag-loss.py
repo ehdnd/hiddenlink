@@ -13,6 +13,7 @@ def note(text): print(f"{time.monotonic() - begin:7.1f} s  {text}", flush=True)
 def filter(rules):
     result = subprocess.run(["sudo", "pfctl", "-E", "-f", "-"], input=rules, capture_output=True, text=True)
     if result.returncode: note(f"pfctl: {result.returncode} {result.stderr.strip()[-300:]}")
+    subprocess.run(["sudo", "pfctl", "-F", "states"], capture_output=True)
 
 def vanish():
     port = tablet.listener.getsockname()[1]
@@ -28,7 +29,7 @@ def wait(what, is_true, seconds):
 try:
     tablet.appear()
     wait("24 connections", lambda: tablet.count() == 24, 40)
-    for name_is_visible, seconds in ((True, 70), (False, 70), (False, 20)):
+    for name_is_visible, seconds in ((True, 70), (False, 70), (False, 20), (False, 180)):
         note(f"---- the radio vanishes for {seconds} s, the name is {'visible' if name_is_visible else 'gone'}")
         if not name_is_visible and tablet.name.poll() is None: tablet.hide(); time.sleep(2)
         tunnel = tests.open_tunnel(tests.options.target_ip, tests.TcpTarget(tests.echo).port)
@@ -41,7 +42,10 @@ try:
             wait("the tablet counts as absent", lambda: phone.says("tablet=absent"), 10)
         time.sleep(max(0, seconds - (time.monotonic() - gone)))
         note(f"the phone says {[l.split(' cellular')[0] + ' ... ' + l[l.index('tablet='):] for l in phone.lines if ' tablet=' in l][-1]}")
-        filter("pass all\n"); note("the radio is back")
+        filter("pass all no state\n"); note("the radio is back")
+        if seconds > 165:
+            note(f"the phone does nothing: {not wait('it finds the old place by itself', lambda: set(tablet.spares) - set(old), 10)}")
+            tablet.name = subprocess.Popen(tablet.name.args, stdout=subprocess.DEVNULL); note("the same name is back")
         # What the phone closed meanwhile never arrived here. The tablet's keepalive would find out; here the test forgets.
         with tablet.arrived: known = set(tablet.spares)
         if seconds > 30:
@@ -53,7 +57,10 @@ try:
             note(f"{len(set(tablet.spares) & set(old))} of the 24 old connections are still there")
         wait("the phone tells its user", lambda: phone.says("airdrop=open"), 15)
         used = tests.open_tunnel(tests.options.target_ip, tests.TcpTarget(tests.echo).port)
-        used.sendall(b"again"); assert tests.receive(used, 5) == b"again"; used.close(); tunnel.close()
+        used.sendall(b"again"); assert tests.receive(used, 5) == b"again"; used.close()
+        if seconds < 30:
+            tunnel.sendall(b"still"); assert tests.receive(tunnel, 5) == b"still"; note("and the old tunnel still works")
+        tunnel.close()
         note("a tunnel works again")
 except Exception:
     traceback.print_exc()
