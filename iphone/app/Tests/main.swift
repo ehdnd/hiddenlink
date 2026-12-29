@@ -400,7 +400,7 @@ func testCord() {
             let curves = shape.curves(front: cord.front, phase: phase)
             expect(curves.count, 3)
             for curve in curves {
-                expect(curve.points[0], CGPoint(x: CordShape.start, y: 39), "세 가닥은 한곳에서 시작한다")
+                expect([curve.points[0].x, curve.points[0].y], [CordShape.start, 39], "세 가닥은 한곳에서 시작한다")
                 let far = curve.points.map(\.x).max() ?? 0
                 expect(cord == .whole ? far > width + CordShape.thickness : far < width - 20, true, "\(width) \(cord) \(far)")
                 let reach = curve.points.map { abs($0.y - 39) }.max() ?? 0
@@ -427,10 +427,11 @@ func testCord() {
     motion.move(to: .half, in: shape, at: start)
     // 땋이는 도중에 마음을 바꿔도 튀지 않는다.
     expect(largestStep(from: 0, to: 0.25) < 12, true, "\(largestStep(from: 0, to: 0.25))")
-    let before = motion.curves(in: shape, at: start + 0.25)
+    func places(_ time: Date) -> [CGFloat] { motion.curves(in: shape, at: time).flatMap { $0.points.flatMap { [$0.x, $0.y] } } }
+    let before = places(start + 0.25)
     motion.move(to: .loose, in: shape, at: start + 0.25)
-    expect(motion.curves(in: shape, at: start + 0.25), before)
-    expect(motion.curves(in: shape, at: .distantFuture), motion.curves(in: shape, at: start + 1))
+    expect(places(start + 0.25) == before, true)
+    expect(places(.distantFuture) == places(start + 1), true)
 }
 
 func testTabletWatch() {

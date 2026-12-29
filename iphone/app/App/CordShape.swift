@@ -23,7 +23,7 @@ enum Cord: CaseIterable {
 }
 
 /// 가닥 하나.
-struct CordCurve: Equatable {
+struct CordCurve {
     /// 겹칠 때 놓이는 자리. 뒤의 것이 위에 온다.
     enum Layer: Int, Comparable {
         case under, over, knot
