@@ -20,7 +20,8 @@ snap() { # snap <이름> <실행 인자>...
   xcrun simctl terminate "$DEVICE" $PHONE 2>/dev/null
   local pid small; small=$(mktemp); pid=$(xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 | awk '{print $2}')
   # 시뮬레이터의 앱은 Mac의 프로세스다. 죽었는지 보고, 아직 켜지는 중인 빈 화면(5KB쯤)이면 다시 찍는다.
-  for _ in 1 2 3 4 5 6; do
+  # 느린 날에는 첫 화면이 나오기까지 15초가 넘게 걸리기도 한다.
+  for _ in $(seq 20); do
     sleep 2; [ -n "$pid" ] && kill -0 "$pid" || break
     xcrun simctl io "$DEVICE" screenshot "$SHOTS/$name.png" >/dev/null 2>&1
     sips -Z 700 -s format jpeg -s formatOptions 60 "$SHOTS/$name.png" --out "$small" >/dev/null
