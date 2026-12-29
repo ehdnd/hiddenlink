@@ -35,9 +35,9 @@ struct SettingsView: View {
                     }
             }
             Section {
-                Toggle("USB와 블루투스로도 받기", isOn: $model.acceptsTethering)
+                Toggle("개인용 핫스팟으로도 받기", isOn: $model.acceptsTethering)
             } footer: {
-                Text("케이블이나 블루투스로 연결할 때")
+                Text("USB나 블루투스로 핫스팟을 나눌 때. 케이블은 켜지 않아도 받음")
             }
             Section {
                 Toggle("화면 켜두기", isOn: $model.keepsScreenOn)

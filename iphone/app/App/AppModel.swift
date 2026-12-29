@@ -17,11 +17,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// USB나 블루투스로 이어진 탭도 받는다.
+    /// USB나 블루투스로 개인용 핫스팟을 나눠 쓰는 탭도 받는다. 케이블로 앱에 바로 오는 것은 언제나 받는다.
     @Published var acceptsTethering: Bool {
         didSet {
             defaults.set(acceptsTethering, forKey: Key.acceptsTethering)
-            server.changeEntrance(to: acceptsTethering ? .wifiAndTethering : .wifi)
+            server.changeEntrance(to: acceptsTethering ? .tethering : .wifiAndCable)
         }
     }
 
@@ -49,7 +49,6 @@ final class AppModel: ObservableObject {
         static let code = "pairingCode"
         static let keepsScreenOn = "keepsScreenOn"
         static let acceptsTethering = "acceptsTethering"
-        static let hasLinked = "hasLinked"
     }
 
     private let defaults = UserDefaults.standard
@@ -68,7 +67,7 @@ final class AppModel: ObservableObject {
         var configuration = ServerConfiguration(code: options.code ?? code)
         configuration.port = options.port ?? configuration.port
         let acceptsTethering = options.tethering || defaults.bool(forKey: Key.acceptsTethering)
-        configuration.entrance = options.anyEgress ? .anywhere : acceptsTethering ? .wifiAndTethering : .wifi
+        configuration.entrance = options.anyEgress ? .anywhere : acceptsTethering ? .tethering : .wifiAndCable
         configuration.cellularOnly = !options.anyEgress
         configuration.cellularAlias = options.cellularAlias
         configuration.linkAlias = options.linkAlias
@@ -76,8 +75,6 @@ final class AppModel: ObservableObject {
         server = SocksServer(configuration: configuration)
         keepsScreenOn = defaults.bool(forKey: Key.keepsScreenOn)
         self.acceptsTethering = acceptsTethering
-
-        surroundings.hasLinked = defaults.bool(forKey: Key.hasLinked)
 
         if let sample = options.sample.flatMap(Sample.init) {
             status = sample.status
@@ -138,7 +135,7 @@ final class AppModel: ObservableObject {
     private func turnOff() {
         isOn = false
         settling?.cancel()
-        surroundings = Surroundings(hasLinked: surroundings.hasLinked)
+        surroundings = Surroundings()
         server.stop()
         keepAlive.stop()
         updateIdleTimer()
@@ -155,10 +152,6 @@ final class AppModel: ObservableObject {
         guard isOn else { return }
         if status.tablet == .connected {
             surroundings.hasFreshCode = false
-            if !status.isOnCable && !surroundings.hasLinked {
-                surroundings.hasLinked = true
-                defaults.set(true, forKey: Key.hasLinked)
-            }
         }
         let wasLost = tabletWatch.isLost
         tabletWatch.see(status)

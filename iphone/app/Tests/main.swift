@@ -258,10 +258,14 @@ func testWelcome() {
     func welcomed(_ entrance: Entrance, in subnets: [Subnet]) -> [Bool] {
         [tablet, stranger, cable, [127, 9, 9, 9], [128, 0, 0, 1], nil].map { entrance.welcomes($0, in: subnets) }
     }
-    expect(welcomed(.wifi, in: link), [true, false, false, false, false, false])
-    expect(welcomed(.wifi, in: []), [false, false, false, false, false, false])
-    expect(welcomed(.wifiAndTethering, in: link), [true, false, true, true, false, false])
-    expect(welcomed(.wifiAndTethering, in: []), [false, false, true, true, false, false])
+    // 케이블로 온 접속은 언제나 받는다. 나머지는 이어진 대역 안에 있어야 한다.
+    for entrance in [Entrance.wifiAndCable, .tethering] {
+        expect(welcomed(entrance, in: link), [true, false, true, true, false, false])
+        expect(welcomed(entrance, in: []), [false, false, true, true, false, false])
+    }
+    // 개인용 핫스팟을 나눠 주는 쪽은 켜야만 대역에 든다.
+    expect(Entrance.wifiAndCable.kinds, [.wifi])
+    expect(Entrance.tethering.kinds.contains(.other), true)
     expect(welcomed(.anywhere, in: []), [true, true, true, true, true, true])
 }
 
@@ -327,37 +331,25 @@ func testGlance() {
     see("꺼짐", nil, .loose, [.turnOn])
     status.listener = .opening
     see("켜는 중", nil, .ready, [.turnOff])
-    status.listener = .noAddress
-    see("Wi-Fi 주소 없음", "Wi-Fi 껐다 켜기", .loose, [.turnOff])
     status.listener = .failed(.EADDRINUSE)
     see("다른 앱과 포트 겹침", "a-Shell이나 프록시 앱 종료", .loose, [.turnOff])
     for code in [POSIXErrorCode.EPERM, nil] {
         status.listener = .failed(code)
-        see("태블릿을 받을 수 없음", "Wi-Fi 껐다 켜기", .loose, [.turnOff])
+        see("태블릿을 받을 수 없음", "껐다 켜기", .loose, [.turnOff])
     }
 
-    // 이어 본 적이 없으면 집 Wi-Fi에 붙어 있어도 QR부터 찍으라고 한다.
+    // 케이블로는 언제나 받으므로 Wi-Fi가 없는 것은 문제가 아니다. 이어질 두 길만 말한다.
     status.cellular = .available
-    status.listener = .noLink
-    see("태블릿 QR 스캔", "개인용 핫스팟 끄고 카메라로", .ready, [.turnOff, .useCable])
     status.listener = .open
-    status.linkAddress = "192.168.0.5"
-    see("태블릿 QR 스캔", "개인용 핫스팟 끄고 카메라로", .ready, [.turnOff, .useCable])
-    // 한 번 이어 본 뒤에는 태블릿을 꺼 두었을 뿐이다.
-    around.hasLinked = true
-    see("태블릿 기다리는 중", nil, .ready, [.turnOff, .useCable])
-    status.listener = .noLink
-    status.linkAddress = nil
-    see("태블릿 기다리는 중", "태블릿 Wi-Fi 없음", .ready, [.turnOff, .useCable])
+    see("태블릿 기다리는 중", "케이블이나 태블릿 Wi-Fi로", .ready, [.turnOff])
     expect(status.linkText, "없음")
-    // 케이블로 바꾼 것이 보이고 되돌릴 수 있다.
-    status.listener = .open
-    status.acceptsTethering = true
-    see("태블릿 기다리는 중", "케이블만 받음", .ready, [.turnOff, .useWifiOnly])
-    expect(status.linkText, "케이블만")
-    status.linkAddress = "172.20.10.1"
-    see("태블릿 기다리는 중", "케이블도 받음", .ready, [.turnOff, .useWifiOnly])
-    expect(status.linkText, "172.20.10.1")
+    status.linkAddress = "169.254.7.7"
+    status.isSelfAssigned = true
+    see("태블릿 기다리는 중", "Wi-Fi 주소 없음, Wi-Fi 껐다 켜기", .ready, [.turnOff])
+    status.linkAddress = "192.168.0.5"
+    status.isSelfAssigned = false
+    see("태블릿 기다리는 중", nil, .ready, [.turnOff])
+    expect(status.linkText, "192.168.0.5")
 
     status.cellular = .unavailable
     around.isSettling = true
@@ -402,8 +394,8 @@ func testGlance() {
     expect(status.upText, "1.2KB/초")
 
     // ci/iphone/simulator.sh가 이 이름으로 화면을 찍는다.
-    let samples = ["off": "꺼짐", "first": "태블릿 QR 스캔", "waiting": "태블릿 기다리는 중", "gone": "태블릿 기다리는 중",
-                   "cable": "태블릿 기다리는 중", "code": "", "wrong": "", "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐",
+    let samples = ["off": "꺼짐", "waiting": "태블릿 기다리는 중", "nowifi": "태블릿 기다리는 중",
+                   "noaddress": "태블릿 기다리는 중", "code": "", "wrong": "", "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐",
                    "vpn": "셀룰러 없음", "silent": "셀룰러 응답 없음", "connected": "연결됨", "call": "연결됨"]
     for (name, title) in samples {
         expect(Sample(name).map { $0.status.glance(in: $0.surroundings).title }, title, name)

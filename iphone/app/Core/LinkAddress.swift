@@ -32,8 +32,8 @@ extension Entrance {
     /// 탭이 들어올 수 있는 인터페이스의 종류.
     var kinds: [InterfaceAddress.Kind] {
         switch self {
-        case .wifi: return [.wifi]
-        case .wifiAndTethering: return [.wifi, .wired, .other]
+        case .wifiAndCable: return [.wifi]
+        case .tethering: return [.wifi, .wired, .other]
         case .anywhere: return [.wifi, .wired]
         }
     }

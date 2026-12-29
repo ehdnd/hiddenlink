@@ -23,7 +23,7 @@ if options.check {
 
 var configuration = ServerConfiguration(code: options.code ?? PairingCode.generate())
 configuration.port = options.port ?? configuration.port
-configuration.entrance = options.tethering ? .wifiAndTethering : .anywhere
+configuration.entrance = options.tethering ? .tethering : .anywhere
 configuration.cellularOnly = !options.anyEgress
 configuration.cellularAlias = options.cellularAlias
 configuration.linkAlias = options.linkAlias

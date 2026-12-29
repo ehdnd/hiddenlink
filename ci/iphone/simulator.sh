@@ -30,14 +30,14 @@ snap() { # snap <이름> <실행 인자>...
   echo "$name 화면을 찍지 못함"; SNAPS=1
 }
 SNAPS=0
-for state in off first waiting gone cable code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
+for state in off waiting nowifi noaddress code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
 snap show-settings -show connected -settings
 for state in waiting code connected; do snap "land-$state" -show $state -landscape; done
 xcrun simctl ui "$DEVICE" appearance dark
 for state in off code connected; do snap "dark-$state" -show $state; done
 xcrun simctl ui "$DEVICE" appearance light
 xcrun simctl ui "$DEVICE" content_size accessibility-extra-extra-extra-large
-for state in off first code blocked connected; do snap "large-$state" -show $state; done
+for state in off nowifi code blocked connected; do snap "large-$state" -show $state; done
 xcrun simctl ui "$DEVICE" content_size large
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -egress any -port 7890 -code 123456 || exit 1
@@ -46,8 +46,8 @@ sleep 2; shot waiting
 python3 Tests/test-server.py --code 123456; RESULT=$?
 shot connected
 xcrun simctl terminate "$DEVICE" $PHONE
-# 케이블로 온 접속은 이 iPhone에 주소가 없어도 받는다. 셀룰러 자리는 en0이 대신한다.
-xcrun simctl launch "$DEVICE" $PHONE -autostart -tethering -link none -cellular en0 -port 7890 -code 123456; sleep 6; shot cable-waiting
+# 케이블로 온 접속은 이 iPhone에 주소가 없어도, 설정을 바꾸지 않아도 받는다. 셀룰러 자리는 en0이 대신한다.
+xcrun simctl launch "$DEVICE" $PHONE -autostart -link none -cellular en0 -port 7890 -code 123456; sleep 6; shot cable-waiting
 curl -sS -m 20 --retry 5 --retry-all-errors -o /dev/null -w '케이블로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7890 \
   https://www.apple.com/library/test/success.html || RESULT=1
 sleep 2; shot cable-connected

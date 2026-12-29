@@ -83,7 +83,6 @@ struct ContentView: View {
     private func rank(of action: Glance.Action) -> CordButton.Rank {
         switch action {
         case .turnOff: return .quiet
-        case .useCable, .useWifiOnly: return .text
         case .turnOn, .openSettings, .makeNewCode, .check: return .main
         }
     }
@@ -110,8 +109,6 @@ struct ContentView: View {
         case .check:
             showsSettings = true
             model.check()
-        case .useCable: model.acceptsTethering = true
-        case .useWifiOnly: model.acceptsTethering = false
         }
     }
 
@@ -127,8 +124,6 @@ private struct CordButton: ButtonStyle {
         case main
         /// 끄기처럼 늘 있는 것.
         case quiet
-        /// 다른 길.
-        case text
     }
 
     let rank: Rank
@@ -139,10 +134,9 @@ private struct CordButton: ButtonStyle {
         let ground = Tone.ground(colorScheme), ink = Tone.ink(colorScheme)
         configuration.label
             .font(.callout.weight(.medium))
-            .underline(rank == .text, color: ground.mixed(with: ink, 0.3).color)
             .multilineTextAlignment(.leading)
             .foregroundStyle(rank == .main ? ground.color : ink.color)
-            .padding(.horizontal, rank == .text ? 12 : 22)
+            .padding(.horizontal, 22)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
             .background(background(ground, ink), in: Capsule())
@@ -155,7 +149,6 @@ private struct CordButton: ButtonStyle {
         switch rank {
         case .main: return ink.color
         case .quiet: return ground.mixed(with: ink, 0.08).color
-        case .text: return .clear
         }
     }
 }

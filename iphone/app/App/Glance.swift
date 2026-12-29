@@ -3,7 +3,7 @@ import Foundation
 /// 첫 화면에 보일 것. 상태 한 줄, 할 일 한 줄, 버튼이다.
 struct Glance: Equatable {
     enum Action: Hashable {
-        case turnOn, turnOff, openSettings, makeNewCode, check, useCable, useWifiOnly
+        case turnOn, turnOff, openSettings, makeNewCode, check
 
         var title: String {
             switch self {
@@ -12,8 +12,6 @@ struct Glance: Equatable {
             case .openSettings: return "설정 열기"
             case .makeNewCode: return "코드 새로 만들기"
             case .check: return "셀룰러 검사하기"
-            case .useCable: return "케이블로"
-            case .useWifiOnly: return "Wi-Fi로만"
             }
         }
     }
@@ -29,8 +27,6 @@ struct Glance: Equatable {
 
 /// 서버는 모르고 앱이 아는 것.
 struct Surroundings: Equatable {
-    /// 태블릿이 Wi-Fi로 한 번이라도 연결된 적이 있다.
-    var hasLinked = false
     /// 막 켜서 셀룰러를 아직 다 보지 못했다.
     var isSettling = false
     /// 방금 코드를 새로 만들었고 태블릿은 아직 모른다.
@@ -54,36 +50,21 @@ extension ServerStatus {
             return Glance(cord: .loose, title: "꺼짐", actions: [.turnOn])
         case .opening:
             return Glance(cord: .ready, title: "켜는 중", actions: [.turnOff])
-        case .noLink:
-            return waiting(surroundings)
-        case .noAddress:
-            return Glance(cord: .loose, title: "Wi-Fi 주소 없음", detail: "Wi-Fi 껐다 켜기", actions: [.turnOff])
         case .failed(.EADDRINUSE):
             return Glance(cord: .loose, title: "다른 앱과 포트 겹침", detail: "a-Shell이나 프록시 앱 종료", actions: [.turnOff])
         case .failed:
-            return Glance(cord: .loose, title: "태블릿을 받을 수 없음", detail: "Wi-Fi 껐다 켜기", actions: [.turnOff])
+            return Glance(cord: .loose, title: "태블릿을 받을 수 없음", detail: "껐다 켜기", actions: [.turnOff])
         case .open:
             // 태블릿이 코드를 묻고 있으면 셀룰러에 문제가 있어도 코드부터 보여 준다.
             return codeGlance(surroundings) ?? cellularGlance(surroundings)
-                ?? (tablet == .connected ? Glance(cord: .whole, title: "연결됨", actions: [.turnOff]) : waiting(surroundings))
+                ?? (tablet == .connected ? Glance(cord: .whole, title: "연결됨", actions: [.turnOff]) : waiting)
         }
     }
 
-    private func waiting(_ surroundings: Surroundings) -> Glance {
-        var glance = Glance(cord: .ready, title: "태블릿 기다리는 중", actions: [.turnOff, .useCable])
-        if acceptsTethering {
-            // 이 iPhone은 케이블이 꽂혔는지 모른다. 받을 준비가 되었다고만 한다.
-            glance.detail = linkAddress == nil ? "케이블만 받음" : "케이블도 받음"
-            glance.actions = [.turnOff, .useWifiOnly]
-        } else if !surroundings.hasLinked {
-            // 집 Wi-Fi에 붙어 있어도 태블릿의 Wi-Fi인지는 알 수 없다. 이어 본 적이 없으면 언제나 안내한다.
-            glance.title = "태블릿 QR 스캔"
-            glance.detail = "개인용 핫스팟 끄고 카메라로"
-        } else if listener == .noLink {
-            // 태블릿을 끄면 숨김 Wi-Fi도 사라진다. 매일 있는 일이라 다시 설정하라고 하지 않는다.
-            glance.detail = "태블릿 Wi-Fi 없음"
-        }
-        return glance
+    /// 처음 설정은 태블릿이 이끈다. 이 iPhone은 케이블이 꽂혔는지도, Wi-Fi가 태블릿의 것인지도 모른다.
+    private var waiting: Glance {
+        let detail = isSelfAssigned ? "Wi-Fi 주소 없음, Wi-Fi 껐다 켜기" : linkAddress == nil ? "케이블이나 태블릿 Wi-Fi로" : nil
+        return Glance(cord: .ready, title: "태블릿 기다리는 중", detail: detail, actions: [.turnOff])
     }
 
     private func codeGlance(_ surroundings: Surroundings) -> Glance? {
@@ -123,7 +104,7 @@ extension ServerStatus {
     // MARK: 설정 화면
 
     var linkText: String {
-        linkAddress ?? (acceptsTethering ? "케이블만" : "없음")
+        linkAddress ?? "없음"
     }
 
     var cellularText: String {
@@ -149,14 +130,11 @@ struct Sample {
         status.listener = .open
         status.linkAddress = "192.168.49.23"
         status.cellular = .available
-        surroundings.hasLinked = true
         switch name {
         case "off": status.listener = .stopped
-        case "first":
-            surroundings.hasLinked = false
         case "waiting": break
-        case "gone": status.listener = .noLink
-        case "cable": status.acceptsTethering = true
+        case "nowifi": status.linkAddress = nil
+        case "noaddress": status.isSelfAssigned = true
         case "code": status.tablet = .withoutCode
         case "wrong": status.tablet = .wrongCode
         case "blocked": status.tablet = .tooManyWrongCodes
