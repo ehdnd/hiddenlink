@@ -5,7 +5,7 @@ enum Cord: CaseIterable {
     /// 풀려 있다.
     case loose
     /// 이쪽은 다 되었고 태블릿을 기다린다.
-    case half
+    case ready
     /// 거의 다 되었는데 하나가 남았다.
     case most
     /// 다 이어져 화면 밖으로 나간다.
@@ -15,7 +15,7 @@ enum Cord: CaseIterable {
     var front: CGFloat {
         switch self {
         case .loose: return 0.1
-        case .half: return 0.6
+        case .ready: return 0.35
         case .most: return 0.8
         case .whole: return 1.25
         }
@@ -24,19 +24,11 @@ enum Cord: CaseIterable {
 
 /// 가닥 하나.
 struct CordCurve {
-    /// 겹칠 때 놓이는 자리. 뒤의 것이 위에 온다.
-    enum Layer: Int, Comparable {
-        case under, over, knot
-        static func < (left: Layer, right: Layer) -> Bool { left.rawValue < right.rawValue }
-    }
-
     var points: [CGPoint] = []
-    /// 0보다 크면 다른 가닥의 위로 지나간다.
+    /// 다른 가닥과 겹칠 때의 높이. 0 이상이면 위로 지나간다.
     var heights: [CGFloat] = []
 
-    func layer(_ step: Int) -> Layer {
-        heights[step] > 5 ? .knot : heights[step] >= 0 ? .over : .under
-    }
+    func isOver(_ step: Int) -> Bool { heights[step] >= 0 }
 }
 
 /// 줄의 모양. width는 화면의 폭, middle은 줄이 놓이는 높이다.
@@ -45,12 +37,14 @@ struct CordShape: Equatable {
     /// 겹치는 자리에서 아래 가닥과 떨어진 틈.
     static let gap: CGFloat = 4.5
     /// 가장 벌어진 가닥까지 들어가는 높이.
-    static let height: CGFloat = 78
+    static let height: CGFloat = 84
     /// 묶인 끝이 있는 곳.
     static let start: CGFloat = 34
 
     private static let swing: CGFloat = 12
     private static let wave: CGFloat = 84
+    /// 묶은 자리에서 가닥이 모이는 정도.
+    private static let tied: CGFloat = 0.66
     private static let turn = CGFloat.pi * 2
 
     var width: CGFloat
@@ -58,15 +52,16 @@ struct CordShape: Equatable {
 
     private var natural: CGFloat { max(1, width - 33 - Self.start) }
 
-    /// 매듭의 가운데 선.
-    var knot: (from: CGPoint, to: CGPoint) {
-        (CGPoint(x: Self.start + 10, y: middle), CGPoint(x: Self.start + 15, y: middle))
+    /// 줄 끝을 가로질러 묶은 띠의 가운데 선.
+    var band: (from: CGPoint, to: CGPoint) {
+        let reach = Self.swing * Self.tied + 1
+        return (CGPoint(x: Self.start, y: middle - reach), CGPoint(x: Self.start, y: middle + reach))
     }
 
     /// front까지 땋았을 때 풀린 가닥이 위, 가운데, 아래 차례로 갈라지는 위상. 그런 것 가운데 phase에 가장 가깝다.
     func phase(front: CGFloat, near phase: CGFloat) -> CGFloat {
         guard front <= 1 else { return phase }
-        let off = 1 / 3 + front * natural / Self.wave - phase
+        let off = 1 / 3 - front * natural / Self.wave - phase
         return phase + off - off.rounded()
     }
 
@@ -82,13 +77,11 @@ struct CordShape: Equatable {
                 let at = CGFloat(step) / CGFloat(steps)
                 let along = at > split ? split + (at - split) * Self.mix(ends[strand], 1, shrink) : at
                 let distance = along * length, past = max(0, along - split)
-                let parted = Self.ease(past * length / 34), tied = Self.ease(distance / 24)
-                let angle = Self.turn * (distance / Self.wave - phase + CGFloat(strand) / 3)
+                let parted = Self.ease(past * length / 34), tied = Self.mix(Self.tied, 1, Self.ease(distance / 30))
+                let angle = Self.turn * (CGFloat(strand) / 3 - distance / Self.wave - phase)
                 let y = Self.mix(Self.swing * sin(angle), Self.fan(strand, past * length, past), parted)
                 curve.points.append(CGPoint(x: Self.start + distance, y: middle + y * tied))
-                if distance < 15 {
-                    curve.heights.append(9)
-                } else if parted < 0.4 {
+                if parted < 0.4 {
                     curve.heights.append(sin(2 * angle))
                 } else {
                     curve.heights.append(past * length < 70 ? (strand == 1 ? -1 : 0.5) : -2 - CGFloat(strand) * 0.1)

@@ -155,8 +155,10 @@ final class AppModel: ObservableObject {
         guard isOn else { return }
         if status.tablet == .connected {
             surroundings.hasFreshCode = false
-            surroundings.hasLinked = true
-            defaults.set(true, forKey: Key.hasLinked)
+            if !status.isOnCable && !surroundings.hasLinked {
+                surroundings.hasLinked = true
+                defaults.set(true, forKey: Key.hasLinked)
+            }
         }
         let wasLost = tabletWatch.isLost
         tabletWatch.see(status)

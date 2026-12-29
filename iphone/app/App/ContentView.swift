@@ -71,15 +71,15 @@ struct ContentView: View {
     private func buttonList(_ glance: Glance) -> some View {
         ForEach(glance.actions, id: \.self) { action in
             Button(action.title) { perform(action) }
-                .buttonStyle(CordButton(rank: rank(of: action, in: glance)))
+                .buttonStyle(CordButton(rank: rank(of: action)))
         }
     }
 
-    private func rank(of action: Glance.Action, in glance: Glance) -> CordButton.Rank {
+    private func rank(of action: Glance.Action) -> CordButton.Rank {
         switch action {
         case .turnOff: return .quiet
-        case .useCable: return .text
-        default: return action == glance.actions.first ? .main : .quiet
+        case .useCable, .useWifiOnly: return .text
+        case .turnOn, .openSettings, .makeNewCode, .check: return .main
         }
     }
 
@@ -106,6 +106,7 @@ struct ContentView: View {
             showsSettings = true
             model.check()
         case .useCable: model.acceptsTethering = true
+        case .useWifiOnly: model.acceptsTethering = false
         }
     }
 

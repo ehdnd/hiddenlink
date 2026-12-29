@@ -326,84 +326,105 @@ func testGlance() {
     }
     see("꺼짐", nil, .loose, [.turnOn])
     status.listener = .opening
-    see("켜는 중", nil, .half, [.turnOff])
-    status.listener = .noLink
-    see("태블릿 QR 스캔", "개인용 핫스팟 끄고 카메라로", .loose, [.turnOff, .useCable])
-    // 한 번 이어 본 뒤에는 태블릿을 꺼 두었을 뿐이다.
-    around.hasLinked = true
-    see("태블릿 기다리는 중", nil, .half, [.turnOff, .useCable])
-    expect(status.linkText, "없음")
+    see("켜는 중", nil, .ready, [.turnOff])
     status.listener = .noAddress
     see("Wi-Fi 주소 없음", "Wi-Fi 껐다 켜기", .loose, [.turnOff])
     status.listener = .failed(.EADDRINUSE)
-    see("a-Shell과 겹침", "a-Shell 종료하기", .loose, [.turnOff])
+    see("다른 앱과 포트 겹침", "a-Shell이나 프록시 앱 종료", .loose, [.turnOff])
     for code in [POSIXErrorCode.EPERM, nil] {
         status.listener = .failed(code)
         see("태블릿을 받을 수 없음", "Wi-Fi 껐다 켜기", .loose, [.turnOff])
     }
 
+    // 이어 본 적이 없으면 집 Wi-Fi에 붙어 있어도 QR부터 찍으라고 한다.
+    status.cellular = .available
+    status.listener = .noLink
+    see("태블릿 QR 스캔", "개인용 핫스팟 끄고 카메라로", .ready, [.turnOff, .useCable])
     status.listener = .open
+    status.linkAddress = "192.168.0.5"
+    see("태블릿 QR 스캔", "개인용 핫스팟 끄고 카메라로", .ready, [.turnOff, .useCable])
+    // 한 번 이어 본 뒤에는 태블릿을 꺼 두었을 뿐이다.
+    around.hasLinked = true
+    see("태블릿 기다리는 중", nil, .ready, [.turnOff, .useCable])
+    status.listener = .noLink
+    status.linkAddress = nil
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi 없음", .ready, [.turnOff, .useCable])
+    expect(status.linkText, "없음")
+    // 케이블로 바꾼 것이 보이고 되돌릴 수 있다.
+    status.listener = .open
+    status.acceptsTethering = true
+    see("태블릿 기다리는 중", "케이블만 받음", .ready, [.turnOff, .useWifiOnly])
+    expect(status.linkText, "케이블만")
+    status.linkAddress = "172.20.10.1"
+    see("태블릿 기다리는 중", "케이블도 받음", .ready, [.turnOff, .useWifiOnly])
+    expect(status.linkText, "172.20.10.1")
+
+    status.cellular = .unavailable
     around.isSettling = true
-    see("켜는 중", nil, .half, [.turnOff])
+    see("켜는 중", nil, .ready, [.turnOff])
     around.isSettling = false
-    see("셀룰러 없음", nil, .half, [.check, .turnOff])
+    see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드 확인", .ready, [.turnOff, .check])
     status.hasVpn = true
-    see("셀룰러 없음", "VPN 끄기", .half, [.check, .turnOff])
+    see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드, VPN 확인", .ready, [.turnOff, .check])
     status.cellular = .silent
-    see("셀룰러 응답 없음", nil, .half, [.check, .turnOff])
+    see("셀룰러 응답 없음", "신호 확인", .ready, [.turnOff, .check])
     status.cellular = .denied
-    see("이 앱의 셀룰러 꺼짐", nil, .half, [.openSettings, .turnOff])
+    see("이 앱의 셀룰러 꺼짐", nil, .ready, [.turnOff, .openSettings])
     // 이어진 뒤에 셀룰러가 사라지면 하나만 풀린 것으로 보인다.
     status.tablet = .connected
-    see("이 앱의 셀룰러 꺼짐", nil, .most, [.openSettings, .turnOff])
+    see("이 앱의 셀룰러 꺼짐", nil, .most, [.turnOff, .openSettings])
     // 셀룰러에 문제가 있어도 태블릿이 묻는 코드를 가리지 않는다.
     status.tablet = .withoutCode
     see("", "태블릿에 입력", .most, [.turnOff], code: true)
 
     status.cellular = .available
+    status.tablet = .tooManyWrongCodes
+    see("여러 번 틀림", nil, .ready, [.turnOff, .makeNewCode])
     status.tablet = .wrongCode
     see("", "틀림, 다시 입력", .most, [.turnOff], code: true)
-    status.tablet = .tooManyWrongCodes
-    see("여러 번 틀림", nil, .half, [.makeNewCode, .turnOff])
-    status.tablet = .absent
+    // 코드를 새로 만들면 태블릿은 옛 코드로 다시 와 본다. 사용자가 틀린 것이 아니다.
     around.hasFreshCode = true
-    see("", "태블릿에 입력", .half, [.turnOff], code: true)
+    see("", "태블릿에 입력", .most, [.turnOff], code: true)
+    status.tablet = .absent
+    see("", "태블릿에 입력", .most, [.turnOff], code: true)
     around.hasFreshCode = false
-    see("태블릿 기다리는 중", nil, .half, [.turnOff, .useCable])
-    status.acceptsTethering = true
-    see("태블릿 기다리는 중", nil, .half, [.turnOff])
-    expect(status.linkText, "케이블만")
-    status.linkAddress = "172.20.10.1"
-    expect(status.linkText, "172.20.10.1")
+
     status.tablet = .connected
     status.cellular = .detour
     see("연결됨", nil, .whole, [.turnOff])
     around.worksInBackground = false
-    see("연결됨", "이 화면 켜 두기", .whole, [.turnOff])
+    see("연결됨", "통화가 끝날 때까지 이 화면 켜 두기", .whole, [.turnOff])
+    status.cellular = .silent
+    see("셀룰러 응답 없음", "신호 확인\n통화가 끝날 때까지 이 화면 켜 두기", .most, [.turnOff, .check])
     status.upPerSecond = 1200
     status.downPerSecond = 3_400_000
     expect(status.downText, "3.4MB/초")
     expect(status.upText, "1.2KB/초")
 
-    for name in ["off", "first", "waiting", "cable", "code", "wrong", "blocked", "denied", "vpn", "connected", "call"] {
-        expect(Sample(name) != nil, true, name)
+    // ci/iphone/simulator.sh가 이 이름으로 화면을 찍는다.
+    let samples = ["off": "꺼짐", "first": "태블릿 QR 스캔", "waiting": "태블릿 기다리는 중", "gone": "태블릿 기다리는 중",
+                   "cable": "태블릿 기다리는 중", "code": "", "wrong": "", "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐",
+                   "vpn": "셀룰러 없음", "silent": "셀룰러 응답 없음", "connected": "연결됨", "call": "연결됨"]
+    for (name, title) in samples {
+        expect(Sample(name).map { $0.status.glance(in: $0.surroundings).title }, title, name)
     }
     expect(Sample("없는 이름") == nil, true)
 }
 
 func testCord() {
+    let middle = CordShape.height / 2
     for width: CGFloat in [320, 393, 440, 852] {
-        let shape = CordShape(width: width, middle: 39)
+        let shape = CordShape(width: width, middle: middle)
         var phase: CGFloat = 0.35
         for cord in Cord.allCases {
             phase = shape.phase(front: cord.front, near: phase)
             let curves = shape.curves(front: cord.front, phase: phase)
             expect(curves.count, 3)
             for curve in curves {
-                expect([curve.points[0].x, curve.points[0].y], [CordShape.start, 39], "세 가닥은 한곳에서 시작한다")
+                expect(curve.points[0].x == CordShape.start && abs(curve.points[0].y - middle) <= middle - shape.band.from.y, true, "세 가닥은 묶은 띠 안에서 시작한다")
                 let far = curve.points.map(\.x).max() ?? 0
                 expect(cord == .whole ? far > width + CordShape.thickness : far < width - 20, true, "\(width) \(cord) \(far)")
-                let reach = curve.points.map { abs($0.y - 39) }.max() ?? 0
+                let reach = curve.points.map { abs($0.y - middle) }.max() ?? 0
                 expect(reach + CordShape.thickness / 2 <= CordShape.height / 2, true, "\(width) \(cord) \(reach)")
             }
             guard cord != .whole else { continue }
@@ -412,7 +433,7 @@ func testCord() {
         }
     }
 
-    let shape = CordShape(width: 393, middle: 39), motion = CordMotion(.loose), start = Date()
+    let shape = CordShape(width: 393, middle: middle), motion = CordMotion(.loose), start = Date()
     func largestStep(from: TimeInterval, to: TimeInterval) -> CGFloat {
         var largest: CGFloat = 0, old = motion.curves(in: shape, at: start + from)
         for step in 1...Int((to - from) * 120) {
@@ -424,7 +445,7 @@ func testCord() {
         }
         return largest
     }
-    motion.move(to: .half, in: shape, at: start)
+    motion.move(to: .most, in: shape, at: start)
     // 땋이는 도중에 마음을 바꿔도 튀지 않는다.
     expect(largestStep(from: 0, to: 0.25) < 12, true, "\(largestStep(from: 0, to: 0.25))")
     func places(_ time: Date) -> [CGFloat] { motion.curves(in: shape, at: time).flatMap { $0.points.flatMap { [$0.x, $0.y] } } }

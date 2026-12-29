@@ -95,6 +95,7 @@ final class SocksServer: @unchecked Sendable {
         queue.async { [self] in
             codeGuard = CodeGuard(code: code)
             endSessions()
+            publish(.now)
         }
     }
 

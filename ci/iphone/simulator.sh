@@ -18,10 +18,13 @@ xcrun simctl launch "$DEVICE" $PHONE; sleep 4; shot off
 snap() { # snap <이름> <실행 인자>...
   local name=$1; shift
   xcrun simctl terminate "$DEVICE" $PHONE 2>/dev/null
-  xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 >/dev/null; sleep 2
+  local pid; pid=$(xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 | awk '{print $2}'); sleep 2
   xcrun simctl io "$DEVICE" screenshot "$SHOTS/$name.png" >/dev/null 2>&1
+  # 시뮬레이터의 앱은 Mac의 프로세스다. 화면을 그리다 죽으면 홈 화면이 찍힌다.
+  [ -s "$SHOTS/$name.png" ] && [ -n "$pid" ] && kill -0 "$pid" || { echo "$name 화면을 찍지 못함"; SNAPS=1; }
 }
-for state in off first waiting cable code wrong blocked denied vpn connected call; do snap "show-$state" -show $state; done
+SNAPS=0
+for state in off first waiting gone cable code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
 snap show-settings -show connected -settings
 for state in waiting code connected; do snap "land-$state" -show $state -landscape; done
 xcrun simctl ui "$DEVICE" appearance dark
@@ -46,4 +49,5 @@ xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240
+[ $SNAPS = 0 ] || RESULT=1
 exit $RESULT

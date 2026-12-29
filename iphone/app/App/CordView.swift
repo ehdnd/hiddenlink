@@ -7,6 +7,8 @@ struct CordView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var motion: CordMotion
     @State private var isMoving = false
+    /// motion은 참조라서 속이 바뀌어도 다시 그리지 않는다. 바뀔 때마다 이것을 올려 알린다.
+    @State private var changes = 0
 
     init(cord: Cord) {
         self.cord = cord
@@ -18,13 +20,15 @@ struct CordView: View {
             let shape = CordShape(width: geometry.size.width, middle: geometry.size.height / 2)
             // 바뀔 때만 움직인다. 화면을 켜 두고 쓰는 동안 배터리를 쓰지 않는다.
             TimelineView(.animation(paused: !isMoving)) { timeline in
-                Canvas { context, _ in
+                Canvas { [changes] context, _ in
+                    _ = changes
                     draw(motion.curves(in: shape, at: isMoving ? timeline.date : .distantFuture), shape, in: &context)
                 }
             }
             .onChange(of: cord) { next in
                 motion.move(to: next, in: shape, at: reducesMotion ? .distantPast : Date())
                 isMoving = !reducesMotion
+                changes += 1
             }
         }
         .frame(height: CordShape.height)
@@ -43,7 +47,7 @@ struct CordView: View {
         for curve in curves {
             var first = 0
             let last = curve.points.count - 1
-            for step in 1...last where step == last || curve.layer(step) != curve.layer(step - 1) {
+            for step in 1...last where step == last || curve.isOver(step) != curve.isOver(step - 1) {
                 let height = curve.heights[first..<step].reduce(0, +) / CGFloat(step - first)
                 pieces.append((curve, first...step, height))
                 first = step
@@ -52,7 +56,7 @@ struct CordView: View {
         for piece in pieces.sorted(by: { $0.height < $1.height }) {
             let points = piece.curve.points, last = points.count - 1
             func line(_ range: ClosedRange<Int>) -> Path { Path { $0.addLines(Array(points[range])) } }
-            if piece.curve.layer(piece.range.lowerBound) == .over {
+            if piece.height > 0 {
                 context.stroke(line(piece.range), with: ground,
                                style: StrokeStyle(lineWidth: CordShape.thickness + CordShape.gap, lineJoin: .round))
             }
@@ -64,8 +68,9 @@ struct CordView: View {
                                                     width: CordShape.thickness, height: CordShape.thickness)), with: ink)
             }
         }
-        context.stroke(Path { $0.move(to: shape.knot.from); $0.addLine(to: shape.knot.to) }, with: ink,
-                       style: StrokeStyle(lineWidth: CordShape.thickness + 8, lineCap: .round))
+        let band = Path { $0.move(to: shape.band.from); $0.addLine(to: shape.band.to) }
+        context.stroke(band, with: ground, style: StrokeStyle(lineWidth: CordShape.thickness + CordShape.gap * 2, lineCap: .round))
+        context.stroke(band, with: ink, style: StrokeStyle(lineWidth: CordShape.thickness, lineCap: .round))
     }
 }
 

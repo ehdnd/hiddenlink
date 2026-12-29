@@ -36,7 +36,13 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("USB와 블루투스로도 받기", isOn: $model.acceptsTethering)
+            } footer: {
+                Text("케이블이나 블루투스로 연결할 때")
+            }
+            Section {
                 Toggle("화면 켜두기", isOn: $model.keepsScreenOn)
+            } footer: {
+                Text("화면을 끄면 연결이 끊길 때. 앱을 위로 밀어 종료하면 늘 끊김")
             }
             if model.isOn {
                 Section {
@@ -57,6 +63,8 @@ struct SettingsView: View {
                     Button("결과 복사하기") { UIPasteboard.general.string = report }
                         .id(Self.end)
                 }
+            } footer: {
+                Text("Wi-Fi 끄고 한 번, 태블릿 Wi-Fi에 연결하고 한 번")
             }
         }
         // 첫 화면에서 검사를 눌러 들어오면 결과가 화면 아래에 생긴다.
