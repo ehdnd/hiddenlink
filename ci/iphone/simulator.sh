@@ -14,14 +14,16 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
 xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b >/dev/null
 xcrun simctl install "$DEVICE" "$APP" || exit 1
 xcrun simctl launch "$DEVICE" $PHONE; sleep 4; shot off
-# 상태마다 첫 화면을 찍는다. 이 사진은 로그에 남기지 않는다.
+# 상태마다 첫 화면을 찍는다. 로그에는 작게 줄여 남긴다.
 snap() { # snap <이름> <실행 인자>...
   local name=$1; shift
   xcrun simctl terminate "$DEVICE" $PHONE 2>/dev/null
   local pid; pid=$(xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 | awk '{print $2}'); sleep 2
   xcrun simctl io "$DEVICE" screenshot "$SHOTS/$name.png" >/dev/null 2>&1
   # 시뮬레이터의 앱은 Mac의 프로세스다. 화면을 그리다 죽으면 홈 화면이 찍힌다.
-  [ -s "$SHOTS/$name.png" ] && [ -n "$pid" ] && kill -0 "$pid" || { echo "$name 화면을 찍지 못함"; SNAPS=1; }
+  [ -s "$SHOTS/$name.png" ] && [ -n "$pid" ] && kill -0 "$pid" || { echo "$name 화면을 찍지 못함"; SNAPS=1; return; }
+  local small; small=$(mktemp); sips -Z 700 -s format jpeg -s formatOptions 60 "$SHOTS/$name.png" --out "$small" >/dev/null
+  echo "@@SHOT $name.jpg"; base64 -b 1000 -i "$small"; echo '@@END'
 }
 SNAPS=0
 for state in off first waiting gone cable code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
