@@ -31,7 +31,7 @@ struct CordCurve {
     func isOver(_ step: Int) -> Bool { heights[step] >= 0 }
 }
 
-/// 줄의 모양. width는 화면의 폭, middle은 줄이 놓이는 높이다.
+/// 줄의 모양. width는 화면 끝까지의 폭, middle은 줄이 놓이는 높이, beyond는 풀린 끝이 들어가지 않는 오른쪽 폭이다.
 struct CordShape: Equatable {
     static let thickness: CGFloat = 9.5
     /// 겹치는 자리에서 아래 가닥과 떨어진 틈.
@@ -49,8 +49,9 @@ struct CordShape: Equatable {
 
     var width: CGFloat
     var middle: CGFloat
+    var beyond: CGFloat = 0
 
-    private var natural: CGFloat { max(1, width - 33 - Self.start) }
+    private var natural: CGFloat { max(1, width - beyond - 33 - Self.start) }
 
     /// 줄 끝을 가로질러 묶은 띠의 가운데 선.
     var band: (from: CGPoint, to: CGPoint) {

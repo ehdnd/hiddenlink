@@ -2,6 +2,8 @@ import SwiftUI
 
 struct CordView: View {
     let cord: Cord
+    /// 오른쪽 안전 영역의 폭. 이어진 줄만 이곳을 지나간다.
+    let beyond: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -10,14 +12,15 @@ struct CordView: View {
     /// motion은 참조라서 속이 바뀌어도 다시 그리지 않는다. 바뀔 때마다 이것을 올려 알린다.
     @State private var changes = 0
 
-    init(cord: Cord) {
+    init(cord: Cord, beyond: CGFloat) {
         self.cord = cord
+        self.beyond = beyond
         _motion = State(initialValue: CordMotion(cord))
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let shape = CordShape(width: geometry.size.width, middle: geometry.size.height / 2)
+            let shape = CordShape(width: geometry.size.width, middle: geometry.size.height / 2, beyond: beyond)
             // 바뀔 때만 움직인다. 화면을 켜 두고 쓰는 동안 배터리를 쓰지 않는다.
             TimelineView(.animation(paused: !isMoving)) { timeline in
                 Canvas { [changes] context, _ in

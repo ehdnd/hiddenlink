@@ -413,8 +413,8 @@ func testGlance() {
 
 func testCord() {
     let middle = CordShape.height / 2
-    for width: CGFloat in [320, 393, 440, 852] {
-        let shape = CordShape(width: width, middle: middle)
+    for (width, beyond) in [(320, 0), (393, 0), (440, 0), (793, 59)] as [(CGFloat, CGFloat)] {
+        let shape = CordShape(width: width, middle: middle, beyond: beyond)
         var phase: CGFloat = 0.35
         for cord in Cord.allCases {
             phase = shape.phase(front: cord.front, near: phase)
@@ -423,7 +423,7 @@ func testCord() {
             for curve in curves {
                 expect(curve.points[0].x == CordShape.start && abs(curve.points[0].y - middle) <= middle - shape.band.from.y, true, "세 가닥은 묶은 띠 안에서 시작한다")
                 let far = curve.points.map(\.x).max() ?? 0
-                expect(cord == .whole ? far > width + CordShape.thickness : far < width - 20, true, "\(width) \(cord) \(far)")
+                expect(cord == .whole ? far > width + CordShape.thickness : far < width - beyond - 20, true, "\(width) \(cord) \(far)")
                 let reach = curve.points.map { abs($0.y - middle) }.max() ?? 0
                 expect(reach + CordShape.thickness / 2 <= CordShape.height / 2, true, "\(width) \(cord) \(reach)")
             }

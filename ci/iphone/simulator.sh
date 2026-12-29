@@ -18,12 +18,16 @@ xcrun simctl launch "$DEVICE" $PHONE; sleep 4; shot off
 snap() { # snap <이름> <실행 인자>...
   local name=$1; shift
   xcrun simctl terminate "$DEVICE" $PHONE 2>/dev/null
-  local pid; pid=$(xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 | awk '{print $2}'); sleep 2
-  xcrun simctl io "$DEVICE" screenshot "$SHOTS/$name.png" >/dev/null 2>&1
-  # 시뮬레이터의 앱은 Mac의 프로세스다. 화면을 그리다 죽으면 홈 화면이 찍힌다.
-  [ -s "$SHOTS/$name.png" ] && [ -n "$pid" ] && kill -0 "$pid" || { echo "$name 화면을 찍지 못함"; SNAPS=1; return; }
-  local small; small=$(mktemp); sips -Z 700 -s format jpeg -s formatOptions 60 "$SHOTS/$name.png" --out "$small" >/dev/null
-  echo "@@SHOT $name.jpg"; base64 -b 1000 -i "$small"; echo '@@END'
+  local pid small; small=$(mktemp); pid=$(xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 | awk '{print $2}')
+  # 시뮬레이터의 앱은 Mac의 프로세스다. 죽었는지 보고, 아직 켜지는 중인 빈 화면(5KB쯤)이면 다시 찍는다.
+  for _ in 1 2 3 4 5 6; do
+    sleep 2; [ -n "$pid" ] && kill -0 "$pid" || break
+    xcrun simctl io "$DEVICE" screenshot "$SHOTS/$name.png" >/dev/null 2>&1
+    sips -Z 700 -s format jpeg -s formatOptions 60 "$SHOTS/$name.png" --out "$small" >/dev/null
+    [ "$(stat -f %z "$small")" -gt 7500 ] || continue
+    echo "@@SHOT $name.jpg"; base64 -b 1000 -i "$small"; echo '@@END'; return
+  done
+  echo "$name 화면을 찍지 못함"; SNAPS=1
 }
 SNAPS=0
 for state in off first waiting gone cable code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done

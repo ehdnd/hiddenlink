@@ -15,19 +15,24 @@ struct ContentView: View {
     var body: some View {
         let glance = model.glance
         GeometryReader { geometry in
+            // 가로로 눕혀도 줄은 안전 영역을 지나 화면 끝까지 간다. 글과 버튼은 안에 둔다.
+            let sides = EdgeInsets(top: 0, leading: geometry.safeAreaInsets.leading + Self.margin,
+                                   bottom: 0, trailing: geometry.safeAreaInsets.trailing + Self.margin)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     text(glance)
-                        .padding(.horizontal, Self.margin)
+                        .padding(sides)
                         .padding(.top, 48)
                         .frame(maxWidth: .infinity, minHeight: geometry.size.height * 0.37, alignment: .bottomLeading)
-                    CordView(cord: glance.cord)
+                    CordView(cord: glance.cord, beyond: geometry.safeAreaInsets.trailing)
+                        .padding(.leading, geometry.safeAreaInsets.leading)
                     buttons(glance)
-                        .padding(.horizontal, Self.margin)
+                        .padding(sides)
                         .padding(.bottom, 24)
                 }
                 .animation(.easeOut(duration: 0.2), value: glance)
             }
+            .ignoresSafeArea(edges: .horizontal)
         }
         .foregroundStyle(ink)
         .overlay(alignment: .topTrailing) { settingsButton }
