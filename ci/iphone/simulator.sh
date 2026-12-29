@@ -14,6 +14,22 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
 xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b >/dev/null
 xcrun simctl install "$DEVICE" "$APP" || exit 1
 xcrun simctl launch "$DEVICE" $PHONE; sleep 4; shot off
+# 상태마다 첫 화면을 찍는다. 이 사진은 로그에 남기지 않는다.
+snap() { # snap <이름> <실행 인자>...
+  local name=$1; shift
+  xcrun simctl terminate "$DEVICE" $PHONE 2>/dev/null
+  xcrun simctl launch "$DEVICE" $PHONE "$@" -code 418205 >/dev/null; sleep 2
+  xcrun simctl io "$DEVICE" screenshot "$SHOTS/$name.png" >/dev/null 2>&1
+}
+for state in off first waiting cable code wrong blocked denied vpn connected call; do snap "show-$state" -show $state; done
+snap show-settings -show connected -settings
+for state in waiting code connected; do snap "land-$state" -show $state -landscape; done
+xcrun simctl ui "$DEVICE" appearance dark
+for state in off code connected; do snap "dark-$state" -show $state; done
+xcrun simctl ui "$DEVICE" appearance light
+xcrun simctl ui "$DEVICE" content_size accessibility-extra-extra-extra-large
+for state in off first code blocked connected; do snap "large-$state" -show $state; done
+xcrun simctl ui "$DEVICE" content_size large
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -egress any -port 7890 -code 123456 || exit 1
 for _ in $(seq 20); do nc -z 127.0.0.1 7890 && break; sleep 1; done

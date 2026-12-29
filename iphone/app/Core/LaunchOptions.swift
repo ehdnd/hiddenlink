@@ -1,6 +1,6 @@
 import Foundation
 
-/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -cellular 인터페이스, -link 인터페이스, -port N, -code NNNNNN
+/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -cellular 인터페이스, -link 인터페이스, -port N, -code NNNNNN, -show 상태, -settings, -landscape
 struct LaunchOptions: Equatable {
     var autostart = false
     /// 셀룰러 검사를 바로 한다.
@@ -12,6 +12,12 @@ struct LaunchOptions: Equatable {
     var cellularAlias: String?
     /// 이것만 탭과 이어진 것으로 여길 인터페이스.
     var linkAlias: String?
+    /// 서버를 켜지 않고 이 상태의 화면만 보여 준다. 이름은 Sample에 있다.
+    var sample: String?
+    /// 설정 화면부터 연다.
+    var settings = false
+    /// 가로로 돌려 놓는다.
+    var landscape = false
     var port: UInt16?
     var code: String?
     /// 모르는 인자와 값이 잘못된 인자.
@@ -34,6 +40,13 @@ struct LaunchOptions: Equatable {
             case "link":
                 linkAlias = rest.popFirst()
                 isValid = linkAlias != nil
+            case "show":
+                sample = rest.popFirst()
+                isValid = sample != nil
+            case "settings":
+                settings = true
+            case "landscape":
+                landscape = true
             case "egress":
                 let value = rest.popFirst()
                 anyEgress = value == "any"
