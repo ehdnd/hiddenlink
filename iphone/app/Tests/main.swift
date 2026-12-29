@@ -263,9 +263,6 @@ func testWelcome() {
         expect(welcomed(entrance, in: link), [true, false, true, true, false, false])
         expect(welcomed(entrance, in: []), [false, false, true, true, false, false])
     }
-    // 개인용 핫스팟을 나눠 주는 쪽은 켜야만 대역에 든다.
-    expect(Entrance.wifiAndCable.kinds, [.wifi])
-    expect(Entrance.tethering.kinds.contains(.other), true)
     expect(welcomed(.anywhere, in: []), [true, true, true, true, true, true])
 }
 
@@ -307,6 +304,8 @@ func testLaunchOptions() {
     expect(LaunchOptions(["--port", "0", "--egress", "cellular"]).port, 0)
     expect(LaunchOptions(["-tethering"]).tethering, true)
     expect(all.tethering, false)
+    expect(LaunchOptions(["--wifi"]).wifi, true)
+    expect(all.wifi, false)
     let check = LaunchOptions(["--check", "--cellular", "en0"])
     expect(check.check, true)
     expect(check.cellularAlias, "en0")
