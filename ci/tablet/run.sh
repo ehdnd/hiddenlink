@@ -13,12 +13,17 @@ FAILED=0; N=0
 step() { echo "--- $*"; }
 look() { # 주소에 무슨 일이 있었는가
   echo '[주소]'; adb shell ip -4 -o addr | cut -c1-140; echo '[바뀐 것]'; tail -n 40 "$SHOTS/monitor.txt" | cut -c1-200
-  echo '[앱이 본 것]'; adb logcat -d -v time -s HLpoll:I | tail -30 | cut -c1-900
+  echo '[앱이 본 것]'; adb logcat -d -v time -s HLpoll:I HLgap:I HLap:I | tail -30 | cut -c1-900
   echo '[스레드]'; adb shell su 0 kill -3 "$(adb shell pidof $PKG)"; sleep 3
   adb shell 'su 0 sh -c "cat /data/anr/$(su 0 ls -t /data/anr | head -1)"' | grep -A28 -E '^"(link|main)' | cut -c1-200 | head -90
   echo '[네트워크]'; adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | cut -c1-420 | head -8
   echo '[핫스팟]'; hotspots | cut -c1-200 | head -60
   echo '[시스템의 기록]'; adb logcat -d -v time | grep -E 'Tethering|IpServer|SoftApManager|ActiveModeWarden|DhcpServer|dhcpserver|netd|RoutingCoordinator|PrivateAddress|HiddenLink|InterfaceController|IpClient|DhcpClient' | tail -160 | cut -c1-260
+}
+told() { # 앱이 본 것: 찾은 것들, 살피지 못한 시간, 시스템이 알린 것
+  echo '[앱이 본 것]'; adb logcat -d -v time -s HLpoll:I | sed -E 's/.*HLpoll *(\([^)]*\))?: //; s/ empty=[0-9]+//' | sort | uniq -c | sort -rn | head -30 | cut -c1-700
+  echo '[살피지 못한 시간]'; adb logcat -d -v time -s HLgap:I | tail -40; echo '[시스템이 알린 것]'; adb logcat -d -v time -s HLap:I | cut -c1-400 | tail -60
+  echo '[셀룰러 인터페이스]'; grep ' eth0' "$SHOTS/monitor.txt" | cut -c1-160 | tail -30
 }
 shot() { # 화면을 파일로 남기고 로그에도 찍는다
   N=$((N + 1)); local file; file="$(printf %02d $N)-$1.png"
@@ -26,7 +31,7 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
 }
 check() {
   if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
-    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; [ "$1" != '연결되지 않았다고 알림' ] || look; fi
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; adb shell ip -4 -o addr | cut -c1-120; [ "$1" != '연결되지 않았다고 알림' ] || look; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -123,6 +128,7 @@ LEFT_ON='^태블릿의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
 ap_ready() { [ "$(ap_broadcast)" ]; }
+add_interface() { adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'; }
 sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
 send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
   wait_for 20 ap_ready || { echo '탭이 만든 Wi-Fi에 주소가 없음'; return 1; }
@@ -231,6 +237,7 @@ TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴'
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
+[ "$LEFT_UP" != data ] || { adb shell su 0 ip link set eth0 up; sleep 1; adb shell ip -4 -o addr show up | cut -c1-120; }
 check '웹 요청' fetch 1.1.1.1 / 301
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 check '화면을 떠났다가 와도 연결되어 있음' eval 'leave_and_return; see "^연결되었습니다$" 10'
@@ -321,7 +328,7 @@ adb uninstall $OTHER_VPN >/dev/null; adb shell svc wifi enable; check '탭이 �
 
 if [ "$ROOT" ]; then
   step '다른 핫스팟을 쓰고, 탭이 일반 Wi-Fi에도 붙어 있을 때'
-  adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up' # 핫스팟 자리
+  add_interface # 핫스팟 자리
   tap '^설정$' 10; check '아까 아래까지 본 설정이 맨 위에서 열림' wait_for 10 see '^다른 핫스팟 사용$' 0
   check '다른 핫스팟을 고름' tap '^다른 핫스팟 사용$' 8; tap '^저장$' 15; sleep 1
   tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
@@ -360,57 +367,16 @@ if [ "$ROOT" ]; then
   netstats; WIFI_USED=$(used 1); check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
+  case "$LEFT_UP" in
+    data) ;; end) adb shell su 0 ip link set eth0 up; sleep 3 ;; none) ;; *) add_interface; sleep 3 ;;
+  esac; adb shell ip -4 -o addr show up | cut -c1-120
   adb shell su 0 ip -4 addr flush dev "$(ap_name)"
   # 앱이 5초 만에 다시 켜므로 화면을 읽는 사이에 지나가 버릴 수 있다. 알림에도 같은 말이 나온다
   check '연결되지 않았다고 알림' wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
-  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
-
-told() { # 이번 차례에 앱이 본 것: 살핀 횟수, 가장 길게 쉰 시간, 찾은 것들
-  adb logcat -d -v epoch -s HLpoll:I | grep -a 'HLpoll' | awk -v from="$1" '$1 >= from' >"$SHOTS/polls.txt"
-  awk '{ if (last && $1 - last > gap) gap = $1 - last; last = $1; n++ } END { printf "살핀 횟수 %d, 가장 긴 사이 %.1f초\n", n, gap }' "$SHOTS/polls.txt"
-  sed -E 's/.*HLpoll *(\([^)]*\))?: //; s/ empty=[0-9]+//' "$SHOTS/polls.txt" | sort | uniq -c | sort -rn | head -12 | cut -c1-700
-}
-again() {
-  step '다른 핫스팟이 일반 Wi-Fi가 쓰던 인터페이스에 켜졌을 때'
-  adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'
-  tap '^설정$' 10; wait_for 10 see '^다른 핫스팟 사용$' 0; tap '^다른 핫스팟 사용$' 8; tap '^저장$' 15; sleep 1; link_phone
-  tap '^연결 시작$' 10; see '^연결되었습니다$' 40 || echo '처음에 연결 안 됨'; adb shell svc wifi disable; wait_for 10 not on_wifi; sleep 1
-  adb shell su 0 ip link del hs0; adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
-  adb shell su 0 cmd wifi start-softap other wpa2 12345678 >/dev/null; check '핫스팟이 켜짐' wait_for 20 hotspot
-  wait_for 10 ap_ready || adb shell su 0 ip addr add 192.168.77.1/24 brd + dev "$(ap_name)"
-  check '핫스팟을 알아봄' see '^연결되었습니다$' 10
-  netstats; WIFI_USED=$(used 1); check '핫스팟으로 실제로 내보냄' send_over_ap
-  check 'Wi-Fi 사용량은 그대로임' not_recorded
-  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; adb shell su 0 cmd wifi stop-softap >/dev/null
-  tap '^설정$' 10; check '이 앱이 만들기로 되돌림' tap '^이 앱이 만들기$' 8; tap '^저장$' 15; sleep 1
-  check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
-
-  # 숨김 Wi-Fi가 죽어서 시스템이 Wi-Fi를 스스로 되살린 뒤에는, 연결을 끊어도 일반 Wi-Fi가 돌아오지 않는다(13~15). 그래서 맨 끝에 한다.
-  step '숨김 Wi-Fi가 갑자기 죽고, 다시 켜기 전에 일반 Wi-Fi가 돌아왔을 때'
-  tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
-  adb shell "su 0 kill -STOP \$(pidof $PKG); su 0 kill -9 \$(pidof hostapd)" # 앱을 잠깐 세워 둔다
-  check '일반 Wi-Fi가 돌아옴' wait_for 40 on_wifi
-  adb shell "su 0 kill -CONT \$(pidof $PKG)"; check '숨김 Wi-Fi가 다시 켜짐' wait_for 20 hotspot
-  check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
-  netstats; WIFI_USED=$(used 1); check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
-  check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
-  step '숨김 Wi-Fi의 주소가 사라졌을 때'
-  adb shell su 0 ip -4 addr flush dev "$(ap_name)"
-  # 앱이 5초 만에 다시 켜므로 화면을 읽는 사이에 지나가 버릴 수 있다. 알림에도 같은 말이 나온다
-  check '연결되지 않았다고 알림' wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'
-  check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
-  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
-}
-BEGIN=$(adb shell date +%s | tr -d '\r'); told 0
-N=0; MISSED=0; END=$((SECONDS + 1260))
-while [ $SECONDS -lt $END ]; do
-  N=$((N + 1)); FAILED=0; echo "=== 되풀이 $N ($SECONDS)"; BEGIN=$(adb shell date +%s | tr -d '\r'); adb logcat -c
-  again; told "$BEGIN"; [ $FAILED = 0 ] || MISSED=$((MISSED + 1))
-  wait_for 15 on_wifi || { adb shell svc wifi disable; sleep 2; adb shell svc wifi enable; wait_for 40 on_wifi || echo '일반 Wi-Fi가 돌아오지 않음'; }
-done
-echo "되풀이 $N, 실패가 있던 차례 $MISSED"; exit 0
+  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; adb shell su 0 ip link del hs0; told
 fi
+exit $FAILED
 
 if [ "$SDK" -ge 36 ]; then
   step '탭을 다시 켬'

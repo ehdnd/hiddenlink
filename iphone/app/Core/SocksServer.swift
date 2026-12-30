@@ -102,7 +102,7 @@ final class SocksServer: @unchecked Sendable {
         }
     }
 
-    /// 이제 받지 않는 길로 이어진 탭은 바로 끊는다. 다른 탭은 그대로 둔다.
+    /// 이제 받지 않는 길로 이어진 탭은 바로 끊는다. 마침 주소가 사라져 있던 탭도 끊기지만, 나머지는 그대로 둔다.
     func changeEntrance(to entrance: Entrance) {
         queue.async { [self] in
             guard configuration.entrance != entrance else { return }
@@ -135,9 +135,9 @@ final class SocksServer: @unchecked Sendable {
         status.cellular = cellular
         status.hasVpn = hasVpn
         // 탭이 들어와 있는 주소. 케이블이면 nil이다.
-        var arrivals = sessions.values.filter(\.isRelaying).map(\.address).filter {
-            linkWatch.hasTablet(at: $0, lastActivity: traffic.lastActivity, now: now)
-        }
+        var arrivals = sessions.values.filter {
+            $0.isRelaying && linkWatch.hasTablet(at: $0.address, lastHeard: $0.lastHeard, lastActivity: $0.lastActivity, now: now)
+        }.map(\.address)
         status.connections = arrivals.count
         if let lastLogin, isRecent(lastLogin.time), linkWatch.isHere(lastLogin.address) { arrivals.append(lastLogin.address) }
         if !arrivals.isEmpty {
