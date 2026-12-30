@@ -49,6 +49,17 @@ take_vpn_slot() { # 다른 VPN 앱이 자리만 가져가고 VPN은 켜지 않�
   local before; before=$(slots_taken); adb shell am start -n $OTHER_VPN/.Screen | grep Error
   wait_for 10 eval '[ "$(slots_taken)" -gt "$before" ]'
 }
+take_empty_vpn() { # 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN을 빼앗는다. 빼앗았으면 그 인터페이스가 앱이 닫을 때까지 꺼진 채로 남는다
+  adb shell "up() { ip -4 -o addr show up | grep ' 192\.0\.2\.1' >/dev/null; }
+    for _ in \$(seq 1000); do up && break; sleep 0.01; done; am start -n $OTHER_VPN/.Screen >/dev/null
+    for _ in \$(seq 1000); do up || break; sleep 0.01; done; ip -4 -o addr | grep ' 192\.0\.2\.1' >/dev/null"
+}
+start_and_lose_empty_vpn() { # 빼앗기 전에 숨김 Wi-Fi가 켜져 앱이 스스로 닫았으면 끊고 다시 한다
+  for _ in 1 2 3 4 5; do
+    take_empty_vpn & start_without_phone; wait $! && return
+    echo '빈 VPN이 먼저 닫혀 다시 시작'; tap '^연결 끊기$' 10; see '^꺼져 있습니다$' 15
+  done; return 1
+}
 start_without_phone() { adb reverse --remove tcp:7890; tap '^연결 시작$' 10; } # 아이폰이 아직 오지 않은 것
 waiting() { see '^아이폰을 기다리는 중입니다$' "$1"; }
 save_wifi_mode() { # 저장된 연결 방식을 바꿔 적는다. 파일을 새로 만들면 앱이 읽을 수 없으므로 내용만 바꾼다
@@ -248,12 +259,13 @@ adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 
 step '다른 VPN 앱과 번갈아 쓰기'
 adb install "$OTHER_VPN_APK" >/dev/null; adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell svc wifi disable
 GAVE_WAY='^다른 VPN이 켜져 연결을 멈췄습니다$'
-start_without_phone; check '시작하자마자 다른 앱이 VPN 자리를 가져감' take_vpn_slot; check '아이폰을 기다림' waiting 40
-check '기다리는 동안 또 가져감' take_vpn_slot; link_phone; check '자리를 되찾아 연결됨' see '^연결되었습니다$' 40
+take_vpn_slot # 미리 한 번 열어 두면 다음부터 빨리 뜬다
+check '숨김 Wi-Fi를 켜는 동안 다른 앱이 VPN 자리를 가져감' start_and_lose_empty_vpn; check '아이폰을 기다림' waiting 40
+link_phone; check '자리를 되찾아 연결됨' see '^연결되었습니다$' 40
 check '연결된 동안 다른 VPN이 켜짐' turn_on_other_vpn
 check '까닭을 알리며 끝남' see '^VPN이 꺼져 연결을 끊었습니다$' 10; check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
 start_without_phone; check '다시 시작하면 아이폰을 기다림' waiting 40; check '다른 VPN은 꺼짐' not other_vpn
-sleep 8; check '계속 기다림' waiting 0
+check '기다리는 동안 다른 앱이 VPN 자리를 가져감' take_vpn_slot; sleep 8; check '계속 기다림' waiting 0
 check '기다리는 동안 다른 VPN이 켜짐' turn_on_other_vpn
 check '빼앗지 않고 물러남' see "$GAVE_WAY" 20; check '다른 VPN은 켜져 있음' other_vpn; shot gave-way
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot

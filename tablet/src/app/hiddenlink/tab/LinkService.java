@@ -90,7 +90,8 @@ public final class LinkService extends VpnService {
 
     /**
      * 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다.
-     * 아직 아이폰을 찾기 전이면 잃은 것은 자리뿐이다. 그때 어떻게 할지는 세션이 정한다.
+     * 아직 아이폰을 찾기 전이면 잃은 것은 자리뿐이다. 빈 VPN도 빼앗겼으면 사용량이 조금 남을 수 있지만 연결에는 지장이
+     * 없다. 자리를 되찾을지는 세션이 정한다.
      */
     @Override
     public void onRevoke() {
