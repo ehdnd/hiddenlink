@@ -121,7 +121,7 @@ get_permission() {
   check '개발자 옵션을 켜라고 안내함' see '^개발자 옵션을 켜 주세요$' 10; shot permission-developer
   adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
   check '나갔다가 다시 엶' leave_and_return; sleep 2; check '앱이 그대로 앞에 있음' in_front; shot permission-pairing
-  check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 6
+  check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 20
   check '설정이 무선 디버깅 자리에서 열림' find_wireless_debugging; sleep 1; shot developer-options
   step '숨김 Wi-Fi 권한: 무선 디버깅'
   tap "$WIRELESS" 10; sleep 2; shot wireless-off

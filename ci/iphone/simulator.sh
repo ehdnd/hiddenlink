@@ -11,6 +11,10 @@ show() { # 화면 파일을 로그에도 찍는다
   sips -Z 1100 "$SHOTS/$1.png" >/dev/null; echo "@@SHOT $1.png"; base64 -b 1000 -i "$SHOTS/$1.png"; echo '@@END'
 }
 shot() { xcrun simctl io "$DEVICE" screenshot "$SHOTS/$1.png" >/dev/null 2>&1; show "$1"; }
+paired_tablet() { # 앱을 끝내고, 앱이 저장해 둔 짝을 읽는다. 설정은 조금 늦게 파일에 적힌다
+  xcrun simctl terminate "$DEVICE" $PHONE; sleep 2
+  plutil -extract pairedTablet raw -o - "$(xcrun simctl get_app_container "$DEVICE" $PHONE data)/Library/Preferences/$PHONE.plist" 2>/dev/null
+}
 xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b >/dev/null
 xcrun simctl install "$DEVICE" "$APP" || exit 1
 xcrun simctl launch "$DEVICE" $PHONE; sleep 4; shot off
@@ -39,12 +43,18 @@ grep -o '창이 열림\|통로: 이어짐\|창이 닫힘' "$LOG" | head -3 | tr 
 # 카메라로 QR 코드를 찍으면 이런 링크가 열린다. 시스템이 앱을 열어도 되는지 묻는 것은 미리 허락해 둔다.
 xcrun simctl spawn "$DEVICE" defaults write com.apple.launchservices.schemeapproval \
   'com.apple.CoreSimulator.CoreSimulatorBridge-->hiddenlink' $PHONE
-xcrun simctl openurl "$DEVICE" "hiddenlink://tab?k=$(printf 'A%.0s' {1..86})"; sleep 6; shot pair-question
-xcrun simctl spawn "$DEVICE" defaults read $PHONE pairedTablet 2>/dev/null && { echo '묻는 동안 이미 짝을 지었음'; RESULT=1; }
-xcrun simctl terminate "$DEVICE" $PHONE
+LINK="hiddenlink://tab?k=$(printf 'A%.0s' {1..86})"
+xcrun simctl openurl "$DEVICE" "$LINK"; sleep 6; shot pair-question
+[ "$(paired_tablet)" = "$LINK" ] && { echo '묻는 동안 이미 짝을 지었음'; RESULT=1; }
 xcrun simctl openurl "$DEVICE" 'hiddenlink://tab?k=wrong'; sleep 6; shot pair-wrong
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
+xcrun simctl terminate "$DEVICE" $PHONE; xcrun simctl ui "$DEVICE" appearance light
+# 카메라를 쓸 수 없으면 QR 코드가 나온 탭 화면의 사진으로 짝을 짓는다.
+xcrun simctl ui "$DEVICE" content_size extra-small; xcrun simctl launch "$DEVICE" $PHONE -photo "$APP/AppIcon60x60@3x.png"; sleep 4; shot pair-photo-wrong
+xcrun simctl ui "$DEVICE" content_size large; xcrun simctl terminate "$DEVICE" $PHONE
+xcrun swift Tests/make-qr.swift "$LINK" "$SHOTS/qr.png"; xcrun simctl launch "$DEVICE" $PHONE -photo "$SHOTS/qr.png"; sleep 6; shot pair-photo
+[ "$(paired_tablet)" = "$LINK" ] || { echo '사진으로 짝을 짓지 못함'; RESULT=1; }
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240
 exit $RESULT
