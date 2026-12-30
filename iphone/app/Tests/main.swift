@@ -286,19 +286,12 @@ func testTraffic() {
     traffic.count(500, .up)
     traffic.measureSpeed(at: start)
     expect([traffic.upPerSecond, traffic.downPerSecond], [0, 0], "nothing to compare yet")
-    expect(traffic.lastActivity, nil)
     traffic.count(1000, .up)
     traffic.count(6000, .down)
     traffic.measureSpeed(at: start + .seconds(2))
     expect([traffic.upPerSecond, traffic.downPerSecond], [500, 3000])
     traffic.measureSpeed(at: start + .seconds(3))
     expect([traffic.up, traffic.down, traffic.upPerSecond, traffic.downPerSecond], [1500, 6000, 0, 0])
-    expect(traffic.lastActivity, start + .seconds(2))
-    for (second, direction) in [(4, .up), (5, .down)] as [(Int, Traffic.Direction)] {
-        traffic.count(1, direction)
-        traffic.measureSpeed(at: start + .seconds(second))
-        expect(traffic.lastActivity, start + .seconds(second))
-    }
 
     let texts = [0: "0B", 999: "999B", 1000: "1.0KB", 1234: "1.2KB", 99_940: "99.9KB", 99_960: "100KB",
                  999_400: "999KB", 999_600: "1.0MB", 12_345_678: "12.3MB", 5_000_000_000: "5.0GB"]
@@ -505,28 +498,34 @@ func testLinkWatch() {
     expect(fates(at: nil, [(0, []), (1, [tab]), (500, [])]), ["있음", "있음", "있음"])
     expect(LinkWatch().keeps(nil), true)
 
-    /// 10초부터 14초까지 tab만 없다가 돌아왔고, 무엇이든 마지막으로 오간 것이 lastActivity일 때.
-    func shows(at address: [UInt8]?, _ seconds: [Int], lastActivity: Int?) -> [Bool] {
+    /// 10초부터 14초까지 tab만 없다가 돌아왔고, 탭이 lastHeard에, 어느 쪽으로든 무엇이 lastActivity에 마지막으로 지나갔을 때.
+    func shows(at address: [UInt8]?, _ seconds: [Int], lastHeard: Int = 0, lastActivity: Int) -> [Bool] {
         var watch = LinkWatch()
-        for (second, addresses) in [(0, [tab, home]), (9, [tab, home]), (10, [home]), (13, [home]), (14, [tab, home])] {
+        for (second, addresses) in [(0, [tab, home]), (9, [tab, home]), (10, [home]), (13, [home]), (14, [tab, home]), (15, [tab, home])] {
             watch.see(addresses, at: start + .seconds(second))
         }
         return seconds.map {
-            watch.hasTablet(at: address, lastActivity: lastActivity.map { start + .seconds($0) }, now: start + .seconds($0))
+            watch.hasTablet(at: address, lastHeard: start + .seconds(lastHeard), lastActivity: start + .seconds(lastActivity),
+                            now: start + .seconds($0))
         }
     }
-    // 돌아오면 바로 있다고 하고, 돌아온 뒤로 20초 동안 조용하면 없다고 한다. 3분이 지나도 남아 있는 연결은 다시 믿는다.
-    for lastActivity in [nil, 5, 13] {
-        expect(shows(at: tab, [14, 33, 34, 193, 194], lastActivity: lastActivity), [true, true, false, false, true])
+    // 돌아오면 바로 있다고 하고, 그 뒤로 20초 동안 조용하면 없다고 한다. 연결이 오래 남아 있다고 다시 믿지는 않는다.
+    for lastActivity in [0, 13] {
+        expect(shows(at: tab, [15, 33, 34, 500], lastActivity: lastActivity), [true, true, false, false])
     }
-    // 돌아온 뒤에 무엇이 오갔더라도 다시 20초 동안 조용하면 마찬가지다.
-    expect(shows(at: tab, [50, 69, 70, 193, 194], lastActivity: 50), [true, true, false, false, true])
-    // 사라진 적이 없으면 조용해도 그대로 있다고 본다.
-    for address in [home, nil] { expect(shows(at: address, [14, 100], lastActivity: nil), [true, true]) }
-    var away = LinkWatch()
-    away.see([tab], at: start)
-    away.see([], at: start + .seconds(1))
-    expect(away.hasTablet(at: tab, lastActivity: start + .seconds(1), now: start + .seconds(1)), false)
+    // 인터넷이 보낸 것이 지나가면 다시 20초 동안 있다고 한다.
+    expect(shows(at: tab, [50, 69, 70, 500], lastActivity: 50), [true, true, false, false])
+    // 돌아온 뒤에 탭이 보냈거나 새로 들어왔으면 그 뒤로 조용해도 있는 것이다. 사라진 적이 없는 주소와 케이블도 같다.
+    expect(shows(at: tab, [15, 500], lastHeard: 14, lastActivity: 14), [true, true])
+    for address in [home, nil] { expect(shows(at: address, [15, 500], lastActivity: 0), [true, true]) }
+    // 없는 동안에는 방금 지나간 것이 있고 다른 주소가 있어도 없다고 하고, 또 사라졌다가 돌아오면 다시 확인한다.
+    var watch = LinkWatch()
+    for (second, addresses) in [(0, [tab]), (10, []), (14, [tab]), (30, [home])] { watch.see(addresses, at: start + .seconds(second)) }
+    let heard = start + .seconds(29)
+    expect(watch.hasTablet(at: tab, lastHeard: heard, lastActivity: heard, now: start + .seconds(30)), false)
+    watch.see([tab], at: start + .seconds(31))
+    expect(watch.hasTablet(at: tab, lastHeard: heard, lastActivity: heard, now: start + .seconds(50)), true)
+    expect(watch.hasTablet(at: tab, lastHeard: heard, lastActivity: heard, now: start + .seconds(51)), false)
 }
 
 #if canImport(Darwin)
