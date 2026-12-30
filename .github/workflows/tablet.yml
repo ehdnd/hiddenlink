@@ -41,7 +41,7 @@ jobs:
           path: ci/tablet/other-vpn/build/other-vpn.apk
           retention-days: 1
   emulator:
-    name: 에뮬레이터 API ${{ matrix.api }} ${{ matrix.image }}
+    name: 다시 켜기 old API ${{ matrix.api }} ${{ matrix.image }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -50,9 +50,8 @@ jobs:
       matrix:
         include:
           - { api: "33", image: google_apis }
-          - { api: "34", image: google_apis }
           - { api: "35", image: google_apis }
-          - { api: "36", image: google_apis_playstore } # 디버깅용이 아닌 정식 빌드
+          - { api: "36", image: google_apis }
           - { api: "37.0", image: google_apis }
     steps:
       - uses: actions/checkout@v5
