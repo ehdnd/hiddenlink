@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -74,7 +73,6 @@ type Tunnel struct {
 	mu       sync.Mutex
 	closed   bool
 	sessions map[netip.AddrPort]*session // UDP, by the app's socket
-	proxies  map[*net.TCPConn]struct{}   // to the phone, one for every TCP connection of an app
 }
 
 // Start takes over the tun device, even if it returns an error.
@@ -85,7 +83,6 @@ func Start(c Config) (*Tunnel, error) {
 		flows:    make(chan struct{}, maxFlows),
 		queries:  make(chan struct{}, maxQueries),
 		sessions: map[netip.AddrPort]*session{},
-		proxies:  map[*net.TCPConn]struct{}{},
 	}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	if err := t.startStack(); err != nil {

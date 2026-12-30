@@ -19,7 +19,7 @@ import time
 
 import inet
 from fakeapp import FakeApp, start_as_app
-from inet import BURST, COUNT, ECHO, HOLD, MEGABYTE, PATTERN, SECOND, UDP_ECHO, WEB
+from inet import BURST, COUNT, ECHO, MEGABYTE, PATTERN, SECOND, UDP_ECHO, WEB
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PHONE_SERVER = os.path.join(HERE, "..", "iphone", "hiddenlink.py")
@@ -617,27 +617,6 @@ def recovery(bench, app, phone):
         sh("ip -n ios addr add %s/24 dev en0" % address)
         sh("ip -n ios route add default via %s.1 dev en0" % address.rpartition(".")[0])
 
-    with check("h  the iPhone leaves the Wi-Fi, forgets its connections and returns") as note:
-        waiting = [apps.connect((WEB, HOLD)) for _ in range(300)]
-        for sock in waiting[::2]:
-            sock.shutdown(socket.SHUT_WR)
-        time.sleep(0.5)
-        phone_address = app.state["addr"].partition(":")[0]
-        sh("ip -n ios addr flush dev en0")
-        sh("ip netns exec ios ss --kill --tcp state connected sport = :7890")  # nobody hears of that
-        with contextlib.suppress(OSError):
-            apps.get("/", timeout=6)  # traffic makes the engine look at once
-        app.wait(10, state="searching")
-        rule = "ip netns exec ios iptables %s OUTPUT -p tcp --tcp-flags RST RST -j DROP"
-        sh(rule % "-I")  # the first answers get lost
-        move_phone(phone_address)
-        back(note)
-        sh(rule % "-D")
-        started = time.monotonic()
-        for sock in waiting:
-            with sock, contextlib.suppress(ConnectionResetError):
-                raise AssertionError("got %r" % sock.recv(1))
-        note("apps that wait for data know after %.1f s" % (time.monotonic() - started))
     with check("h  the iPhone gets another address") as note:
         move_phone("192.168.49.77")
         back(note)

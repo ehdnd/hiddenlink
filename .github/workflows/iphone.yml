@@ -1,0 +1,24 @@
+name: 아이폰 앱
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["iphone/**", "ci/iphone/**", ".github/workflows/iphone.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: 멈춤 재기 ${{ matrix.n }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v5
+      - run: iphone/app/build-cli.sh
+      - run: ci/iphone/stall.sh
