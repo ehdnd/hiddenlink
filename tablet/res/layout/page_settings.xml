@@ -82,13 +82,6 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/wifi_mode_external" />
-
-                    <RadioButton
-                        android:id="@+id/wifi_mode_airdrop"
-                        style="@style/Choice"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/wifi_mode_airdrop" />
                 </RadioGroup>
 
                 <TextView
@@ -98,51 +91,44 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp" />
 
-                <LinearLayout
-                    android:id="@+id/network_section"
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/ssid"
+                    android:text="@string/network_name" />
+
+                <EditText
+                    android:id="@id/ssid"
+                    style="@style/Field"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical">
+                    android:inputType="textNoSuggestions" />
 
-                    <TextView
-                        style="@style/Text.FieldLabel"
-                        android:labelFor="@+id/ssid"
-                        android:text="@string/network_name" />
+                <TextView
+                    android:id="@+id/ssid_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_ssid_length" />
 
-                    <EditText
-                        android:id="@id/ssid"
-                        style="@style/Field"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:inputType="textNoSuggestions" />
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/password"
+                    android:text="@string/network_password" />
 
-                    <TextView
-                        android:id="@+id/ssid_error"
-                        style="@style/Text.Error"
-                        android:text="@string/error_ssid_length" />
+                <EditText
+                    android:id="@id/password"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="textVisiblePassword" />
 
-                    <TextView
-                        style="@style/Text.FieldLabel"
-                        android:labelFor="@+id/password"
-                        android:text="@string/network_password" />
+                <TextView
+                    android:id="@+id/password_length_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_password_length" />
 
-                    <EditText
-                        android:id="@id/password"
-                        style="@style/Field"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:inputType="textVisiblePassword" />
-
-                    <TextView
-                        android:id="@+id/password_length_error"
-                        style="@style/Text.Error"
-                        android:text="@string/error_password_length" />
-
-                    <TextView
-                        android:id="@+id/password_characters_error"
-                        style="@style/Text.Error"
-                        android:text="@string/error_password_characters" />
-                </LinearLayout>
+                <TextView
+                    android:id="@+id/password_characters_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_password_characters" />
 
                 <LinearLayout
                     android:id="@+id/band_section"
@@ -184,30 +170,6 @@
                             android:text="@string/band_2ghz" />
                     </RadioGroup>
                 </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/pairing_section"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:orientation="vertical">
-
-                    <CheckBox
-                        android:id="@+id/new_pairing"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:paddingStart="8dp"
-                        android:text="@string/new_pairing"
-                        android:textColor="@color/text"
-                        android:textSize="16sp" />
-
-                    <TextView
-                        style="@style/Text.Small"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/new_pairing_help" />
-                </LinearLayout>
             </LinearLayout>
 
             <LinearLayout
@@ -230,48 +192,41 @@
                     android:layout_height="wrap_content"
                     android:text="@string/advanced_help" />
 
-                <LinearLayout
-                    android:id="@+id/address_section"
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/port"
+                    android:text="@string/port" />
+
+                <EditText
+                    android:id="@id/port"
+                    style="@style/Field"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical">
+                    android:inputType="number"
+                    android:maxLength="5" />
 
-                    <TextView
-                        style="@style/Text.FieldLabel"
-                        android:labelFor="@+id/port"
-                        android:text="@string/port" />
+                <TextView
+                    android:id="@+id/port_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_port" />
 
-                    <EditText
-                        android:id="@id/port"
-                        style="@style/Field"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:inputType="number"
-                        android:maxLength="5" />
+                <TextView
+                    style="@style/Text.FieldLabel"
+                    android:labelFor="@+id/phone_address"
+                    android:text="@string/phone_address" />
 
-                    <TextView
-                        android:id="@+id/port_error"
-                        style="@style/Text.Error"
-                        android:text="@string/error_port" />
+                <EditText
+                    android:id="@id/phone_address"
+                    style="@style/Field"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/phone_address_hint"
+                    android:inputType="textUri" />
 
-                    <TextView
-                        style="@style/Text.FieldLabel"
-                        android:labelFor="@+id/phone_address"
-                        android:text="@string/phone_address" />
-
-                    <EditText
-                        android:id="@id/phone_address"
-                        style="@style/Field"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:hint="@string/phone_address_hint"
-                        android:inputType="textUri" />
-
-                    <TextView
-                        android:id="@+id/phone_address_error"
-                        style="@style/Text.Error"
-                        android:text="@string/error_phone_address" />
-                </LinearLayout>
+                <TextView
+                    android:id="@+id/phone_address_error"
+                    style="@style/Text.Error"
+                    android:text="@string/error_phone_address" />
 
                 <TextView
                     style="@style/Text.FieldLabel"

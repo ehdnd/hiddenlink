@@ -1,6 +1,6 @@
 // Package socks is the client side of HL-SOCKS: SOCKS5 with username and
-// password, streams that mark their ends themselves, and UDP either inside a
-// TCP stream (UoT v2) or through UDP ASSOCIATE.
+// password, and UDP either inside a TCP stream (UoT v2) or through UDP
+// ASSOCIATE.
 package socks
 
 import (
@@ -30,9 +30,8 @@ const (
 	methodPassword = 0x02
 	methodRefused  = 0xff
 
-	cmdConnect       = 1
-	cmdAssociate     = 3
-	cmdConnectFramed = 0x81
+	cmdConnect   = 1
+	cmdAssociate = 3
 
 	atypIPv4   = 1
 	atypDomain = 3
@@ -69,7 +68,6 @@ type Server struct {
 	User   string
 	Pass   string // empty = no credentials known yet
 	Dialer Dialer
-	Framed bool // the connections to the server can only end as a whole
 	// Failed, if set, is told when a request fails in a way that says something
 	// about the server and not just about one destination. It must not block.
 	Failed func(error)
@@ -81,7 +79,7 @@ type Server struct {
 // Pipelining returns a copy of s that sends whole handshakes in one segment.
 // It is meant for finding out whether the server can take that.
 func (s *Server) Pipelining() *Server {
-	trial := &Server{Addr: s.Addr, User: s.User, Pass: s.Pass, Dialer: s.Dialer, Framed: s.Framed}
+	trial := &Server{Addr: s.Addr, User: s.User, Pass: s.Pass, Dialer: s.Dialer}
 	trial.method.Store(s.method.Load())
 	trial.pipelined.Store(true)
 	return trial
@@ -107,20 +105,9 @@ func (s *Server) Login(ctx context.Context, timeout time.Duration) error {
 }
 
 // Connect opens a TCP stream to target through the server.
-func (s *Server) Connect(ctx context.Context, target netip.AddrPort) (Stream, error) {
-	cmd := byte(cmdConnect)
-	if s.Framed {
-		cmd = cmdConnectFramed
-	}
-	conn, _, err := s.request(ctx, cmd, appendAddr(nil, target))
-	switch {
-	case err != nil:
-		return nil, err
-	case s.Framed:
-		return &framedStream{Conn: conn}, nil
-	default:
-		return plainStream{conn}, nil
-	}
+func (s *Server) Connect(ctx context.Context, target netip.AddrPort) (net.Conn, error) {
+	conn, _, err := s.request(ctx, cmdConnect, appendAddr(nil, target))
+	return conn, err
 }
 
 // request connects, logs in and sends one request. The returned address is the

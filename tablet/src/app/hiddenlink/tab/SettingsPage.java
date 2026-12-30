@@ -1,7 +1,6 @@
 package app.hiddenlink.tab;
 
 import android.view.View;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -27,7 +26,6 @@ final class SettingsPage {
     private final EditText port;
     private final EditText phoneAddress;
     private final EditText dns;
-    private final CheckBox newPairing;
 
     SettingsPage(View root) {
         this.root = root;
@@ -38,7 +36,6 @@ final class SettingsPage {
         port = root.findViewById(R.id.port);
         phoneAddress = root.findViewById(R.id.phone_address);
         dns = root.findViewById(R.id.dns);
-        newPairing = root.findViewById(R.id.new_pairing);
         root.findViewById(R.id.wifi_mode_built_in)
                 .setEnabled(SettingsStore.canCreateHiddenWifi());
         wifiMode.setOnCheckedChangeListener((group, id) -> renderWifiMode());
@@ -54,11 +51,8 @@ final class SettingsPage {
     }
 
     void fill(LinkSettings settings) {
-        wifiMode.check(switch (settings.wifiMode()) {
-            case BUILT_IN -> R.id.wifi_mode_built_in;
-            case EXTERNAL -> R.id.wifi_mode_external;
-            case AIRDROP -> R.id.wifi_mode_airdrop;
-        });
+        wifiMode.check(settings.wifiMode() == LinkSettings.WifiMode.BUILT_IN
+                ? R.id.wifi_mode_built_in : R.id.wifi_mode_external);
         band.check(switch (settings.band()) {
             case AUTO -> R.id.band_auto;
             case GHZ_5 -> R.id.band_5ghz;
@@ -69,18 +63,14 @@ final class SettingsPage {
         port.setText(String.valueOf(settings.port()));
         phoneAddress.setText(settings.phoneAddress());
         dns.setText(String.join(", ", settings.dns()));
-        newPairing.setChecked(false);
         showIssues(Set.of());
         root.findViewById(R.id.settings_scroll).scrollTo(0, 0); // 지난번에 보던 자리가 남아 있다.
     }
 
     /** 잘못 적은 칸이 있으면 그 아래에 이유를 보여 주고 null을 돌려준다. */
-    LinkSettings read(LinkSettings saved) {
-        SettingsForm form = isOverAir() // 보이지 않는 칸에 잘못 적어 둔 것 때문에 막히지 않게 한다.
-                ? new SettingsForm(saved.ssid(), saved.password(), String.valueOf(saved.port()),
-                        saved.phoneAddress(), text(dns))
-                : new SettingsForm(text(ssid), text(password), text(port), text(phoneAddress),
-                        text(dns));
+    LinkSettings read(String code) {
+        SettingsForm form = new SettingsForm(text(ssid), text(password), text(port),
+                text(phoneAddress), text(dns));
         Set<SettingsForm.Issue> issues = form.issues();
         showIssues(issues);
         if (!issues.isEmpty()) {
@@ -90,13 +80,7 @@ final class SettingsPage {
         LinkSettings.Band chosenBand = bandId == R.id.band_5ghz ? LinkSettings.Band.GHZ_5
                 : bandId == R.id.band_2ghz ? LinkSettings.Band.GHZ_2 : LinkSettings.Band.AUTO;
         return form.toSettings(isBuiltIn() ? LinkSettings.WifiMode.BUILT_IN
-                : isOverAir() ? LinkSettings.WifiMode.AIRDROP
-                : LinkSettings.WifiMode.EXTERNAL, chosenBand, saved.code());
-    }
-
-    /** 에어드롭 통로로 짝을 지은 아이폰을 모두 물리려 하는가. */
-    boolean wantsNewPairing() {
-        return isOverAir() && newPairing.isChecked();
+                : LinkSettings.WifiMode.EXTERNAL, chosenBand, code);
     }
 
     private void showIssues(Set<SettingsForm.Issue> issues) {
@@ -108,29 +92,16 @@ final class SettingsPage {
         TextView help = root.findViewById(R.id.wifi_mode_help);
         if (isBuiltIn()) {
             help.setText(R.string.wifi_mode_built_in_help);
-        } else if (isOverAir()) {
-            help.setText(R.string.wifi_mode_airdrop_help);
         } else if (SettingsStore.canCreateHiddenWifi()) {
             help.setText(R.string.wifi_mode_external_help);
         } else {
             help.setText(R.string.wifi_mode_external_only_help);
         }
-        showSection(R.id.band_section, isBuiltIn());
-        showSection(R.id.network_section, !isOverAir());
-        showSection(R.id.address_section, !isOverAir());
-        showSection(R.id.pairing_section, isOverAir());
-    }
-
-    private void showSection(int id, boolean show) {
-        root.findViewById(id).setVisibility(show ? View.VISIBLE : View.GONE);
+        root.findViewById(R.id.band_section).setVisibility(isBuiltIn() ? View.VISIBLE : View.GONE);
     }
 
     private boolean isBuiltIn() {
         return wifiMode.getCheckedRadioButtonId() == R.id.wifi_mode_built_in;
-    }
-
-    private boolean isOverAir() {
-        return wifiMode.getCheckedRadioButtonId() == R.id.wifi_mode_airdrop;
     }
 
     private static String text(EditText field) {

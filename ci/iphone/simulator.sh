@@ -7,10 +7,10 @@ DEVICE=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 found = [d for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")]
 print(found[-1]["udid"]); print(found[-1]["name"], file=sys.stderr)')
-show() { # 화면 파일을 로그에도 찍는다
-  sips -Z 1100 "$SHOTS/$1.png" >/dev/null; echo "@@SHOT $1.png"; base64 -b 1000 -i "$SHOTS/$1.png"; echo '@@END'
+shot() { # 화면을 파일로 남기고 로그에도 찍는다
+  xcrun simctl io "$DEVICE" screenshot "$SHOTS/$1.png" >/dev/null 2>&1; sips -Z 1100 "$SHOTS/$1.png" >/dev/null
+  echo "@@SHOT $1.png"; base64 -b 1000 -i "$SHOTS/$1.png"; echo '@@END'
 }
-shot() { xcrun simctl io "$DEVICE" screenshot "$SHOTS/$1.png" >/dev/null 2>&1; show "$1"; }
 xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b >/dev/null
 xcrun simctl install "$DEVICE" "$APP" || exit 1
 xcrun simctl launch "$DEVICE" $PHONE; sleep 4; shot off
@@ -26,23 +26,6 @@ xcrun simctl launch "$DEVICE" $PHONE -autostart -tethering -link none -cellular 
 curl -sS -m 20 --retry 5 --retry-all-errors -o /dev/null -w '케이블로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7890 \
   https://www.apple.com/library/test/success.html || RESULT=1
 sleep 2; shot cable-connected
-xcrun simctl terminate "$DEVICE" $PHONE
-# 에어드롭 통로. 시험 프로그램이 탭이 된다. 에어드롭 창은 탭이 연결되면 저절로 닫혀야 한다.
-xcrun simctl ui "$DEVICE" content_size extra-small; xcrun simctl launch "$DEVICE" $PHONE; sleep 3; shot airdrop-unpaired
-xcrun simctl ui "$DEVICE" content_size large; xcrun simctl terminate "$DEVICE" $PHONE
-python3 Tests/test-server.py --code 123456 --picture "xcrun simctl io $DEVICE screenshot $SHOTS/airdrop-{}.png" \
-  --phone "xcrun simctl launch $DEVICE $PHONE -autostart -window -egress any -port 7890 -code 123456 -tablet {tablet}" || RESULT=1
-for name in searching connected lost refused; do [ -f "$SHOTS/airdrop-$name.png" ] && show airdrop-$name; done
-xcrun simctl terminate "$DEVICE" $PHONE
-LOG="$(xcrun simctl get_app_container "$DEVICE" $PHONE data)/Documents/trial.log"; echo '시험 기록:'; cat "$LOG"
-grep -o '창이 열림\|통로: 이어짐\|창이 닫힘' "$LOG" | head -3 | tr -d '\n' | grep -q '창이 열림통로: 이어짐창이 닫힘' || { echo '에어드롭 창이 제때 닫히지 않음'; RESULT=1; }
-# 카메라로 QR 코드를 찍으면 이런 링크가 열린다. 시스템이 앱을 열어도 되는지 묻는 것은 미리 허락해 둔다.
-xcrun simctl spawn "$DEVICE" defaults write com.apple.launchservices.schemeapproval \
-  'com.apple.CoreSimulator.CoreSimulatorBridge-->hiddenlink' $PHONE
-xcrun simctl openurl "$DEVICE" "hiddenlink://tab?k=$(printf 'A%.0s' {1..86})"; sleep 6; shot pair-question
-xcrun simctl spawn "$DEVICE" defaults read $PHONE pairedTablet 2>/dev/null && { echo '묻는 동안 이미 짝을 지었음'; RESULT=1; }
-xcrun simctl terminate "$DEVICE" $PHONE
-xcrun simctl openurl "$DEVICE" 'hiddenlink://tab?k=wrong'; sleep 6; shot pair-wrong
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark

@@ -3,7 +3,7 @@ name: 아이폰 앱
 on:
   workflow_dispatch:
   push:
-    paths: ["iphone/**", "ci/iphone/**", "engine/internal/**", ".github/workflows/iphone.yml"]
+    paths: ["iphone/**", "ci/iphone/**", ".github/workflows/iphone.yml"]
 
 permissions:
   contents: read
@@ -19,8 +19,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: iphone/app/Tests/test-core.sh
       - run: iphone/app/build-cli.sh
       - name: 앱의 서버

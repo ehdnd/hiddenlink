@@ -36,12 +36,6 @@ type stateMessage struct {
 	Msg   string        `json:"msg"`
 }
 
-// listeningMessage says where the phone can connect to.
-type listeningMessage struct {
-	T    string `json:"t"`
-	Port uint16 `json:"port"`
-}
-
 type statsMessage struct {
 	T    string `json:"t"`
 	Up   uint64 `json:"up"`
@@ -63,7 +57,6 @@ type outbox struct {
 	stats     *tunnel.Stats
 	withStats atomic.Bool
 
-	ports  chan listeningMessage
 	states chan stateMessage
 	logs   chan logMessage
 
@@ -76,7 +69,6 @@ func newOutbox(conn *control.Conn, stats *tunnel.Stats) *outbox {
 	return &outbox{
 		conn:   conn,
 		stats:  stats,
-		ports:  make(chan listeningMessage, 1),
 		states: make(chan stateMessage, 16),
 		logs:   make(chan logMessage, maxLogs),
 	}
@@ -90,7 +82,6 @@ func (o *outbox) run(ctx context.Context) {
 	for {
 		var next any
 		select {
-		case next = <-o.ports:
 		case next = <-o.states:
 		case next = <-o.logs:
 		case <-tick.C:
@@ -107,15 +98,6 @@ func (o *outbox) run(ctx context.Context) {
 			return
 		}
 	}
-}
-
-// listening must not be called concurrently.
-func (o *outbox) listening(port uint16) {
-	select {
-	case <-o.ports: // an older one that has not been sent yet
-	default:
-	}
-	o.ports <- listeningMessage{"listening", port}
 }
 
 // state must not be called concurrently.
