@@ -1,5 +1,8 @@
 # 히든링크
 
+> **접은 연구를 담은 가지입니다.** 에어드롭이 두 기기 사이에 여는 무선으로 인터넷을 넘기는 시험판(탭 1.4, 아이폰 1.9)이며, `main`에 합치지 않습니다.
+> 알아낸 것과 접은 까닭은 [에어드롭 통로 연구](https://github.com/ehdnd/hiddenlink/blob/main/docs/airdrop-research.md)에 있습니다. 앱을 쓰려면 [`main`](https://github.com/ehdnd/hiddenlink)을 보세요.
+
 아이폰의 개인용 핫스팟을 켜지 않고, 갤럭시 탭이 만든 **숨김 Wi‑Fi**로 아이폰의 셀룰러 인터넷을 씁니다.
 아이폰 탈옥도, 탭 루팅도 필요 없습니다.
 
