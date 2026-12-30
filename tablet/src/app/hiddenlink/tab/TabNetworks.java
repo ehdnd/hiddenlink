@@ -73,7 +73,15 @@ final class TabNetworks {
      * 탭의 Wi-Fi 스위치가 켜져 있는가. 숨김 Wi-Fi가 일반 Wi-Fi의 자리를 쓰는 동안 WifiManager는 꺼졌다고 답하므로 설정을 읽는다.
      */
     static boolean isWifiSwitchOn(Context context) {
-        int state = Settings.Global.getInt(context.getContentResolver(), Settings.Global.WIFI_ON, 0);
+        return isOn(context, Settings.Global.WIFI_ON);
+    }
+
+    static boolean isBluetoothSwitchOn(Context context) {
+        return isOn(context, Settings.Global.BLUETOOTH_ON);
+    }
+
+    private static boolean isOn(Context context, String setting) {
+        int state = Settings.Global.getInt(context.getContentResolver(), setting, 0);
         return state == 1 || state == 2; // 2는 비행기 모드에서 켠 것이다.
     }
 
