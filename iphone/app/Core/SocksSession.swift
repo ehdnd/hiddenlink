@@ -17,6 +17,7 @@ final class SocksSession: @unchecked Sendable {
 
     /// 케이블로 들어왔다. 이 iPhone의 주소가 바뀌어도 쓸 수 있다.
     let isOnCable: Bool
+    var isShakingHands: Bool { phase == .handshake }
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
     var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
