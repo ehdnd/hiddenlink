@@ -60,7 +60,9 @@ public final class SystemPermission extends Instrumentation {
     public void onStart() {
         super.onStart();
         try {
-            UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY);
+            // 둘째 플래그가 없으면 시스템이 TalkBack 같은 접근성 서비스를 모두 끈다.
+            UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY
+                    | UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             allowVpnFor(shell);
             shell.adoptShellPermissionIdentity(NAME);
             // finish()를 부르면 권한이 돌아가므로 부르지 않는다.
