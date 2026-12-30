@@ -29,6 +29,7 @@ python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && py
   ! grep 'address=none .*tablet=\(connected\|withoutCode\) cable=false' "$LOGS/tethering.log" &&
   sed -n 's/.*address=\([^ ]*\) .*connections=\([0-9]*\).*/\1:\2/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
     grep 'none:0 172.20.10.1:1 172.20.10.1:0 172.20.10.1:1 none:0'; TETHERING=$?
+((TETHERING)) && cat "$LOGS/tethering.log"
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log" &&
   python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --switch $SWITCHED; CLOSED=$?

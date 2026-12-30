@@ -80,7 +80,7 @@ public final class PermissionService extends Service {
     private static final String CHANNEL_PAIRING = "pairing";
     private static final String CHANNEL_ALONE = "alone";
     private static final int NOTIFICATION_ID = 2;
-    private static final int REMINDER_NOTIFICATION_ID = 3;
+    private static final int GAVE_UP_NOTIFICATION_ID = 3;
     // Settings.Global에 있는 숨은 이름
     private static final String WIRELESS_DEBUGGING = "adb_wifi_enabled";
     private static final String PAIRING_LIFETIME = "adb_allowed_connection_time";
@@ -143,20 +143,6 @@ public final class PermissionService extends Service {
         context.startForegroundService(command(context, ACTION_ALONE));
     }
 
-    /** 사라진 권한을 다시 빌린다. 혼자 빌릴 수 없으면 사용자에게 알린다. */
-    static void restore(Context context) {
-        LinkSettings settings = new SettingsStore(context).load();
-        if (settings.wifiMode() != LinkSettings.WifiMode.BUILT_IN || !SystemPermission.isMissing(context)
-                || stage != Stage.IDLE) {
-            return;
-        }
-        if (canBorrowAlone(context)) {
-            startAlone(context);
-        } else if (!settings.code().isEmpty()) { // 아직 연결해 본 적이 없으면 알리지 않는다.
-            remind(context, false);
-        }
-    }
-
     /** 권한을 먼저 빌린 다른 앱을 사용자가 끝냈다. 페어링한 적이 없으면 방법을 고르는 데서 다시 시작한다. */
     static void tryAgain(Context context) {
         if (canBorrowAlone(context)) {
@@ -173,7 +159,7 @@ public final class PermissionService extends Service {
 
     /** 받던 것을 그만두고, 받으라는 알림도 거둔다. */
     static void cancel(Context context) {
-        context.getSystemService(NotificationManager.class).cancel(REMINDER_NOTIFICATION_ID);
+        context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
         if (running != null) {
             context.startService(command(context, ACTION_CANCEL));
         }
@@ -219,7 +205,7 @@ public final class PermissionService extends Service {
     static void onBorrowed(Context context, boolean byApp) {
         MAIN.post(() -> {
             keepPairing(context);
-            context.getSystemService(NotificationManager.class).cancel(REMINDER_NOTIFICATION_ID);
+            context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
             if (StatusHub.current().problem() == Problem.WIFI_NEEDS_SYSTEM_PERMISSION) {
                 // 첫 화면에 남아 있던 멈춘 이유가 사라졌다.
                 StatusHub.publish(StatusHub.current().withProblem(null));
@@ -299,9 +285,10 @@ public final class PermissionService extends Service {
         NotificationChannel pairingChannel = new NotificationChannel(CHANNEL_PAIRING,
                 getString(R.string.permission_channel_pairing), NotificationManager.IMPORTANCE_HIGH);
         pairingChannel.setSound(null, null);
-        NotificationManager notifications = getSystemService(NotificationManager.class);
-        notifications.createNotificationChannels(List.of(pairingChannel, aloneChannel(this)));
-        notifications.cancel(REMINDER_NOTIFICATION_ID);
+        getSystemService(NotificationManager.class).createNotificationChannels(List.of(pairingChannel,
+                new NotificationChannel(CHANNEL_ALONE, getString(R.string.permission_channel_alone),
+                        NotificationManager.IMPORTANCE_LOW)));
+        getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
     }
 
     @Override
@@ -452,7 +439,8 @@ public final class PermissionService extends Service {
         stopForeground(STOP_FOREGROUND_REMOVE);
         boolean unnoticed = !pairing && listener == null;
         if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.TAKEN || last == Stage.FAILED)) {
-            remind(this, last == Stage.TAKEN);
+            getSystemService(NotificationManager.class)
+                    .notify(GAVE_UP_NOTIFICATION_ID, gaveUpNotification(last == Stage.TAKEN));
         }
     }
 
@@ -507,29 +495,18 @@ public final class PermissionService extends Service {
                 .build()).build();
     }
 
-    private static NotificationChannel aloneChannel(Context context) {
-        return new NotificationChannel(CHANNEL_ALONE, context.getString(R.string.permission_channel_alone),
-                NotificationManager.IMPORTANCE_LOW);
-    }
-
-    /**
-     * 권한을 받아 두라고 알린다. 나중에 PC도 Wi-Fi도 없는 곳에서야 알게 되면 권한을 받을 길이 없다.
-     *
-     * @param taken 다른 앱이 먼저 빌려 갔는가
-     */
-    private static void remind(Context context, boolean taken) {
-        String guide = context.getString(taken ? R.string.permission_taken_guide : R.string.permission_gave_up_guide);
-        NotificationManager notifications = context.getSystemService(NotificationManager.class);
-        notifications.createNotificationChannel(aloneChannel(context));
-        notifications.notify(REMINDER_NOTIFICATION_ID, new Notification.Builder(context, CHANNEL_ALONE)
+    /** 나중에 PC도 Wi-Fi도 없는 곳에서야 알게 되면 권한을 받을 길이 없다. */
+    private Notification gaveUpNotification(boolean taken) {
+        String guide = getString(taken ? R.string.permission_taken_guide : R.string.permission_gave_up_guide);
+        return new Notification.Builder(this, CHANNEL_ALONE)
                 .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(context.getString(
+                .setContentTitle(getString(
                         taken ? R.string.permission_taken : R.string.wifi_needs_system_permission))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
-                .setContentIntent(PendingIntent.getActivities(context, 1, permissionScreen(context),
+                .setContentIntent(PendingIntent.getActivities(this, 1, permissionScreen(this),
                         PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(true)
-                .build());
+                .build();
     }
 }

@@ -831,9 +831,10 @@ def test_connections_and_changing_addresses():
             endings.put("end")
 
     block = os.urandom(1 << 16)
-    size = 120
+    size = 60
 
     def trickle(connection):
+        """On its way when the address goes, and done soon after. A sleep takes up to 0.13 s on GitHub's Macs."""
         for _ in range(size):
             connection.sendall(block)
             time.sleep(0.05)
