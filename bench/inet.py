@@ -20,7 +20,7 @@ ZONE = {
     "big.example.test": ["203.0.113.%d" % n for n in range(1, 101)],  # too long for a UDP reply
 }
 NAT64 = "2001:db8:6464::"  # see ipv6_only_carrier in topo.sh
-ECHO, COUNT, BURST = 7, 9000, 9001  # TCP ports of the classes with these names
+ECHO, COUNT, BURST, HOLD = 7, 9000, 9001, 9002  # TCP ports of the classes with these names
 UDP_ECHO = [(WEB, 9999), (WEB, 9998), (SECOND, 9999)]
 
 MEGABYTE = 1 << 20
@@ -111,6 +111,14 @@ class Burst(socketserver.BaseRequestHandler):
         self.request.sendall(PATTERN)
 
 
+class Hold(socketserver.BaseRequestHandler):
+    """Never answers."""
+
+    def handle(self):
+        seen(self.client_address)
+        threading.Event().wait()
+
+
 class DnsOverTcp(socketserver.StreamRequestHandler):
     def handle(self):
         seen(self.client_address)
@@ -159,9 +167,8 @@ def echo_with_source(data, client):
 
 
 def serve(family, resolvers, prefix=""):
-    tcp = [
-        ((prefix + WEB, port), handler) for port, handler in ((80, Web), (ECHO, Echo), (COUNT, Count), (BURST, Burst))
-    ]
+    handlers = {80: Web, ECHO: Echo, COUNT: Count, BURST: Burst, HOLD: Hold}
+    tcp = [((prefix + WEB, port), handler) for port, handler in handlers.items()]
     tcp += [((resolver, 53), DnsOverTcp) for resolver in resolvers]
     server_class = type("FamilyServer", (Server,), {"address_family": family})
     for address, handler in tcp:
