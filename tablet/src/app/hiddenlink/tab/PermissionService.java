@@ -19,6 +19,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
@@ -218,7 +219,7 @@ public final class PermissionService extends Service {
             } else {
                 publish(Stage.BORROWED);
             }
-            if (userIsElsewhere) {
+            if (userIsElsewhere && canOpenScreens(context)) {
                 context.startActivity(MainActivity.opening(context));
             }
         });
@@ -233,12 +234,23 @@ public final class PermissionService extends Service {
             } else {
                 publish(Stage.TAKEN);
             }
+            if (!canOpenScreens(context)) {
+                return;
+            }
             if (!byApp) { // 사용자는 PC 앞에 있고, 새로 뜬 이 앱에는 화면이 없다.
                 context.startActivities(permissionScreen(context));
             } else if (userIsInSettings) {
                 context.startActivity(MainActivity.opening(context));
             }
         });
+    }
+
+    /**
+     * 탭을 켠 뒤 잠금을 한 번도 풀지 않았으면 시스템은 이 앱의 화면을 아직 찾지 못한다. 권한은 그때도 PC에서 받을 수
+     * 있고, 사용자가 잠금을 푼 뒤까지 남는다.
+     */
+    private static boolean canOpenScreens(Context context) {
+        return context.getSystemService(UserManager.class).isUserUnlocked();
     }
 
     /** 권한을 받으면 권한 화면은 저절로 닫힌다. 그때 첫 화면이 보이게 함께 연다. */

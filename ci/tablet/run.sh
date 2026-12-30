@@ -84,6 +84,12 @@ save_wifi_mode() { # 저장된 연결 방식을 바꿔 적는다. 파일을 새�
   adb shell "su 0 sh -c 'x=\$(sed \"s/BUILT_IN/$1/\" $file); echo \"\$x\" >$file; grep $1 $file'"
 }
 no_other_internet() { adb shell dumpsys connectivity | grep 'Active default network: none' >/dev/null; }
+restart_tablet() {
+  adb reboot; sleep 5
+  timeout 180 adb wait-for-device || { echo '실패: 에뮬레이터가 다시 켜지지 않음'; exit 1; }
+  check '부팅' wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
+}
+locked() { adb shell am get-started-user-state 0 | grep RUNNING_LOCKED >/dev/null; } # 켠 뒤로 잠금을 한 번도 풀지 않았는가
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
 debugging_set_by() { # 무선 디버깅을 마지막으로 켜거나 끈 앱. 시스템은 설정마다 누가 바꿨는지 적어 둔다
   adb shell dumpsys settings | sed -n 's/.* name:adb_wifi_enabled pkg:\([^ ]*\) .*/\1/p' | head -1
@@ -349,9 +355,7 @@ fi
 
 if [ "$SDK" -ge 36 ]; then
   step '탭을 다시 켬'
-  adb shell settings put global adb_wifi_enabled 0; adb reboot; sleep 5
-  timeout 180 adb wait-for-device || { echo '실패: 에뮬레이터가 다시 켜지지 않음'; exit 1; }
-  check '부팅' wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
+  adb shell settings put global adb_wifi_enabled 0; restart_tablet
   check '권한을 혼자 다시 빌림' wait_for 150 borrowed; shot rebooted
   check '켰던 무선 디버깅을 도로 끔' wait_for 10 debugging_off
   link_phone; adb shell input keyevent 82; open_app; sleep 2
@@ -436,6 +440,13 @@ if [ "$SDK" -ge 36 ]; then
   attach 25 run_on_pc; check '권한을 빌림' borrowed; check '앱이 다시 열림' see '^연결 시작$' 15; tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
+  step '탭을 켜고 잠금을 풀기 전에 PC로 권한 받기'
+  adb shell locksettings set-pin 1234; sleep 2; restart_tablet; check '잠금을 아직 풀지 않음' locked
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; sleep 3
+  adb shell wm dismiss-keyguard; sleep 2; adb shell input text 1234; adb shell input keyevent 66
+  check '잠금을 풂' wait_for 20 not locked; check '권한이 남아 있음' borrowed
+  link_phone; open_app; tap '^연결 시작$' 15
+  check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 fi
 
 step '앱의 기록'
