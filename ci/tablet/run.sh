@@ -65,7 +65,7 @@ take_permission() { # [값…]: 다른 VPN 앱이 셸의 권한을 빌린다. �
   run_until_log 20 OtherVpn '권한을 빌림' run_borrower "$@"
 }
 TAKEN='^다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다$'
-taken_notice() { adb shell dumpsys notification --noredact | grep 'android.title=.*다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다' >/dev/null; }
+noticed() { adb shell dumpsys notification --noredact | grep "android.title=.*($1)" >/dev/null; } # <제목>: 그런 알림이 떠 있는가
 take_empty_vpn() { # 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN을 빼앗는다. 빼앗았으면 그 인터페이스가 앱이 닫을 때까지 꺼진 채로 남는다
   adb shell "up() { ip -4 -o addr show up | grep ' 192\.0\.2\.1' >/dev/null; }
     for _ in \$(seq 1000); do up && break; sleep 0.01; done; am start -n $OTHER_VPN/.Screen >/dev/null
@@ -341,7 +341,8 @@ if [ "$ROOT" ]; then
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
   adb shell su 0 ip -4 addr flush dev "$(ap_name)"
-  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 8
+  # 앱이 5초 만에 다시 켜므로 화면을 읽는 사이에 지나가 버릴 수 있다. 알림에도 같은 말이 나온다
+  check '연결되지 않았다고 알림' wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 fi
@@ -376,7 +377,7 @@ if [ "$SDK" -ge 36 ]; then
   adb install "$OTHER_VPN_APK" >/dev/null
   adb shell am force-stop $PKG; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
   check '다른 앱이 권한을 빌림' take_permission
-  open_app; check '혼자 받으려다 까닭을 알림으로 알림' wait_for 60 taken_notice
+  open_app; check '혼자 받으려다 까닭을 알림으로 알림' wait_for 60 noticed '다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다'
   tap '^연결 시작$' 10; check '화면에도 까닭이 나옴' see "$TAKEN" 10; shot permission-taken
   adb shell am force-stop $OTHER_VPN; attach 60 tap '^다시 받기$' 10; check '그 앱을 끝내면 다시 받음' borrowed
   wait_for 10 debugging_off; link_phone; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
