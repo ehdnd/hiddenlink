@@ -15,6 +15,8 @@ enum Problem {
     ENGINE_FAILED,
     VPN_NEEDS_CONSENT,
     VPN_FAILED,
+    /** 이 앱의 VPN을 열기 전에 다른 앱이 VPN을 켰다. */
+    VPN_OTHER_ON,
     VPN_TAKEN_OVER;
 
     /** WifiManager.LocalOnlyHotspotCallback.onFailed가 주는 번호를 옮긴다. */
