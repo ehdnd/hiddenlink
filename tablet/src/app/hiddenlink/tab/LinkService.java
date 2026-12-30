@@ -113,6 +113,25 @@ public final class LinkService extends VpnService {
         super.onDestroy();
     }
 
+    private int loops;
+    private boolean looping;
+    private void loop() {
+        if (++loops > 90) {
+            android.util.Log.i("HiddenLink", "@@@ 끝");
+            return;
+        }
+        LinkSettings settings = new SettingsStore(this).load();
+        android.util.Log.i("HiddenLink", "@@ " + loops);
+        if (session != null) {
+            usedBefore |= session.wasUsed();
+            session.close();
+            meter.restart();
+        }
+        session = new LinkSession(this, LINK, settings, meter);
+        session.start();
+        LINK.postDelayed(this::loop, 4_000 + (loops % 5) * 300);
+    }
+
     private void run(LinkSettings settings) {
         if (session != null && session.usesSameWifi(settings)) {
             session.apply(settings);
@@ -129,6 +148,12 @@ public final class LinkService extends VpnService {
 
     /** LINK 스레드에서 부른다. 사용자가 끊었으면 problem은 null이다. */
     void stopBecause(Problem problem) {
+        if (loops > 0 && loops <= 90) {
+            android.util.Log.i("HiddenLink", "@@@ 실패 " + problem);
+            session.close();
+            session = null;
+            return;
+        }
         if (session != null) { // 끊기 버튼은 두 번 눌릴 수 있다. 이미 끝났으면 그때 알린 것을 그대로 둔다.
             LinkStatus stopped = LinkStatus.stoppedBy(problem);
             if ((usedBefore || session.wasUsed()) && TabNetworks.isWifiSwitchOn(this)) {
@@ -151,6 +176,10 @@ public final class LinkService extends VpnService {
 
     /** LINK 스레드에서 부른다. */
     void publish(LinkStatus status) {
+        if (!looping && status.vpn()) {
+            looping = true;
+            LINK.postDelayed(this::loop, 45_000);
+        }
         main.post(() -> {
             LinkStatus before = StatusHub.current();
             StatusHub.publish(status);
