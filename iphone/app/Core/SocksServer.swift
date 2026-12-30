@@ -108,7 +108,7 @@ final class SocksServer: @unchecked Sendable {
             guard configuration.entrance != entrance else { return }
             configuration.entrance = entrance
             linkDidChange()
-            sessions.values.filter { !linkWatch.isHere($0.address) }.forEach { $0.end(broken: true) }
+            endAbsentSessions()
         }
     }
 
@@ -385,15 +385,23 @@ final class SocksServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        let peer = connection.endpoint.ipv4, subnets = link?.subnets ?? []
         // 수신을 닫은 뒤에도 이미 줄 서 있던 연결이 올 수 있다.
-        guard listener != nil, sessions.count < Self.maximumSessions, configuration.entrance.welcomes(peer, in: subnets) else {
-            return connection.cancel()
-        }
+        guard listener != nil else { return connection.cancel() }
+        checkLink()  // 마지막으로 본 뒤에 주소가 바뀌었을 수 있다. 앱이 멈춰 있었으면 더 그렇다.
+        let peer = connection.endpoint.ipv4, subnets = link?.subnets ?? []
+        guard configuration.entrance.welcomes(peer, in: subnets) else { return connection.cancel() }
+        // 자리가 없으면, 주소가 사라져 돌아오기를 기다리는 연결보다 지금 온 연결이 먼저다.
+        if sessions.count >= Self.maximumSessions { endAbsentSessions() }
+        guard sessions.count < Self.maximumSessions else { return connection.cancel() }
         let session = SocksSession(client: connection, address: peer.flatMap(subnets.ownAddress),
                                    egress: egress, traffic: traffic, queue: queue, delegate: self)
         sessions[ObjectIdentifier(session)] = session
         session.start()
+    }
+
+    /// 지금 없는 주소로 들어온 연결을 끝낸다.
+    private func endAbsentSessions() {
+        sessions.values.filter { !linkWatch.isHere($0.address) }.forEach { $0.end(broken: true) }
     }
 
     private func endSessions() {

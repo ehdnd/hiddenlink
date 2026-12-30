@@ -12,6 +12,7 @@ import ipaddress
 import os
 import queue
 import random
+import resource
 import signal
 import socket
 import struct
@@ -814,13 +815,8 @@ def is_turned_away(server):
 
 
 def enter(server, port):
-    """The server looks at its addresses once a second and knows nobody from a new one before that."""
-    for _ in range(50):
-        try:
-            return open_tunnel(options.target_ip, port, server=server)
-        except (EOFError, OSError):
-            time.sleep(0.1)
-    raise AssertionError(f"nobody listens at {server}")
+    """Whoever is welcome gets in at once, even right after the server got this address."""
+    return open_tunnel(options.target_ip, port, server=server)
 
 
 def test_connections_and_changing_addresses():
@@ -945,6 +941,7 @@ def test_the_hotspot_is_closed_unless_asked():
 
 def flip_the_switch():
     os.kill(options.switch or options.open_switch, signal.SIGUSR1)
+    time.sleep(0.5)  # until the signal has arrived
 
 
 def test_the_switch_for_the_hotspot():
@@ -965,6 +962,25 @@ def test_the_switch_for_the_hotspot():
         assert is_alive(cable)
 
 
+def test_who_comes_is_more_important_than_who_left():
+    """There is room for 2048 connections. Those that wait for their address to come back do not take it from new ones."""
+    port = TcpTarget(echo).port
+    crowd = []
+    with hotspot_at("172.20.10.1"):
+        flip_the_switch()
+        try:
+            for _ in range(2048):
+                crowd.append(connect("172.20.10.1"))
+            assert is_turned_away("172.20.10.1"), "there is still room"
+            bridge("inet", "172.20.10.1", "delete")
+            bridge("inet", "172.20.10.17", "netmask", NETMASK)
+            enter("172.20.10.17", port).close()
+        finally:
+            for connection in crowd:
+                connection.close()
+            flip_the_switch()
+
+
 def test_the_switch_does_nothing_to_who_is_still_welcome():
     with open_tunnel(options.target_ip, TcpTarget(echo).port, server=options.target_ip) as connection:
         flip_the_switch()
@@ -977,7 +993,7 @@ GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 CABLE = [test_who_came_by_cable_is_not_forgotten, test_connections_and_changing_addresses]
 CLOSED = [test_the_hotspot_is_closed_unless_asked]
-SWITCH = [test_the_switch_for_the_hotspot]
+SWITCH = [test_the_switch_for_the_hotspot, test_who_comes_is_more_important_than_who_left]
 OPEN_SWITCH = [test_the_switch_does_nothing_to_who_is_still_welcome]
 
 
@@ -1015,6 +1031,7 @@ def main():
                         help="only try many codes: the server answers nobody new for ten minutes after that")
     options = parser.parse_args()
     options.target_ip = options.target_ip or own_address()
+    resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 
     if options.no_cellular:
         tests = NO_CELLULAR
