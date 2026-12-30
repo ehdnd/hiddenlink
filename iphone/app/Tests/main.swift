@@ -317,6 +317,8 @@ func testLaunchOptions() {
     expect(LaunchOptions(["-tablet", link, "-window"]).window, true)
     expect(LaunchOptions(["-tablet", "hiddenlink://tab?k=AAAA"]).rejected, ["-tablet"])
     expect(LaunchOptions(["-tablet"]).rejected, ["-tablet"])
+    expect(LaunchOptions(["-photo", "/tmp/tab.png"]).photo, "/tmp/tab.png")
+    expect(LaunchOptions(["-photo"]).rejected, ["-photo"])
 }
 
 // MARK: 에어드롭 통로

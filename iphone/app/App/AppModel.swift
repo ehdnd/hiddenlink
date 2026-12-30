@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
     @Published var isAskingToPair = false
     /// 짝을 지을지 물어볼 탭. 잘못된 링크로 열렸으면 nil.
     private(set) var candidate: PairedTablet?
+    /// 마지막으로 고른 사진에 짝을 지을 수 있는 QR 코드가 없었다.
+    @Published private(set) var photoHadNoCode = false
 
     /// 화면의 스위치.
     var isSwitchedOn: Bool {
@@ -118,6 +120,7 @@ final class AppModel: ObservableObject {
         if usesAirDrop { diary.start("앱을 엶") }
         if options.autostart || defaults.bool(forKey: Key.isOn) { turnOn() }
         if options.check { check() }
+        if let photo = options.photo { Task { await pair(withPhoto: FileManager.default.contents(atPath: photo)) } }
         if options.window { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.openAirDropWindow() } }
     }
 
@@ -152,9 +155,19 @@ final class AppModel: ObservableObject {
     func pair(with tablet: PairedTablet) {
         self.tablet = tablet
         defaults.set(tablet.text, forKey: Key.tablet)
+        photoHadNoCode = false
         usesAirDrop = true
         diary.add("탭과 짝을 지음")
         isSwitchedOn = true
+    }
+
+    /// 카메라를 쓸 수 없을 때, 탭 화면을 캡처한 사진으로 짝을 짓는다. 사용자가 직접 고른 사진이라 다시 묻지 않는다.
+    func pair(withPhoto photo: Data?) async {
+        if let photo, let tablet = await QrPhoto.tablet(in: photo) {
+            pair(with: tablet)
+        } else {
+            photoHadNoCode = true
+        }
     }
 
     func unpair() {
