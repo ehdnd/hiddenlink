@@ -39,7 +39,8 @@ extension ServerStatus {
     func glance(in surroundings: Surroundings) -> Glance {
         var glance = plainGlance(surroundings)
         if listener != .stopped && !surroundings.worksInBackground {
-            glance.detail = [glance.detail, "통화가 끝날 때까지 이 화면 켜 두기"].compactMap { $0 }.joined(separator: "\n")
+            // 통화 때문일 때가 많지만 아닐 수도 있다. 풀리면 저절로 사라진다.
+            glance.detail = [glance.detail, "지금은 이 화면 켜 두기"].compactMap { $0 }.joined(separator: "\n")
         }
         return glance
     }
@@ -57,14 +58,20 @@ extension ServerStatus {
         case .open:
             // 태블릿이 코드를 묻고 있으면 셀룰러에 문제가 있어도 코드부터 보여 준다.
             return codeGlance(surroundings) ?? cellularGlance(surroundings)
-                ?? (tablet == .connected ? Glance(cord: .whole, title: "연결됨", actions: [.turnOff]) : waiting)
+                ?? (tablet == .connected ? connected(surroundings) : waiting)
         }
     }
 
-    /// 처음 설정은 태블릿이 이끈다. 이 iPhone은 케이블이 꽂혔는지도, Wi-Fi가 태블릿의 것인지도 모른다.
+    /// 처음 설정은 태블릿이 이끈다. 이 iPhone은 케이블이 꽂혔는지도, Wi-Fi가 태블릿의 것인지도 모르므로 이어질 두 길을 늘 말한다.
     private var waiting: Glance {
-        let detail = isSelfAssigned ? "Wi-Fi 주소 없음, Wi-Fi 껐다 켜기" : linkAddress == nil ? "케이블이나 태블릿 Wi-Fi로" : nil
-        return Glance(cord: .ready, title: "태블릿 기다리는 중", detail: detail, actions: [.turnOff])
+        Glance(cord: .ready, title: "태블릿 기다리는 중",
+               detail: isSelfAssigned ? "Wi-Fi 주소 없음, Wi-Fi 껐다 켜기" : "태블릿 Wi-Fi나 케이블로 연결", actions: [.turnOff])
+    }
+
+    /// 이어지면 이 앱을 떠나도 되는지부터 궁금하다. 화면을 꺼도 얼마나 이어지는지는 아직 모르므로 말하지 않는다.
+    private func connected(_ surroundings: Surroundings) -> Glance {
+        Glance(cord: .whole, title: "연결됨",
+               detail: surroundings.worksInBackground ? "다른 앱을 써도 됨, 이 앱을 종료하면 끊김" : nil, actions: [.turnOff])
     }
 
     private func codeGlance(_ surroundings: Surroundings) -> Glance? {
@@ -133,7 +140,6 @@ struct Sample {
         switch name {
         case "off": status.listener = .stopped
         case "waiting": break
-        case "nowifi": status.linkAddress = nil
         case "noaddress": status.isSelfAssigned = true
         case "code": status.tablet = .withoutCode
         case "wrong": status.tablet = .wrongCode

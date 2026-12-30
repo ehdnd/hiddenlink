@@ -16,8 +16,8 @@ struct LinkAddress: Equatable {
     static func current(through kinds: [InterfaceAddress.Kind], alias: String? = nil) -> LinkAddress? {
         let all = InterfaceAddress.all().filter { alias == nil || $0.name == alias }
         let subnets = kinds.flatMap { kind in
-            // Wi-Fi만 볼 때가 아니면 스스로 정한 주소는 치지 않는다. 컴퓨터에 USB로 꽂기만 해도 그런 주소가 생긴다.
-            all.filter { $0.kind == kind && (kinds == [.wifi] || !isSelfAssigned($0.subnet.address)) }.map(\.subnet)
+            // Wi-Fi가 아니면 스스로 정한 주소는 치지 않는다. 컴퓨터에 USB로 꽂기만 해도 그런 주소가 생긴다.
+            all.filter { $0.kind == kind && (kind == .wifi || !isSelfAssigned($0.subnet.address)) }.map(\.subnet)
         }
         let own = subnets.map(\.address).filter { $0.count == 4 }
         return (own.first { !isSelfAssigned($0) } ?? own.first).map { LinkAddress(ipv4: $0, subnets: subnets) }

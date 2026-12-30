@@ -337,17 +337,17 @@ func testGlance() {
         see("태블릿을 받을 수 없음", "껐다 켜기", .loose, [.turnOff])
     }
 
-    // 케이블로는 언제나 받으므로 Wi-Fi가 없는 것은 문제가 아니다. 이어질 두 길만 말한다.
+    // 케이블로는 언제나 받으므로 Wi-Fi가 없는 것은 문제가 아니다. 붙어 있어도 태블릿의 것인지 모른다. 늘 이어질 두 길을 말한다.
     status.cellular = .available
     status.listener = .open
-    see("태블릿 기다리는 중", "케이블이나 태블릿 Wi-Fi로", .ready, [.turnOff])
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
     expect(status.linkText, "없음")
     status.linkAddress = "169.254.7.7"
     status.isSelfAssigned = true
     see("태블릿 기다리는 중", "Wi-Fi 주소 없음, Wi-Fi 껐다 켜기", .ready, [.turnOff])
     status.linkAddress = "192.168.0.5"
     status.isSelfAssigned = false
-    see("태블릿 기다리는 중", nil, .ready, [.turnOff])
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
     expect(status.linkText, "192.168.0.5")
 
     status.cellular = .unavailable
@@ -382,20 +382,20 @@ func testGlance() {
 
     status.tablet = .connected
     status.cellular = .detour
-    see("연결됨", nil, .whole, [.turnOff])
+    see("연결됨", "다른 앱을 써도 됨, 이 앱을 종료하면 끊김", .whole, [.turnOff])
     around.worksInBackground = false
-    see("연결됨", "통화가 끝날 때까지 이 화면 켜 두기", .whole, [.turnOff])
+    see("연결됨", "지금은 이 화면 켜 두기", .whole, [.turnOff])
     status.cellular = .silent
-    see("셀룰러 응답 없음", "신호 확인\n통화가 끝날 때까지 이 화면 켜 두기", .most, [.turnOff, .check])
+    see("셀룰러 응답 없음", "신호 확인\n지금은 이 화면 켜 두기", .most, [.turnOff, .check])
     status.upPerSecond = 1200
     status.downPerSecond = 3_400_000
     expect(status.downText, "3.4MB/초")
     expect(status.upText, "1.2KB/초")
 
     // ci/iphone/simulator.sh가 이 이름으로 화면을 찍는다.
-    let samples = ["off": "꺼짐", "waiting": "태블릿 기다리는 중", "nowifi": "태블릿 기다리는 중",
-                   "noaddress": "태블릿 기다리는 중", "code": "", "wrong": "", "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐",
-                   "vpn": "셀룰러 없음", "silent": "셀룰러 응답 없음", "connected": "연결됨", "call": "연결됨"]
+    let samples = ["off": "꺼짐", "waiting": "태블릿 기다리는 중", "noaddress": "태블릿 기다리는 중", "code": "", "wrong": "",
+                   "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐", "vpn": "셀룰러 없음", "silent": "셀룰러 응답 없음",
+                   "connected": "연결됨", "call": "연결됨"]
     for (name, title) in samples {
         expect(Sample(name).map { $0.status.glance(in: $0.surroundings).title }, title, name)
     }

@@ -42,7 +42,7 @@ struct SettingsView: View {
             Section {
                 Toggle("화면 켜두기", isOn: $model.keepsScreenOn)
             } footer: {
-                Text("화면을 끄면 연결이 끊길 때. 앱을 위로 밀어 종료하면 늘 끊김")
+                Text("화면을 끄면 연결이 끊길 때")
             }
             if model.isOn {
                 Section {

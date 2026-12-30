@@ -31,14 +31,14 @@ snap() { # snap <이름> <실행 인자>...
   echo "$name 화면을 찍지 못함"; SNAPS=1
 }
 SNAPS=0
-for state in off waiting nowifi noaddress code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
+for state in off waiting noaddress code wrong blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
 snap show-settings -show connected -settings
 for state in waiting code connected; do snap "land-$state" -show $state -landscape; done
 xcrun simctl ui "$DEVICE" appearance dark
 for state in off code connected; do snap "dark-$state" -show $state; done
 xcrun simctl ui "$DEVICE" appearance light
 xcrun simctl ui "$DEVICE" content_size accessibility-extra-extra-extra-large
-for state in off nowifi code blocked connected; do snap "large-$state" -show $state; done
+for state in off waiting code blocked connected; do snap "large-$state" -show $state; done
 xcrun simctl ui "$DEVICE" content_size large
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -egress any -port 7890 -code 123456 || exit 1

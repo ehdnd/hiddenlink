@@ -48,7 +48,8 @@ final class AppModel: ObservableObject {
         static let isOn = "isOn"
         static let code = "pairingCode"
         static let keepsScreenOn = "keepsScreenOn"
-        static let acceptsTethering = "acceptsTethering"
+        /// 1.8까지 쓴 "acceptsTethering"은 케이블을 쓰려고 켠 것일 수 있어 물려받지 않는다.
+        static let acceptsTethering = "acceptsHotspot"
     }
 
     private let defaults = UserDefaults.standard
@@ -158,7 +159,7 @@ final class AppModel: ObservableObject {
         guard tabletWatch.isLost != wasLost else { return }
         if tabletWatch.isLost {
             // 잠깐 끊겼다 바로 돌아오는 경우에는 알리지 않는다.
-            Notice.tabletLost.post(after: 5)
+            Notice.tabletLost.post(after: 5, acceptsTethering: acceptsTethering)
         } else {
             Notice.tabletLost.withdraw()
         }

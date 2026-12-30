@@ -10,12 +10,13 @@ enum Notice: String {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func post(after delay: TimeInterval) {
+    /// 개인용 핫스팟으로도 받고 있으면 둘 가운데 무엇이 끊겼는지 알 수 없다.
+    func post(after delay: TimeInterval, acceptsTethering: Bool = false) {
         let content = UNMutableNotificationContent()
         switch self {
         case .tabletLost:
             content.title = "태블릿과 연결 끊김"
-            content.body = "Wi-Fi 설정에서 태블릿의 숨김 Wi-Fi에 다시 연결"
+            content.body = acceptsTethering ? "Wi-Fi나 개인용 핫스팟 확인" : "Wi-Fi 설정에서 태블릿의 숨김 Wi-Fi에 다시 연결"
         case .suspended:
             content.title = "히든링크 멈춤"
             content.body = "눌러서 다시 켜기"
