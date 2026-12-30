@@ -54,13 +54,7 @@ public final class SystemPermission extends Instrumentation {
         super.onStart();
         UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY);
         allowVpnFor(shell);
-        try {
-            shell.adoptShellPermissionIdentity(NAME);
-        } catch (SecurityException e) { // 셸은 권한을 한 번에 한 앱에만 빌려준다.
-            Log.w(TAG, "셸의 권한을 다른 앱이 빌리고 있음", e);
-            PermissionService.onTaken(getTargetContext(), byApp);
-            return;
-        }
+        shell.adoptShellPermissionIdentity(NAME);
         PermissionService.onBorrowed(getTargetContext(), byApp);
         // finish()를 부르면 권한이 돌아가므로 부르지 않는다.
     }

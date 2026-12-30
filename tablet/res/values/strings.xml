@@ -200,9 +200,6 @@
     <string name="still_on_wifi">탭이 아직 Wi-Fi에 연결되어 있습니다. 아이폰 핫스팟이면 Wi-Fi 설정에서 끊고 지워 주세요.</string>
     <string name="permission_forgotten">다시 페어링해 주세요</string>
     <string name="permission_forgotten_guide">무선 디버깅이 이 앱을 잊었습니다. 새 페어링 코드가 필요합니다.</string>
-    <string name="permission_taken">다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다</string>
-    <string name="permission_taken_guide">Android는 이 권한을 한 번에 한 앱에만 빌려줍니다. 히든링크처럼 숨김 Wi-Fi를 만드는 다른 앱을 강제 종료한 뒤 다시 받으세요. 강제 종료한 앱은 나중에 권한을 새로 받아야 합니다.</string>
-    <string name="permission_again">다시 받기</string>
     <string name="permission_failed">권한을 받지 못했습니다</string>
     <string name="permission_failed_guide">삼성 탭이면 설정 &gt; 보안 및 개인정보 보호 &gt; ‘보안 위험 자동 차단’이 꺼져 있는지 먼저 확인하세요. 그다음 무선 디버깅을 껐다가 켠 뒤 다시 페어링해 보세요.</string>
     <string name="permission_gave_up_guide">탭을 다시 켜면서 사라진 권한을 앱이 혼자 받지 못했습니다. 눌러서 다시 받아 두세요.</string>
