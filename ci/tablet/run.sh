@@ -216,6 +216,7 @@ check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+check '오간 양이 화면에 나옴' see '켠 뒤로 오간 양 [0-9.]+ MB' 5; shot total
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
