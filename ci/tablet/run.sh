@@ -171,6 +171,7 @@ get_permission() {
   check '권한을 빌림' wait_for 25 borrowed
   # 앱은 권한을 빌리면 바로 숨김 Wi-Fi를 켠다. 그래서 일반 Wi-Fi가 꺼지면 시스템도 무선 디버깅을 끈다(16)
   check '무선 디버깅은 사용자가 켠 그대로 둠' eval '! debugging_off || [ "$(debugging_set_by)" = android ]'
+  adb shell dumpsys settings | grep 'name:adb_wifi_enabled' | head -3 # 임시
   check '페어링이 7일 뒤에 지워지지 않게 함' wait_for 10 pairing_kept
   adb shell cmd statusbar collapse; sleep 1; shot borrowed
 }
@@ -372,6 +373,7 @@ if [ "$SDK" -ge 36 ]; then
   check '앱이 켠 무선 디버깅이 켜진 채 남음' eval 'not borrowed && not debugging_off'
   open_app; check '앱을 다시 열면 권한을 혼자 빌림' wait_for 60 borrowed
   check '남아 있던 무선 디버깅까지 끔' wait_for 10 debugging_off; check '이 앱이 끔' [ "$(debugging_set_by)" = $PKG ]
+  adb shell dumpsys settings | grep 'name:adb_wifi_enabled' | head -3 # 임시
   adb shell am force-stop $PKG; adb shell settings put global adb_wifi_enabled 1; sleep 3 # 사용자가 켠 것
   open_app; check '권한을 혼자 다시 빌림' wait_for 60 borrowed; sleep 3
   check '사용자가 켠 무선 디버깅은 그대로 둠' not debugging_off; adb shell settings put global adb_wifi_enabled 0
