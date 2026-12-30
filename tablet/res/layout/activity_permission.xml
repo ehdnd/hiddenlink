@@ -33,6 +33,7 @@
         android:id="@+id/permission_taken"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:accessibilityPaneTitle="@string/permission_taken"
         android:clipToPadding="false"
         android:paddingHorizontal="@dimen/form_side"
         android:paddingBottom="24dp"
@@ -50,7 +51,6 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:accessibilityHeading="true"
-                android:accessibilityLiveRegion="polite"
                 android:text="@string/permission_taken" />
 
             <TextView
