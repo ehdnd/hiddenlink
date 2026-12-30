@@ -87,9 +87,11 @@ final class HiddenAp {
             return;
         }
         if (shutdown.isGoingOn(SystemClock.elapsedRealtime())) {
+            Log.i(TAG, "전에 켠 숨김 Wi-Fi가 다 꺼지기를 기다림");
             link.postDelayed(this::start, SHUTDOWN_POLL_MS);
             return;
         }
+        shutdown.requested();
         try {
             Log.i(TAG, "@요청 대역 " + bandsToTry.element());
             request(configuration(settings, bandsToTry.element()));
@@ -167,7 +169,7 @@ final class HiddenAp {
         if (cause instanceof SecurityException) {
             listener.onWifiFailed(Problem.WIFI_UNSUPPORTED);
         } else if (cause instanceof IllegalStateException && busyRetriesLeft-- > 0) {
-            // 방금 끈 Wi-Fi가 시스템에서 아직 정리되지 않았다.
+            // 답을 듣기 전에 닫은 앞의 요청이 아직 시스템에 남아 있다. 답이 오면 onStarted()가 그 Wi-Fi를 끈다.
             link.postDelayed(this::start, BUSY_RETRY_MS);
         } else {
             tryNextBand(Problem.WIFI_START_FAILED);

@@ -41,7 +41,7 @@ jobs:
           path: ci/tablet/other-vpn/build/other-vpn.apk
           retention-days: 1
   emulator:
-    name: 걸리는 시간 API ${{ matrix.api }} ${{ matrix.n }}
+    name: 마지막 판 API ${{ matrix.api }} ${{ matrix.n }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
