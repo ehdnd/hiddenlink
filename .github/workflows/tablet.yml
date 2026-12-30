@@ -49,6 +49,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { api: "33", image: google_apis }
+          - { api: "34", image: google_apis }
+          - { api: "35", image: google_apis }
           - { api: "36", image: google_apis_playstore } # 디버깅용이 아닌 정식 빌드
           - { api: "37.0", image: google_apis }
     steps:
