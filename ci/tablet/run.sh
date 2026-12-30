@@ -436,6 +436,12 @@ if [ "$SDK" -ge 36 ]; then
   adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
   attach 25 run_on_pc; check '권한을 빌림' borrowed; check '앱이 다시 열림' see '^연결 시작$' 15; tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+  step 'PC로 권한을 받아 쓰던 앱을 업데이트했을 때'
+  adb install -r "$APK" >/dev/null; check '권한이 사라짐' wait_for 5 not borrowed
+  check '다시 받으라고 알림' wait_for 20 noticed '숨김 Wi-Fi 권한이 필요합니다'
+  adb shell cmd statusbar expand-notifications; sleep 2; shot reminder
+  check '알림을 누르면 받는 방법이 나옴' eval 'tap "^숨김 Wi-Fi 권한이 필요합니다$" 0 && see "^PC로 받기 \(권장\)$" 10'
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '알림이 사라짐' wait_for 5 not noticed '숨김 Wi-Fi 권한이 필요합니다'
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
 fi
 
