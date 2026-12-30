@@ -109,7 +109,7 @@ transports() { # VPN에 붙은 네트워크 표시
   adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o -m1 'Transports: [A-Z_|]*VPN[A-Z_|]*'
 }
 warned() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep 'id=4 ' >/dev/null; }
-LEFT_ON='^탭의 일반 Wi-Fi가 켜져 있습니다$'
+LEFT_ON='^태블릿의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
 ap_ready() { [ "$(ap_broadcast)" ]; }
@@ -306,7 +306,7 @@ if [ "$ROOT" ]; then
   check '다른 핫스팟을 고름' tap '^다른 핫스팟 사용$' 8; tap '^저장$' 15; sleep 1
   tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
   check '탭은 여전히 일반 Wi-Fi에 붙어 있음' on_wifi
-  check '화면이 경고함' see '^탭이 일반 Wi-Fi에도 연결되어 있습니다$' 5; shot other-wifi
+  check '화면이 경고함' see '^태블릿이 일반 Wi-Fi에도 연결되어 있습니다$' 5; shot other-wifi
   check '알림이 경고함' warned
   echo "VPN의 표시: $(transports)"; check 'VPN에 Wi-Fi 표시가 붙지 않음' [ "$(transports)" = 'Transports: VPN' ]
   netstats; WIFI_USED=$(used 1 2000); VPN_USED=$(used 17 2000) # 2000 = 요청을 보내는 셸
@@ -316,7 +316,7 @@ if [ "$ROOT" ]; then
   check '내려받은 양은 VPN 사용량에만 기록됨' [ "$(used 1 2000)" = "$WIFI_USED" -a "$(used 17 2000)" -gt "$VPN_USED" ]
   adb shell svc wifi disable
   check '일반 Wi-Fi를 끊으면 경고가 사라짐' wait_for 10 not warned; sleep 1
-  check '화면의 경고도 사라짐' not see '^탭이 일반 Wi-Fi에도' 0
+  check '화면의 경고도 사라짐' not see '^태블릿이 일반 Wi-Fi에도' 0
   check '연결은 이어짐' fetch 1.1.1.1 / 301
 
   step '다른 핫스팟이 일반 Wi-Fi가 쓰던 인터페이스에 켜졌을 때'
