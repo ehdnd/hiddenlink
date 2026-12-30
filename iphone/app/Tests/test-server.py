@@ -6,11 +6,13 @@ network address, because the server must refuse loopback destinations.
 """
 import argparse
 import collections
+import contextlib
 import hashlib
 import ipaddress
 import os
 import queue
 import random
+import signal
 import socket
 import struct
 import subprocess
@@ -22,6 +24,7 @@ import traceback
 MAGIC_NAME = "sp.v2.udp-over-tcp.arpa"
 FRAMED = 0x81
 TIMEOUT = 15
+NETMASK = "255.255.255.240"
 
 
 # Targets
@@ -36,7 +39,7 @@ class TcpTarget:
     def accept(self):
         while True:
             connection, _ = self.listener.accept()
-            connection.settimeout(60)
+            connection.settimeout(120)  # Some connections are left alone for more than a minute.
             threading.Thread(target=self.serve, args=(connection,), daemon=True).start()
 
     def serve(self, connection):
@@ -744,9 +747,85 @@ def test_codes_cannot_be_guessed():
     assert answer_to(options.code) == b""
 
 
-def test_cable_connections_do_not_depend_on_the_address():
-    """The tablet on the cable seems to be on this device, whatever happens to the hotspot, which is bridge100 here."""
-    netmask = "255.255.255.240"
+# The ways in. The hotspot is bridge100 here.
+
+def bridge(*arguments):
+    subprocess.run(["sudo", "ifconfig", "bridge100", *arguments], check=True)
+
+
+@contextlib.contextmanager
+def hotspot_at(address):
+    bridge("create")
+    try:
+        bridge("inet", address, "netmask", NETMASK, "up")
+        yield
+    finally:
+        bridge("destroy")
+
+
+@contextlib.contextmanager
+def entering_by_cable():
+    """One connection stays, and others come and go all the time. Nothing may happen to them."""
+    port = TcpTarget(echo).port
+    finished = threading.Event()
+    failures = []
+
+    def keep_entering():
+        while not finished.wait(0.01):
+            try:
+                open_tunnel(options.target_ip, port).close()
+            except (AssertionError, EOFError, OSError) as error:
+                failures.append(repr(error))
+
+    with open_tunnel(options.target_ip, port) as connection:
+        entering = threading.Thread(target=keep_entering)
+        entering.start()
+        try:
+            yield connection
+            assert is_alive(connection), "the connection that stayed was dropped"
+        finally:
+            finished.set()
+            entering.join()
+    assert not failures, f"{len(failures)} connections failed meanwhile: {failures[:3]}"
+
+
+def is_alive(connection):
+    try:
+        connection.sendall(b"ping")
+        return receive(connection, 4) == b"ping"
+    except (EOFError, OSError):
+        return False
+
+
+def ask_for_the_code(server=None):
+    """Like a tablet that does not know the code yet. It asks and leaves."""
+    with connect(server) as visitor:
+        visitor.sendall(b"\5\1\2")
+        assert receive(visitor, 2) == b"\5\2"
+
+
+def is_turned_away(server):
+    """Whoever is not welcome gets no answer."""
+    with connect(server) as stranger:
+        try:
+            return stranger.recv(1) == b""
+        except ConnectionResetError:
+            return True
+
+
+def enter(server, port):
+    """The server looks at its addresses once a second and knows nobody from a new one before that."""
+    for _ in range(50):
+        try:
+            return open_tunnel(options.target_ip, port, server=server)
+        except (EOFError, OSError):
+            time.sleep(0.1)
+    raise AssertionError(f"nobody listens at {server}")
+
+
+def test_connections_and_changing_addresses():
+    """The tablet on the cable does not care about addresses. A connection from the hotspot belongs to the address
+    that it came to. This may be gone for up to 60 s, and the other addresses do not matter."""
     endings = queue.Queue()
 
     def echo_until_dropped(connection):
@@ -758,95 +837,114 @@ def test_cable_connections_do_not_depend_on_the_address():
         else:
             endings.put("end")
 
-    port = TcpTarget(echo).port
-    port_for_hotspot = TcpTarget(echo_until_dropped).port
-    finished = threading.Event()
-    failures = []
+    block = os.urandom(1 << 16)
+    size = 60
 
-    def keep_entering():
-        while not finished.wait(0.01):
-            try:
-                open_tunnel(options.target_ip, port).close()
-            except (AssertionError, EOFError, OSError) as error:
-                failures.append(repr(error))
+    def trickle(connection):
+        """On its way when the address goes, and done soon after. A sleep takes up to 0.13 s on GitHub's Macs."""
+        for _ in range(size):
+            connection.sendall(block)
+            time.sleep(0.05)
+        connection.shutdown(socket.SHUT_WR)
 
-    def bridge(*arguments):
-        subprocess.run(["sudo", "ifconfig", "bridge100", *arguments], check=True)
+    # Without anybody on the cable there is nobody left as soon as the address is gone. When it is back, so is the
+    # tablet, unless nothing comes through for 20 s. All of that is in the log of the server.
+    with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(echo).port) as quiet:
+        ask_for_the_code("172.20.10.1")
+        time.sleep(1.5)  # The server looks at its addresses and tells its state once a second.
+        bridge("inet", "172.20.10.1", "delete")
+        time.sleep(2.5)
+        bridge("inet", "172.20.10.1", "netmask", NETMASK)
+        time.sleep(24)
+        assert is_alive(quiet)
+        time.sleep(1.5)
+        bridge("inet", "172.20.10.1", "delete")
+        time.sleep(1.5)
 
-    def is_alive(connection):
-        try:
-            connection.sendall(b"ping")
-            return receive(connection, 4) == b"ping"
-        except (EOFError, OSError):
-            return False
-
-    def enter(address):
-        """The server looks at its addresses once a second and knows nobody from a new one before that."""
-        for _ in range(50):
-            try:
-                return open_tunnel(options.target_ip, port_for_hotspot, server=address)
-            except (EOFError, OSError):
-                time.sleep(0.1)
-        raise AssertionError(f"nobody listens at {address}")
-
-    cable = open_tunnel(options.target_ip, port)
-    entering = threading.Thread(target=keep_entering)
-    entering.start()
-    try:
-        with connect(options.target_ip) as stranger:  # not from the cable
-            try:
-                expect_closed(stranger)
-            except ConnectionResetError:
-                pass
-        bridge("create")
-        try:
-            bridge("inet", "172.20.10.1", "netmask", netmask, "up")
-            hotspot = enter("172.20.10.1")
-            time.sleep(1.5)  # The server also tells its state once a second.
+    port = TcpTarget(echo_until_dropped).port
+    digests = queue.Queue()
+    with entering_by_cable() as cable:
+        assert is_turned_away(options.target_ip), "neither the cable nor the hotspot"
+        with hotspot_at("172.20.10.1"):
+            hotspot = enter("172.20.10.1", port)
+            download = enter("172.20.10.1", TcpTarget(trickle).port)
+            threading.Thread(target=lambda: digests.put(digest_of(download)), daemon=True).start()
+            time.sleep(1.5)
             assert is_alive(cable) and is_alive(hotspot)
-            assert endings.empty(), "dropped without a reason"
             bridge("inet", "172.20.10.1", "delete")
-            bridge("inet", "172.20.10.3", "netmask", netmask)
-            assert endings.get(timeout=TIMEOUT) == "reset"
+            time.sleep(3)
             assert is_alive(cable), "dropped with the address of the hotspot"
-            another_hotspot = enter("172.20.10.3")
-            assert is_alive(cable) and is_alive(another_hotspot)
-        finally:
-            bridge("destroy")
-        assert endings.get(timeout=TIMEOUT) == "reset"
+            bridge("inet", "172.20.10.1", "netmask", NETMASK)
+            assert is_alive(hotspot), "dropped although the address came back"
+            assert digests.get(timeout=TIMEOUT) == hashlib.sha256(block * size).hexdigest(), "the download was cut"
+            assert endings.empty(), "dropped without a reason"
+
+            # This device is somewhere else for a while. Then it has both addresses, and in the end the first one again.
+            bridge("inet", "172.20.10.1", "delete")
+            bridge("inet", "172.20.10.17", "netmask", NETMASK)
+            elsewhere = enter("172.20.10.17", port)
+            assert is_alive(cable) and is_alive(elsewhere)
+            bridge("inet", "172.20.10.1", "netmask", NETMASK, "alias")
+            assert is_alive(hotspot), "dropped because of another address"
+            bridge("inet", "172.20.10.17", "delete")
+            assert endings.get(timeout=75) == "reset", "kept although its address is gone for good"
+            assert is_alive(cable) and is_alive(hotspot), "dropped with another address"
         time.sleep(1.5)
         assert is_alive(cable), "dropped with the hotspot"
-    finally:
-        finished.set()
-        entering.join()
-    assert not failures, f"{len(failures)} connections failed meanwhile: {failures[:3]}"
-    for connection in (cable, hotspot, another_hotspot):
+    for connection in (hotspot, download, elsewhere):
         connection.close()
+
+    # A tablet that came by cable a moment ago is still here without the address. This is in the log, too.
+    with hotspot_at("172.20.10.1"):
+        time.sleep(1.5)
+        open_tunnel(options.target_ip, port).close()
+        time.sleep(1.5)
+    time.sleep(1.5)
+
+
+def test_a_visitor_on_the_cable_is_not_forgotten():
+    """Nobody else was here yet. What the server says about it is in its log."""
+    ask_for_the_code()
+    with hotspot_at("172.20.10.1"):
+        time.sleep(2.5)
+        ask_for_the_code()
+    time.sleep(2.5)
 
 
 def test_the_hotspot_is_closed_unless_asked():
-    """The cable needs no switch, but whoever shares the hotspot, which is bridge100 here, gets no answer."""
-    port = TcpTarget(echo).port
-    subprocess.run(["sudo", "ifconfig", "bridge100", "create"], check=True)
-    try:
-        subprocess.run(["sudo", "ifconfig", "bridge100", "inet", "172.20.10.1", "netmask", "255.255.255.240", "up"], check=True)
+    """The cable needs no switch, but the hotspot does."""
+    with entering_by_cable(), hotspot_at("172.20.10.1"):
         for _ in range(8):  # The server looks at its addresses once a second.
             time.sleep(0.5)
-            with connect("172.20.10.1") as stranger:
-                try:
-                    expect_closed(stranger)
-                except ConnectionResetError:
-                    pass
-            open_tunnel(options.target_ip, port).close()
-    finally:
-        subprocess.run(["sudo", "ifconfig", "bridge100", "destroy"], check=True)
+            assert is_turned_away("172.20.10.1")
+
+
+def test_the_switch_for_the_hotspot():
+    """It takes effect at once and does nothing to the cable."""
+    def flip():
+        os.kill(options.switch, signal.SIGUSR1)
+
+    port = TcpTarget(echo).port
+    with entering_by_cable() as cable, hotspot_at("172.20.10.1"):
+        assert is_turned_away("172.20.10.1")
+        flip()
+        with enter("172.20.10.1", port) as hotspot:
+            assert is_alive(hotspot) and is_alive(cable)
+            flip()
+            try:
+                expect_closed(hotspot)
+            except ConnectionResetError:
+                pass
+        assert is_turned_away("172.20.10.1")
+        assert is_alive(cable)
 
 
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
-CABLE = [test_cable_connections_do_not_depend_on_the_address]
+CABLE = [test_a_visitor_on_the_cable_is_not_forgotten, test_connections_and_changing_addresses]
 CLOSED = [test_the_hotspot_is_closed_unless_asked]
+SWITCH = [test_the_switch_for_the_hotspot]
 
 
 def own_address():
@@ -870,9 +968,12 @@ def main():
     parser.add_argument("--no-cellular", action="store_true",
                         help="the server runs with --egress cellular on a machine without cellular")
     parser.add_argument("--cable", action="store_true",
-                        help="only change the address: the server runs with --tethering --link bridge100. Uses sudo ifconfig")
+                        help="only change the address: the server runs with --tethering --link bridge100 and knows nobody yet. "
+                             "Uses sudo ifconfig")
     parser.add_argument("--closed-hotspot", action="store_true",
                         help="only enter from the hotspot: the server runs with --wifi --link bridge100. Uses sudo ifconfig")
+    parser.add_argument("--switch", type=int, metavar="PID",
+                        help="only flip the switch of the same server, which is process PID. Uses sudo ifconfig")
     parser.add_argument("--guessing", action="store_true",
                         help="only try many codes: the server answers nobody new for ten minutes after that")
     options = parser.parse_args()
@@ -886,9 +987,11 @@ def main():
         tests = CABLE
     elif options.closed_hotspot:
         tests = CLOSED
+    elif options.switch:
+        tests = SWITCH
     else:
         tests = [test for name, test in globals().items()
-                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE + CLOSED and (options.slow or test not in SLOW)]
+                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE + CLOSED + SWITCH and (options.slow or test not in SLOW)]
     failures = 0
     for test in tests:
         try:
