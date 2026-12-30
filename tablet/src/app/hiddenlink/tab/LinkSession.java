@@ -37,6 +37,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private final ConnectivityManager connectivity;
     private final Handler link;
     private final RestartBudget wifiRestarts = new RestartBudget();
+    private final TrafficMeter meter;
     private final RestartBudget engineRestarts = new RestartBudget();
     private LinkSettings settings;
     private LinkStatus status = LinkStatus.STOPPED;
@@ -49,7 +50,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private int pollsWithoutAddress;
     private Engine engine; // 다시 실행하기를 기다리는 동안에는 null
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
-    private SpeedMeter speedMeter;
     private PhoneState reportedPhone = PhoneState.IDLE;
     /** 처음 연결될 때 연 VPN. 쥐고 있는 동안에는 엔진이 죽어도 닫히지 않아 앱들이 다른 네트워크로 새지 않는다. */
     private ParcelFileDescriptor tun;
@@ -57,12 +57,13 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private long behindOtherVpnSince; // 다른 VPN에 가려져 있지 않으면 0
     private final Runnable showReportedPhone = () -> show(status.withPhone(reportedPhone));
 
-    LinkSession(LinkService service, Handler link, LinkSettings settings) {
+    LinkSession(LinkService service, Handler link, LinkSettings settings, TrafficMeter meter) {
         this.service = service;
         this.wifi = service.getSystemService(WifiManager.class);
         this.connectivity = service.getSystemService(ConnectivityManager.class);
         this.link = link;
         this.settings = settings;
+        this.meter = meter;
     }
 
     void start() {
@@ -229,7 +230,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (status.vpn()) {
             declareVpn();
         }
-        showSpeed();
+        showTraffic();
         later(this::pollNetworks, status.nets().isEmpty() ? POLL_WITHOUT_WIFI_MS : POLL_MS);
         if (!giveWayToOtherVpn()) {
             restartWifiWithoutAddress(); // 둘 다 세션을 닫을 수 있으므로 맨 끝에 둔다.
@@ -258,7 +259,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     }
 
     private void startEngine() {
-        speedMeter = new SpeedMeter();
         try {
             engine = new Engine(service.getApplicationInfo().nativeLibraryDir + "/libhlengine.so",
                     link, this);
@@ -279,7 +279,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         engine = null;
         engineReady = false;
         reportedPhone = PhoneState.IDLE;
-        show(status.withPhone(PhoneState.IDLE).withSpeed(SpeedMeter.Speed.ZERO));
+        meter.restart();
+        show(status.withPhone(PhoneState.IDLE));
+        showTraffic();
         long delay = engineRestarts.nextDelay(SystemClock.elapsedRealtime());
         if (delay == RestartBudget.GIVE_UP) {
             service.stopBecause(Problem.ENGINE_FAILED);
@@ -309,8 +311,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                 openVpn();
             }
         } else if (event instanceof EngineProtocol.Event.Stats stats) {
-            speedMeter.update(SystemClock.elapsedRealtime(), stats.up(), stats.down());
-            showSpeed();
+            meter.update(SystemClock.elapsedRealtime(), stats.up(), stats.down());
+            showTraffic();
         } else if (event instanceof EngineProtocol.Event.Log entry) {
             Log.i(TAG, "엔진 " + entry.level() + ": " + entry.message());
         }
@@ -411,8 +413,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
     }
 
-    private void showSpeed() {
-        show(status.withSpeed(speedMeter.current(SystemClock.elapsedRealtime())));
+    private void showTraffic() {
+        show(status.withTraffic(meter.current(SystemClock.elapsedRealtime())));
     }
 
     private void show(LinkStatus next) {
