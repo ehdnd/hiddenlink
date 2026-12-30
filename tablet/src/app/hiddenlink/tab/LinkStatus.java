@@ -11,7 +11,7 @@ import java.util.List;
  * @param problem   연결이 멈춘 이유. 사용자가 멈췄거나 잘 돌고 있으면 null.
  */
 record LinkStatus(Wifi wifi, List<Net> nets, OtherWifi otherWifi, PhoneState phone, boolean vpn,
-                  SpeedMeter.Speed speed, Problem problem) {
+                  TrafficMeter.Traffic traffic, Problem problem) {
 
     enum Wifi {
         OFF, STARTING,
@@ -42,36 +42,36 @@ record LinkStatus(Wifi wifi, List<Net> nets, OtherWifi otherWifi, PhoneState pho
 
     static LinkStatus stoppedBy(Problem problem) {
         return new LinkStatus(Wifi.OFF, List.of(), OtherWifi.NONE, PhoneState.IDLE, false,
-                SpeedMeter.Speed.ZERO, problem);
+                TrafficMeter.Traffic.NONE, problem);
     }
 
     /** 멈춰 있는 동안 멈춘 이유만 바꾼다. null이면 이유를 지운다. */
     LinkStatus withProblem(Problem newProblem) {
-        return new LinkStatus(wifi, nets, otherWifi, phone, vpn, speed, newProblem);
+        return new LinkStatus(wifi, nets, otherWifi, phone, vpn, traffic, newProblem);
     }
 
     LinkStatus withWifi(Wifi newWifi) {
-        return new LinkStatus(newWifi, nets, otherWifi, phone, vpn, speed, problem);
+        return new LinkStatus(newWifi, nets, otherWifi, phone, vpn, traffic, problem);
     }
 
     LinkStatus withNets(List<Net> newNets) {
-        return new LinkStatus(wifi, newNets, otherWifi, phone, vpn, speed, problem);
+        return new LinkStatus(wifi, newNets, otherWifi, phone, vpn, traffic, problem);
     }
 
     LinkStatus withOtherWifi(OtherWifi newOtherWifi) {
-        return new LinkStatus(wifi, nets, newOtherWifi, phone, vpn, speed, problem);
+        return new LinkStatus(wifi, nets, newOtherWifi, phone, vpn, traffic, problem);
     }
 
     LinkStatus withPhone(PhoneState newPhone) {
-        return new LinkStatus(wifi, nets, otherWifi, newPhone, vpn, speed, problem);
+        return new LinkStatus(wifi, nets, otherWifi, newPhone, vpn, traffic, problem);
     }
 
     LinkStatus withVpn(boolean newVpn) {
-        return new LinkStatus(wifi, nets, otherWifi, phone, newVpn, speed, problem);
+        return new LinkStatus(wifi, nets, otherWifi, phone, newVpn, traffic, problem);
     }
 
-    LinkStatus withSpeed(SpeedMeter.Speed newSpeed) {
-        return new LinkStatus(wifi, nets, otherWifi, phone, vpn, newSpeed, problem);
+    LinkStatus withTraffic(TrafficMeter.Traffic newTraffic) {
+        return new LinkStatus(wifi, nets, otherWifi, phone, vpn, newTraffic, problem);
     }
 
     boolean running() {

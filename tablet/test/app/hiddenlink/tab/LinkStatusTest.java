@@ -63,7 +63,7 @@ public class LinkStatusTest {
         assertEquals(OtherWifi.CONNECTED, warned.otherWifi());
         assertShows(warned, Headline.CONNECTED, Step.DONE, Step.DONE, Step.DONE);
         assertEquals(OtherWifi.CONNECTED, warned.withWifi(Wifi.EXTERNAL).withNets(List.of())
-                .withPhone(PhoneState.IDLE).withVpn(false).withSpeed(SpeedMeter.Speed.ZERO).otherWifi());
+                .withPhone(PhoneState.IDLE).withVpn(false).withTraffic(TrafficMeter.Traffic.NONE).otherWifi());
         assertEquals(connected, warned.withOtherWifi(OtherWifi.NONE));
         assertEquals(OtherWifi.NONE, LinkStatus.STOPPED.otherWifi());
         assertShows(LinkStatus.STOPPED.withOtherWifi(OtherWifi.LEFT_ON), Headline.STOPPED,

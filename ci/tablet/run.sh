@@ -16,7 +16,8 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
-  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; adb shell cmd wifi status | head -8; fi
+  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -109,7 +110,7 @@ transports() { # VPN에 붙은 네트워크 표시
   adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | grep -o -m1 'Transports: [A-Z_|]*VPN[A-Z_|]*'
 }
 warned() { adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep 'id=4 ' >/dev/null; }
-LEFT_ON='^탭의 일반 Wi-Fi가 켜져 있습니다$'
+LEFT_ON='^태블릿의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
 ap_ready() { [ "$(ap_broadcast)" ]; }
@@ -216,6 +217,7 @@ check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴' see "$TOTAL" 5; shot total
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
@@ -239,6 +241,12 @@ if [ "$ROOT" ]; then
   check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
   check '다시 연결되었다고 나옴' see '^연결되었습니다$' 10
 fi
+
+step '연결된 채로 숨김 Wi-Fi의 설정을 바꿨을 때'
+tap '^설정$' 10; check '주파수를 바꿈' tap '^2\.4 GHz$' 10
+check '처음부터 다시 시작함' run_until_log 15 HiddenLink '엔진 종료' tap '^저장$' 15
+check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+check '오간 양은 이어서 셈' see "$TOTAL" 5
 
 step '연결 끊기'
 tap '^연결 끊기$' 10
@@ -306,7 +314,7 @@ if [ "$ROOT" ]; then
   check '다른 핫스팟을 고름' tap '^다른 핫스팟 사용$' 8; tap '^저장$' 15; sleep 1
   tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
   check '탭은 여전히 일반 Wi-Fi에 붙어 있음' on_wifi
-  check '화면이 경고함' see '^탭이 일반 Wi-Fi에도 연결되어 있습니다$' 5; shot other-wifi
+  check '화면이 경고함' see '^태블릿이 일반 Wi-Fi에도 연결되어 있습니다$' 5; shot other-wifi
   check '알림이 경고함' warned
   echo "VPN의 표시: $(transports)"; check 'VPN에 Wi-Fi 표시가 붙지 않음' [ "$(transports)" = 'Transports: VPN' ]
   netstats; WIFI_USED=$(used 1 2000); VPN_USED=$(used 17 2000) # 2000 = 요청을 보내는 셸
@@ -316,7 +324,7 @@ if [ "$ROOT" ]; then
   check '내려받은 양은 VPN 사용량에만 기록됨' [ "$(used 1 2000)" = "$WIFI_USED" -a "$(used 17 2000)" -gt "$VPN_USED" ]
   adb shell svc wifi disable
   check '일반 Wi-Fi를 끊으면 경고가 사라짐' wait_for 10 not warned; sleep 1
-  check '화면의 경고도 사라짐' not see '^탭이 일반 Wi-Fi에도' 0
+  check '화면의 경고도 사라짐' not see '^태블릿이 일반 Wi-Fi에도' 0
   check '연결은 이어짐' fetch 1.1.1.1 / 301
 
   step '다른 핫스팟이 일반 Wi-Fi가 쓰던 인터페이스에 켜졌을 때'
@@ -435,6 +443,13 @@ if [ "$SDK" -ge 36 ]; then
   adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
   attach 25 run_on_pc; check '권한을 빌림' borrowed; check '앱이 다시 열림' see '^연결 시작$' 15; tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+  step 'PC로 권한을 받아 쓰던 앱을 업데이트했을 때'
+  adb install -r "$APK" >/dev/null; check '권한이 사라짐' wait_for 5 not borrowed
+  NEEDED='숨김 Wi-Fi 권한이 필요합니다'; check '다시 받으라고 알림' wait_for 20 noticed "$NEEDED"
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '알림이 사라짐' wait_for 5 not noticed "$NEEDED"
+  adb install -r "$APK" >/dev/null; check '또 업데이트하면 또 알림' wait_for 20 noticed "$NEEDED"
+  adb shell cmd statusbar expand-notifications; sleep 2; shot reminder
+  check '알림을 누르면 받는 방법이 나옴' eval 'tap "^$NEEDED$" 0 && see "^PC로 받기 \(권장\)$" 10'
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
 fi
 
