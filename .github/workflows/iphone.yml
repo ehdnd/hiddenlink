@@ -14,11 +14,11 @@ concurrency:
 
 jobs:
   server:
-    name: 멈춤 재기 ${{ matrix.n }}
+    name: 입구 시험 되풀이 ${{ matrix.n }}
     runs-on: macos-latest
-    timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
     steps:
       - uses: actions/checkout@v5
       - run: iphone/app/build-cli.sh
-      - run: ci/iphone/stall.sh
+      - run: ci/iphone/repeat.sh
