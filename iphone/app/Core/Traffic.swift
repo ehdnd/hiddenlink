@@ -13,8 +13,6 @@ final class Traffic {
     private(set) var down = 0
     private(set) var upPerSecond = 0
     private(set) var downPerSecond = 0
-    /// 무엇이든 마지막으로 오간 때. 속도처럼 1초마다 잰다.
-    private(set) var lastActivity: ContinuousClock.Instant?
 
     private var last: (up: Int, down: Int, at: ContinuousClock.Instant)?
 
@@ -31,7 +29,6 @@ final class Traffic {
             guard seconds > 0 else { return }
             upPerSecond = Int(Double(up - last.up) / seconds)
             downPerSecond = Int(Double(down - last.down) / seconds)
-            if (up, down) != (last.up, last.down) { lastActivity = now }
         }
         last = (up, down, now)
     }
