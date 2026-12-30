@@ -133,7 +133,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (sharesInterface() && tun == null && emptyVpn == null) {
             openEmptyVpn();
         }
-        ap = new HiddenAp(service, wifi, link, settings, this);
+        ap = new HiddenAp(wifi, link, settings, this);
         ap.start();
     }
 

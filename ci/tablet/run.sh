@@ -210,34 +210,20 @@ tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
 
-adb shell cmd wifi set-verbose-logging enabled
-[ "$ROOT" ] || exit 1
 step '주파수를 하나로'
-tap '^설정$' 10; tap '^2\.4 GHz$' 10; tap '^저장$' 15; sleep 8; see '^연결되었습니다$' 30
 adb logcat -G 16M
-cat >"$SHOTS/loop.sh" <<'END'
-P=app.hiddenlink.tab
-go() { cmd activity start-foreground-service -n $P/.LinkService -a $P.START >/dev/null; }
-halt() { cmd activity startservice -n $P/.LinkService -a $P.STOP >/dev/null; }
-for d in 0 0.05 0.1 0.15 0.2 0.25 0.3 0.4 0.5 0.7 0 0.05 0.1 0.15 0.2 0.25 0.3 0.4 0.5 0.7; do
-  go; sleep 5
-  log -t HiddenLink "@@ $d"
-  halt; sleep $d; go
-  sleep 6
-done
-END
-adb push "$SHOTS/loop.sh" /data/local/tmp/loop.sh; adb logcat -c
-timeout 400 adb shell su 0 sh /data/local/tmp/loop.sh
-adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E >"$SHOTS/app.txt"
-adb logcat -d -v time -s HiddenLink:V WifiService:V SoftApManager:V ActiveModeWarden:V HalDevMgr:V WifiNative:V WifiHal:V Tethering:V WifiClientModeManager:V AndroidRuntime:E >"$SHOTS/system.txt"
-echo '@@@ 앱'; cut -c1-200 "$SHOTS/app.txt"
-echo '@@@ 시스템'; python3 -I - "$SHOTS/system.txt" <<'END'
+tap '^설정$' 10; tap '^2\.4 GHz$' 10; tap '^저장$' 15; sleep 5; see '^연결되었습니다$' 30
+wait_for 560 eval 'adb logcat -d -s HiddenLink:I | grep -q "@@@ 끝"'
+adb logcat -d -v time >"$SHOTS/all.txt"; wc -c <"$SHOTS/all.txt"
+python3 -I - "$SHOTS/all.txt" <<'END'
 import re, sys
-parts = re.split(r'(?m)^(?=.*HiddenLink.*: @@ )', open(sys.argv[1], errors='replace').read())
-bad = [p for p in parts[1:] if '@실패 closed=false' in p.split('엔진 info: found')[0] or '@멈춤 closed=false' in p]
-print(f'되풀이 {len(parts) - 1}, 새 요청이 실패하거나 멈춤을 들은 것 {len(bad)}')
-for p in bad[:2] + parts[1:2]:
-    lines = [l[:260] for l in p.splitlines()]
-    print('=======', len(lines)); print('\n'.join(lines[:170]))
+text = open(sys.argv[1], errors='replace').read()
+parts = re.split(r'(?m)^(?=.*HiddenLink.*: @@ \d)', text)
+tags = re.compile(r'HiddenLink|WifiService|SoftApManager|ActiveModeWarden|HalDevMgr|WifiNative|WifiHal|WifiVendorHal|Tethering|IpServer|ClientMode|Hostapd|hostapd|android\.hardware\.wifi|WifiCountry|wificond|WifiConfigStore|WifiThreadRunner|netd|AndroidRuntime|Supplicant|supplicant')
+bad = [i for i, p in enumerate(parts) if i and ('@@@ 실패' in p or re.search('@(실패|멈춤) closed=false', p))]
+print(f'되풀이 {len(parts) - 1}, 실패 {len(bad)}: {bad}')
+for i in bad[:3] + [1]:
+    lines = [l[:230] for l in parts[i].splitlines() if tags.search(l[18:60])]
+    print('=======', i, 'ok' if i not in bad else 'FAILED', len(lines)); print('\n'.join(lines[:260]))
 END
 exit 0

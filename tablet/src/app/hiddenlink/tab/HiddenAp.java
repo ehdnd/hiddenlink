@@ -1,15 +1,10 @@
 package app.hiddenlink.tab;
 
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.net.wifi.SoftApConfiguration;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WifiSsid;
 import android.os.Build;
 import android.os.Handler;
-import android.os.SystemClock;
 import android.util.Log;
 
 import java.lang.reflect.InvocationTargetException;
@@ -41,18 +36,6 @@ final class HiddenAp {
     private static final String TAG = "HiddenLink";
     private static final int BUSY_RETRIES = 10;
     private static final long BUSY_RETRY_MS = 500;
-    private static final long SHUTDOWN_POLL_MS = 100;
-
-    // WifiManager에 있지만 공개 SDK에는 없는 이름과 값
-    private static final String AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED";
-    private static final String EXTRA_AP_STATE = "wifi_state";
-    private static final String EXTRA_AP_MODE = "android.net.wifi.extra.WIFI_AP_MODE";
-    private static final int AP_STATE_DISABLED = 11;
-    private static final int AP_STATE_FAILED = 14;
-    private static final int AP_MODE_LOCAL_ONLY = 2;
-
-    /** 앱에 하나만 있다. 끊고 바로 다시 시작하면 서비스까지 새로 뜨기 때문이다. link 스레드에서만 쓴다. */
-    private static ApShutdown shutdown;
 
     private final WifiManager wifi; // 시스템 콜백은 이 객체를 약하게만 참조하므로 여기서 붙잡아 둔다.
     private final Handler link;
@@ -67,10 +50,7 @@ final class HiddenAp {
     private WifiManager.LocalOnlyHotspotReservation reservation;
     private boolean closed;
 
-    HiddenAp(Context context, WifiManager wifi, Handler link, LinkSettings settings, Listener listener) {
-        if (shutdown == null) {
-            shutdown = watchShutdown(context.getApplicationContext(), link);
-        }
+    HiddenAp(WifiManager wifi, Handler link, LinkSettings settings, Listener listener) {
         this.wifi = wifi;
         this.link = link;
         this.settings = settings;
@@ -86,14 +66,9 @@ final class HiddenAp {
         if (closed) {
             return;
         }
-        if (shutdown.isGoingOn(SystemClock.elapsedRealtime())) {
-            link.postDelayed(this::start, SHUTDOWN_POLL_MS);
-            return;
-        }
         try {
             Log.i(TAG, "@요청 대역 " + bandsToTry.element());
             request(configuration(settings, bandsToTry.element()));
-            shutdown.requested();
         } catch (InvocationTargetException e) {
             handleRefusal(e.getCause());
         } catch (ReflectiveOperationException e) {
@@ -107,27 +82,10 @@ final class HiddenAp {
     void close() {
         closed = true;
         Log.i(TAG, "@닫음 reservation=" + (reservation != null));
-        shutdown.closed(SystemClock.elapsedRealtime());
         if (reservation != null) {
             reservation.close();
             reservation = null;
         }
-    }
-
-    private static ApShutdown watchShutdown(Context app, Handler link) {
-        ApShutdown watched = new ApShutdown();
-        app.registerReceiver(new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                int state = intent.getIntExtra(EXTRA_AP_STATE, 0);
-                Log.i(TAG, "@방송 상태 " + state + " 방식 " + intent.getIntExtra(EXTRA_AP_MODE, 0) + " " + intent.getExtras().keySet());
-                if (intent.getIntExtra(EXTRA_AP_MODE, 0) == AP_MODE_LOCAL_ONLY
-                        && (state == AP_STATE_DISABLED || state == AP_STATE_FAILED)) {
-                    watched.finished();
-                }
-            }
-        }, new IntentFilter(AP_STATE_CHANGED), null, link, Context.RECEIVER_NOT_EXPORTED);
-        return watched;
     }
 
     static SoftApConfiguration configuration(LinkSettings settings, int band)
@@ -202,7 +160,6 @@ final class HiddenAp {
         public void onStarted(WifiManager.LocalOnlyHotspotReservation started) {
             Log.i(TAG, "@켜짐 closed=" + closed);
             if (closed) {
-                shutdown.closed(SystemClock.elapsedRealtime());
                 started.close();
             } else if (isOurHiddenNetwork(started.getSoftApConfiguration())) {
                 reservation = started;
@@ -224,7 +181,6 @@ final class HiddenAp {
             if (reservation != null) { // 시스템은 켜져 있던 Wi-Fi가 죽어도 이것을 부른다.
                 listener.onWifiStopped();
             } else {
-                shutdown.finished();
                 tryNextBand(Problem.fromWifiFailure(reason));
             }
         }
