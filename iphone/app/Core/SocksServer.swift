@@ -40,6 +40,8 @@ final class SocksServer: @unchecked Sendable {
     private var udpTrial: UdpTrial?
     private var link: LinkAddress?
     private var linkWatch = LinkWatch()
+    /// 주소가 마지막으로 바뀔 때까지 오간 양.
+    private var trafficBeforeMove = 0
 
     private var listener: NWListener?
     private var listenerState = ServerStatus.Listener.stopped
@@ -135,7 +137,9 @@ final class SocksServer: @unchecked Sendable {
         status.isSelfAssigned = link?.isSelfAssigned ?? false
         status.cellular = cellular
         status.hasVpn = hasVpn
-        let relaying = sessions.values.filter { $0.isRelaying && ($0.isOnCable || !linkWatch.isAway) }
+        // 주소가 없는 동안 지켜 둔 연결은, 주소가 돌아온 뒤 무엇이든 오가야 탭이 아직 있는 것으로 본다.
+        let hasTabletReturned = !linkWatch.isAway && traffic.up + traffic.down > trafficBeforeMove
+        let relaying = sessions.values.filter { $0.isRelaying && ($0.isOnCable || hasTabletReturned) }
         status.connections = relaying.count
         let login = lastLogin.flatMap { isRecent($0.time) ? $0 : nil }
         if !relaying.isEmpty || login != nil {
@@ -313,7 +317,12 @@ final class SocksServer: @unchecked Sendable {
         guard configuration.entrance != .anywhere else { return }
         egress.localSubnets = link?.subnets ?? []
         // 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
-        if link?.ipv4 != old?.ipv4 { forgetWirelessTablet() }
+        if link?.ipv4 != old?.ipv4 {
+            trafficBeforeMove = traffic.up + traffic.down
+            // 인사를 마치지 못한 탭은 처음부터 다시 온다. 남겨 두면 주소도 없는데 나중에 다녀간 것으로 보인다.
+            sessions.values.filter { !$0.isOnCable && $0.isShakingHands }.forEach { $0.end(broken: true) }
+            forgetWirelessTablet()
+        }
         if linkWatch.see(link?.ipv4, at: .now) { endWirelessSessions() }
     }
 

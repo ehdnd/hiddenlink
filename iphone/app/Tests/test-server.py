@@ -839,11 +839,14 @@ def test_connections_and_changing_addresses():
             time.sleep(0.05)
         connection.shutdown(socket.SHUT_WR)
 
-    # Without anybody on the cable there is nobody left as soon as the address is gone. That is in the log of the server.
+    # Without anybody on the cable there is nobody left as soon as the address is gone, and nobody is back with the
+    # address before something comes through. That is in the log of the server.
     with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(echo).port):
         time.sleep(1.5)  # The server looks at its addresses and tells its state once a second.
         bridge("inet", "172.20.10.1", "delete")
         time.sleep(2.5)
+        bridge("inet", "172.20.10.1", "netmask", NETMASK)
+        time.sleep(1.5)
 
     port = TcpTarget(echo_until_dropped).port
     digests = queue.Queue()
@@ -869,10 +872,13 @@ def test_connections_and_changing_addresses():
             assert is_alive(cable), "dropped with the address of the hotspot"
             another_hotspot = enter("172.20.10.3", port)
             assert is_alive(cable) and is_alive(another_hotspot)
+            visitor = connect("172.20.10.3")  # It has not said its code yet when the hotspot goes away.
+            visitor.sendall(b"\5\1\2")
+            assert receive(visitor, 2) == b"\5\2"
         time.sleep(1.5)
         assert is_alive(cable), "dropped with the hotspot"
     assert endings.get(timeout=75) == "reset", "kept although the hotspot is gone for good"
-    for connection in (hotspot, download, another_hotspot):
+    for connection in (hotspot, download, another_hotspot, visitor):
         connection.close()
 
 
