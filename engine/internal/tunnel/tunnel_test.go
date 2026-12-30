@@ -3,11 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	crand "crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,7 +12,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -37,7 +32,6 @@ import (
 	"hiddenlink/engine/internal/dns"
 	"hiddenlink/engine/internal/fakephone"
 	"hiddenlink/engine/internal/faketablet"
-	"hiddenlink/engine/internal/inbound"
 	"hiddenlink/engine/internal/link"
 	"hiddenlink/engine/internal/socks"
 )
@@ -160,71 +154,19 @@ func newBed(t *testing.T, mode socks.UDPMode) *bed {
 	}
 	b.phone.SetCode("123456")
 	b.phone.SetListenPacket(fakephone.ListenInternet)
-	b.server = &socks.Server{User: "tab", Pass: "123456", Dialer: &net.Dialer{}}
-	if phoneConnects {
-		b.server.Dialer, b.server.Framed = b.inbound(), true
-	} else {
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { l.Close() })
-		go b.phone.Serve(l)
-		b.server.Addr = l.Addr().(*net.TCPAddr).AddrPort()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go b.phone.Serve(l)
+
+	b.server = &socks.Server{
+		Addr: l.Addr().(*net.TCPAddr).AddrPort(), User: "tab", Pass: "123456", Dialer: &net.Dialer{},
 	}
 	b.setUDP(mode)
 	b.start(8500)
 	return b
-}
-
-// phoneConnects makes newBed use connections that the phone has made. It always
-// keeps some that nobody uses yet.
-var phoneConnects = false
-
-const spare = 16
-
-// Whatever holds when we connect to the phone has to hold the other way round.
-func TestPhoneConnects(t *testing.T) {
-	phoneConnects = true
-	defer func() { phoneConnects = false }()
-	for _, test := range []func(*testing.T){
-		TestTCPEcho, TestAppEndsFirst, TestServerEndsFirst, TestRefused, TestResetByServer, TestResetByApp,
-		TestManyConnections, TestLargeDownload, TestLargeUpload, TestOrphanedConnection, TestSlowReader,
-		TestLostLinkResetsFlows, TestFlowLimit, TestCloseWithOpenFlows, TestDNSOverTCPServer,
-		TestUDP, TestLargeDatagrams, TestSessionsEnd, TestSessionLimit, TestSessionWhoseProxyConnectionBreaks,
-		TestStuckSession, TestDNS, TestDNSInParallel, TestDNSFallsBackToTCP, TestDNSServerIsBlocked,
-		TestDNSWithoutUoT, TestDNSStuckStream,
-	} {
-		name := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
-		t.Run(name[strings.LastIndex(name, ".")+1:], test)
-	}
-}
-
-// inbound lets the phone connect to us.
-func (b *bed) inbound() socks.Dialer {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), crand.Reader)
-	if err != nil {
-		b.Fatal(err)
-	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		b.Fatal(err)
-	}
-	identity, err := inbound.Identity(pkcs8)
-	if err != nil {
-		b.Fatal(err)
-	}
-	secret := []byte("a secret of the test")
-	l, err := inbound.Listen(inbound.Config{TLS: identity, Secret: secret, Log: func(string, string, ...any) {}})
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(l.Close)
-	go b.phone.Keep(b.Context(), fakephone.Tablet{
-		Addr: fmt.Sprintf("127.0.0.1:%d", l.Port()), Pin: fakephone.Pin(&key.PublicKey), Secret: secret,
-	}, spare)
-	eventually(b.T, "the phone has connected", func() bool { return b.phone.Spare.Load() == spare })
-	return l
 }
 
 func (b *bed) setUDP(mode socks.UDPMode) {

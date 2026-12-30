@@ -5,7 +5,6 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,15 +57,8 @@ func (b *bed) expectReply(socket *gonet.UDPConn, to, payload string) {
 	}
 }
 
-// possible leaves out what needs an address of the phone if there is none.
-func possible(modes ...socks.UDPMode) []socks.UDPMode {
-	return slices.DeleteFunc(modes, func(mode socks.UDPMode) bool {
-		return phoneConnects && mode == socks.UDPAssociate
-	})
-}
-
 func TestUDP(t *testing.T) {
-	for _, mode := range possible(socks.UDPOverTCP, socks.UDPAssociate) {
+	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPAssociate} {
 		t.Run(string(mode), func(t *testing.T) {
 			b := newBed(t, mode)
 			one, two := b.listenUDP(), b.listenUDP()
@@ -90,7 +82,7 @@ func TestUDP(t *testing.T) {
 }
 
 func TestLargeDatagrams(t *testing.T) {
-	for _, mode := range possible(socks.UDPOverTCP, socks.UDPAssociate) {
+	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPAssociate} {
 		b := newBed(t, mode)
 		for _, mtu := range []uint32{1500, 8500} {
 			b.start(mtu)
@@ -250,7 +242,7 @@ func (b *bed) ask(query []byte) (answer []byte, took time.Duration) {
 }
 
 func TestDNS(t *testing.T) {
-	for _, mode := range possible(socks.UDPOverTCP, socks.UDPAssociate, socks.UDPNone, socks.UDPUnknown) {
+	for _, mode := range []socks.UDPMode{socks.UDPOverTCP, socks.UDPAssociate, socks.UDPNone, socks.UDPUnknown} {
 		b := newBed(t, mode)
 		for _, name := range []string{"one.example", "two.example"} {
 			query := dns.Query(name)

@@ -12,14 +12,19 @@ import java.util.Random;
 record LinkSettings(String ssid, String password, WifiMode wifiMode, Band band, int port,
                     String phoneAddress, List<String> dns, String code) {
 
-    /** 아이폰과 무엇으로 잇는가. */
+    /** 숨김 Wi-Fi를 이 앱이 만드는가, 탭 설정이나 다른 앱에서 켜 둔 것을 쓰는가. */
     enum WifiMode {
-        /** 이 앱이 숨김 Wi-Fi를 만든다. */
-        BUILT_IN,
-        /** 탭 설정이나 다른 앱에서 켜 둔 숨김 핫스팟을 쓴다. */
-        EXTERNAL,
-        /** Wi-Fi를 만들지 않고, 에어드롭이 두 기기 사이에 여는 통로를 쓴다. */
-        AIRDROP
+        BUILT_IN, EXTERNAL;
+
+        /** 저장해 둔 이름을 읽는다. 다른 판의 앱에만 있는 방식이면 fallback이다. */
+        static WifiMode named(String name, WifiMode fallback) {
+            for (WifiMode mode : values()) {
+                if (mode.name().equals(name)) {
+                    return mode;
+                }
+            }
+            return fallback;
+        }
     }
 
     enum Band { AUTO, GHZ_5, GHZ_2 }
@@ -47,7 +52,7 @@ record LinkSettings(String ssid, String password, WifiMode wifiMode, Band band, 
 
     /** 이 설정으로 켜 둔 Wi-Fi를 다시 켜지 않고 {@code other}로 바꿀 수 있는가. */
     boolean usesSameWifi(LinkSettings other) {
-        return wifiMode == other.wifiMode && (wifiMode != WifiMode.BUILT_IN
+        return wifiMode == other.wifiMode && (wifiMode == WifiMode.EXTERNAL
                 || ssid.equals(other.ssid) && password.equals(other.password)
                 && band == other.band);
     }

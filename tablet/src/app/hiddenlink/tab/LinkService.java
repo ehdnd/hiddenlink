@@ -23,11 +23,8 @@ public final class LinkService extends VpnService {
     private static final String ACTION_STOP = "app.hiddenlink.tab.STOP";
     private static final String CHANNEL = "link";
     private static final String CHANNEL_OTHER_WIFI = "other_wifi";
-    private static final String CHANNEL_AIR_LOST = "air_lost";
     private static final int NOTIFICATION_ID = 1;
     static final int OTHER_WIFI_NOTIFICATION_ID = 4; // 2와 3은 PermissionService가 쓴다
-    private static final int AIR_LOST_NOTIFICATION_ID = 5;
-    private static final long AIR_LOST_MS = 10_000; // 이보다 빨리 저절로 돌아오면 알리지 않는다
 
     /**
      * 서비스가 끝나도 멈추지 않는다. 켜는 도중에 끊으면 Wi-Fi가 켜졌다는 시스템의 응답이 나중에 오는데,
@@ -36,7 +33,6 @@ public final class LinkService extends VpnService {
     private static final Handler LINK = startLinkThread();
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable tellAirLost = this::tellAirLost;
     // 아래 셋은 LINK 스레드에서만 쓴다.
     private LinkSession session;
     private boolean usedBefore; // 설정이 바뀌어 새로 시작하기 전의 연결을 쓴 적이 있다
@@ -79,17 +75,14 @@ public final class LinkService extends VpnService {
                 stopBecause(null);
             });
         } else {
-            SettingsStore store = new SettingsStore(this);
-            LinkSettings settings = store.load();
-            AirPairing pairing = store.airPairing();
             LinkStatus current = StatusHub.current();
             startForeground(NOTIFICATION_ID, notification(current.running()
-                            ? current : LinkStatus.STOPPED.withWifi(pairing == null
-                            ? LinkStatus.Wifi.STARTING : LinkStatus.Wifi.AIR_WAITING)),
+                            ? current : LinkStatus.STOPPED.withWifi(LinkStatus.Wifi.STARTING)),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            LinkSettings settings = new SettingsStore(this).load();
             LINK.post(() -> {
                 lastStartId = startId;
-                run(settings, pairing);
+                run(settings);
             });
         }
         return START_NOT_STICKY;
@@ -115,19 +108,16 @@ public final class LinkService extends VpnService {
         super.onDestroy();
     }
 
-    private void run(LinkSettings settings, AirPairing pairing) {
-        if (session != null && session.canApply(settings, pairing)) {
+    private void run(LinkSettings settings) {
+        if (session != null && session.usesSameWifi(settings)) {
             session.apply(settings);
             return;
         }
         if (session != null) {
             usedBefore |= session.wasUsed();
-            session.close(null);
+            session.close();
         }
-        if (pairing != null) {
-            usedBefore = false; // 에어드롭 통로에는 탭의 Wi-Fi가 필요하니, 끝난 뒤에 끄라고 하지 않는다.
-        }
-        session = new LinkSession(this, LINK, settings, pairing);
+        session = new LinkSession(this, LINK, settings);
         session.start();
     }
 
@@ -138,7 +128,7 @@ public final class LinkService extends VpnService {
             if ((usedBefore || session.wasUsed()) && TabNetworks.isWifiSwitchOn(this)) {
                 stopped = stopped.withOtherWifi(LinkStatus.OtherWifi.LEFT_ON);
             }
-            session.close(problem);
+            session.close();
             session = null;
             usedBefore = false;
             publish(stopped);
@@ -164,30 +154,7 @@ public final class LinkService extends VpnService {
             if (status.otherWifi() != before.otherWifi()) {
                 showOtherWifi(notifications, status);
             }
-            if (status.lostOverAir() != before.lostOverAir()) {
-                main.removeCallbacks(tellAirLost);
-                notifications.cancel(AIR_LOST_NOTIFICATION_ID);
-                if (status.lostOverAir()) {
-                    main.postDelayed(tellAirLost, AIR_LOST_MS);
-                }
-            }
         });
-    }
-
-    /** 에어드롭 통로는 대개 저절로 돌아오지 않는다. 다시 여는 버튼이 있는 화면으로 사용자를 부른다. */
-    private void tellAirLost() {
-        NotificationManager notifications = getSystemService(NotificationManager.class);
-        notifications.createNotificationChannel(new NotificationChannel(CHANNEL_AIR_LOST,
-                getString(R.string.air_lost_channel), NotificationManager.IMPORTANCE_HIGH));
-        Advice advice = Advice.of(StatusHub.current());
-        PendingIntent open = PendingIntent.getActivity(this, 2,
-                MainActivity.uncovering(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE);
-        notifications.notify(AIR_LOST_NOTIFICATION_ID,
-                builder(CHANNEL_AIR_LOST, advice.title(), advice.guide(), open)
-                        .setAutoCancel(true)
-                        .setCategory(Notification.CATEGORY_STATUS)
-                        .build());
     }
 
     private void showOtherWifi(NotificationManager notifications, LinkStatus status) {
@@ -206,9 +173,14 @@ public final class LinkService extends VpnService {
         Advice advice = Advice.of(status.otherWifi());
         int title = running ? advice.title()
                 : status.problem() == null ? R.string.link_ended : Advice.of(status).title();
-        PendingIntent wifiSettings = PendingIntent.getActivity(this, 1,
-                new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE);
-        return builder(running ? CHANNEL_OTHER_WIFI : CHANNEL, title, advice.guide(), wifiSettings)
+        String guide = getString(advice.guide());
+        return new Notification.Builder(this, running ? CHANNEL_OTHER_WIFI : CHANNEL)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(title))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(PendingIntent.getActivity(this, 1,
+                        new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(!running)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .build();
@@ -216,11 +188,17 @@ public final class LinkService extends VpnService {
 
     private Notification notification(LinkStatus status) {
         Advice advice = Advice.of(status);
+        String guide = getString(advice.guide());
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 0,
                 command(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder builder = builder(CHANNEL, advice.title(), advice.guide(), open)
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(getString(advice.title()))
+                .setContentText(guide)
+                .setStyle(new Notification.BigTextStyle().bigText(guide))
+                .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(null, getString(R.string.stop), stop)
                         .build())
                 .setCategory(Notification.CATEGORY_SERVICE)
@@ -230,15 +208,5 @@ public final class LinkService extends VpnService {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }
         return builder.build();
-    }
-
-    private Notification.Builder builder(String channel, int title, int guide, PendingIntent onTap) {
-        String text = getString(guide);
-        return new Notification.Builder(this, channel)
-                .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(getString(title))
-                .setContentText(text)
-                .setStyle(new Notification.BigTextStyle().bigText(text))
-                .setContentIntent(onTap);
     }
 }

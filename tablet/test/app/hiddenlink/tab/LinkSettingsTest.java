@@ -32,6 +32,17 @@ public class LinkSettingsTest {
     }
 
     @Test
+    public void unknownWifiModeFallsBack() {
+        for (LinkSettings.WifiMode mode : LinkSettings.WifiMode.values()) {
+            for (LinkSettings.WifiMode fallback : LinkSettings.WifiMode.values()) {
+                assertEquals(mode, LinkSettings.WifiMode.named(mode.name(), fallback));
+                assertEquals(fallback, LinkSettings.WifiMode.named("AIRDROP", fallback));
+                assertEquals(fallback, LinkSettings.WifiMode.named("", fallback));
+            }
+        }
+    }
+
+    @Test
     public void onlyWifiSettingsNeedANewAccessPoint() {
         assertTrue(DEFAULTS.usesSameWifi(DEFAULTS.withCode("123456")));
         assertFalse(DEFAULTS.usesSameWifi(new LinkSettings("other", DEFAULTS.password(),
@@ -51,14 +62,5 @@ public class LinkSettingsTest {
         assertTrue(external.usesSameWifi(new LinkSettings("other", "other password",
                 LinkSettings.WifiMode.EXTERNAL, LinkSettings.Band.GHZ_2, 7890, "",
                 external.dns(), "")));
-    }
-
-    @Test
-    public void nameAndPasswordDoNotMatterForTheAirDropLink() {
-        LinkSettings airDrop = LinkSettings.defaults(LinkSettings.WifiMode.AIRDROP, new Random(1));
-        assertTrue(airDrop.usesSameWifi(new LinkSettings("other", "other password",
-                LinkSettings.WifiMode.AIRDROP, LinkSettings.Band.GHZ_2, 7890, "",
-                airDrop.dns(), "")));
-        assertFalse(airDrop.usesSameWifi(DEFAULTS));
     }
 }

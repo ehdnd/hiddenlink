@@ -6,7 +6,6 @@ import java.util.function.Consumer;
 final class StatusHub {
     private static LinkStatus current = LinkStatus.STOPPED;
     private static Consumer<LinkStatus> listener;
-    private static Runnable onPhoneFound;
 
     private StatusHub() {
     }
@@ -25,18 +24,10 @@ final class StatusHub {
         if (listener != null) {
             listener.accept(status);
         }
-        if (onPhoneFound != null && status.phoneFound()) {
-            onPhoneFound.run();
-        }
     }
 
     /** 바뀔 때마다 부른다. 그만 받으려면 null을 준다. */
     static void setListener(Consumer<LinkStatus> newListener) {
         listener = newListener;
-    }
-
-    /** 화면이 다른 창에 가려 있어도, 아이폰을 만난 상태가 전해질 때마다 부른다. 그만 받으려면 null을 준다. */
-    static void setOnPhoneFound(Runnable newOnPhoneFound) {
-        onPhoneFound = newOnPhoneFound;
     }
 }

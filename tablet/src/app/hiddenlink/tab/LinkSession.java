@@ -9,18 +9,16 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.IOException;
 import java.net.SocketException;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * '연결 시작'부터 '연결 끊기'까지의 연결 한 번.
- * 숨김 Wi-Fi를 켜거나 에어드롭 통로를 기다리고, 엔진이 그 안에서 아이폰을 만나면 VPN을 연다. 모든 일은 link 스레드에서 한다.
+ * 숨김 Wi-Fi를 켜고, 엔진이 그 안에서 아이폰을 찾으면 VPN을 연다. 모든 일은 link 스레드에서 한다.
  */
 final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final String TAG = "HiddenLink";
@@ -32,8 +30,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final long POLL_WITHOUT_WIFI_MS = 500;
     private static final int POLLS_WITHOUT_ADDRESS = 10; // 5초
     private static final long CODE_CHECK_MS = 6_000;
-    private static final int AIR_PORT = 7891; // 쓸 수 없으면 엔진이 다른 것을 골라 알려 준다
-    private static final long SCREEN_ON_MS = 20 * 60_000;
 
     private final LinkService service;
     private final WifiManager wifi;
@@ -41,17 +37,12 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private final Handler link;
     private final RestartBudget wifiRestarts = new RestartBudget();
     private final RestartBudget engineRestarts = new RestartBudget();
-    private final AirPairing pairing; // 에어드롭 통로를 쓸 때만 있다
     private LinkSettings settings;
     private LinkStatus status = LinkStatus.STOPPED;
 
-    private HiddenAp ap; // 이 앱이 숨김 Wi-Fi를 만들 때만 있다
+    private HiddenAp ap; // 다른 핫스팟을 쓰면 null
     /** 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN. {@link #clearWifiLabel} 참고. */
     private ParcelFileDescriptor emptyVpn;
-    private AirLink airLink; // 에어드롭 통로를 쓸 때만 있다
-    private boolean airOpen;
-    private TrialWatch trial; // 에어드롭 통로를 쓸 때만 있다
-    private PowerManager.WakeLock screen; // 에어드롭 통로를 쓸 때만 있다
     private boolean searching; // Wi-Fi가 처음으로 켜진 뒤부터 true
     private boolean used; // 그 Wi-Fi에 처음으로 주소가 붙은 뒤부터 true
     private int pollsWithoutAddress;
@@ -64,20 +55,16 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private Network declaredVpn; // declareVpn이 이미 알린 네트워크
     private final Runnable showReportedPhone = () -> show(status.withPhone(reportedPhone));
 
-    LinkSession(LinkService service, Handler link, LinkSettings settings,
-                AirPairing pairing) {
+    LinkSession(LinkService service, Handler link, LinkSettings settings) {
         this.service = service;
         this.wifi = service.getSystemService(WifiManager.class);
         this.connectivity = service.getSystemService(ConnectivityManager.class);
         this.link = link;
         this.settings = settings;
-        this.pairing = pairing;
     }
 
     void start() {
-        if (settings.wifiMode() == LinkSettings.WifiMode.AIRDROP) {
-            startAirLink();
-        } else if (settings.wifiMode() == LinkSettings.WifiMode.EXTERNAL) {
+        if (settings.wifiMode() == LinkSettings.WifiMode.EXTERNAL) {
             show(status.withWifi(LinkStatus.Wifi.EXTERNAL));
             startSearching();
         } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -92,14 +79,10 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
     }
 
-    /** @param problem 연결이 멈춘 이유. 사용자가 끊거나 설정을 바꿨으면 null이다. */
-    void close(Problem problem) {
+    void close() {
         link.removeCallbacksAndMessages(this);
         if (ap != null) {
             ap.close();
-        }
-        if (airLink != null) {
-            airLink.close();
         }
         closeVpn(emptyVpn);
         if (engine != null) {
@@ -107,12 +90,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             engine = null;
         }
         closeVpn(tun); // 엔진까지 끝나면 VPN이 닫힌다.
-        if (screen != null) {
-            screen.release();
-        }
-        if (trial != null) {
-            trial.close(problem);
-        }
     }
 
     /** 숨김 Wi-Fi를 켜지 못하고 끝난 것이 아니라 한 번이라도 쓸 수 있었는가. */
@@ -120,14 +97,12 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         return used;
     }
 
-    /** 지금의 연결을 끊지 않고 {@link #apply}로 바꿀 수 있는 설정인가. */
-    boolean canApply(LinkSettings other, AirPairing otherPairing) {
-        return settings.usesSameWifi(other) && Objects.equals(pairing, otherPairing);
+    boolean usesSameWifi(LinkSettings other) {
+        return settings.usesSameWifi(other);
     }
 
     /** 켜져 있는 Wi-Fi는 그대로 두고 나머지 설정을 바꾼다. */
     void apply(LinkSettings changed) {
-        keepScreenOn();
         boolean codeWasWrong = reportedPhone.kind() == PhoneState.Kind.AUTH_FAILED;
         if (changed.equals(settings) && !codeWasWrong) {
             return;
@@ -225,79 +200,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
     }
 
-    // 에어드롭 통로
-
-    @SuppressWarnings("deprecation") // 다른 앱(Quick Share)의 창이 위에 떠 있어도 켜 두는 방법은 이것뿐이다
-    private void startAirLink() {
-        // 이어져서 놓는 순간에 꺼지면 앱이 죽은 것처럼 보인다. 그때부터 탭에 정해 둔 시간만큼은 더 켜져 있게 한다.
-        screen = service.getSystemService(PowerManager.class).newWakeLock(
-                PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE, "hiddenlink:air");
-        screen.setReferenceCounted(false);
-        keepScreenOn();
-        showAirLink();
-        TrialLog log = new TrialLog(service.getFilesDir().toPath());
-        trial = new TrialWatch(service, link, log);
-        airLink = new AirLink(service, link, log, this::onAirLink);
-        startSearching();
-    }
-
-    private void onAirLink(boolean isOpen) {
-        airOpen = isOpen;
-        keepScreenOn();
-        showAirLink();
-        if (!isOpen) {
-            // 그 통로로 들어온 연결은 다시 쓸 수 없는데 엔진은 수십 초가 지나야 알아챈다. 처음부터 다시 기다리게 한다.
-            showPhone(PhoneState.IDLE);
-            if (engineReady) {
-                listen();
-            }
-        }
-    }
-
-    /**
-     * 아이폰을 기다리는 동안 탭의 화면을 켜 둔다. 화면이 꺼진 탭은 Quick Share로 다른 기기에 보이지 않을 수 있는데, 그동안 사용자는
-     * 아이폰만 만진다. 이미 꺼진 화면을 켜지는 않는다.
-     */
-    private void keepScreenOn() {
-        if (screen != null && !status.phoneFound()) {
-            screen.acquire(SCREEN_ON_MS);
-        }
-    }
-
-    private void listen() {
-        engine.send(EngineProtocol.listen(AIR_PORT, pairing));
-    }
-
-    private void showAirLink() {
-        boolean possible = TabNetworks.isWifiSwitchOn(service)
-                && TabNetworks.isBluetoothSwitchOn(service);
-        show(status.withWifi(airOpen ? LinkStatus.Wifi.AIR_OPEN
-                : possible ? LinkStatus.Wifi.AIR_WAITING : LinkStatus.Wifi.AIR_OFF));
-    }
-
-    // 탭의 네트워크
-
-    private void pollNetworks() {
-        boolean onOtherWifi = TabNetworks.onOtherWifi(connectivity);
-        if (airLink == null) {
-            pollHotspot();
-        } else {
-            showAirLink();
-            trial.checkSwitches(onOtherWifi);
-        }
-        show(status.withOtherWifi(onOtherWifi
-                ? LinkStatus.OtherWifi.CONNECTED : LinkStatus.OtherWifi.NONE));
-        if (status.vpn()) {
-            declareVpn();
-        }
-        showSpeed();
-        later(this::pollNetworks, airLink == null && status.nets().isEmpty()
-                ? POLL_WITHOUT_WIFI_MS : POLL_MS);
-        restartWifiWithoutAddress(); // 다시 켜기를 포기하면 세션이 닫히므로 맨 끝에 둔다.
-    }
-
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
-    private void pollHotspot() {
+    private void pollNetworks() {
         try {
             List<Net> nets = TabNetworks.find(connectivity);
             used |= !nets.isEmpty();
@@ -305,7 +209,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
                     clearWifiLabel(); // 다른 핫스팟이 켜졌다. 이 앱의 숨김 Wi-Fi는 onWifiStarted에서 한다.
                 }
-                Log.i(TAG, "탭이 만든 Wi-Fi: " + nets);
                 show(status.withNets(nets));
                 if (engineReady) {
                     engine.send(EngineProtocol.nets(nets));
@@ -314,6 +217,14 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         } catch (SocketException e) {
             Log.w(TAG, "네트워크 인터페이스를 읽지 못함", e);
         }
+        show(status.withOtherWifi(TabNetworks.onOtherWifi(connectivity)
+                ? LinkStatus.OtherWifi.CONNECTED : LinkStatus.OtherWifi.NONE));
+        if (status.vpn()) {
+            declareVpn();
+        }
+        showSpeed();
+        later(this::pollNetworks, status.nets().isEmpty() ? POLL_WITHOUT_WIFI_MS : POLL_MS);
+        restartWifiWithoutAddress(); // 다시 켜기를 포기하면 세션이 닫히므로 맨 끝에 둔다.
     }
 
     /**
@@ -344,37 +255,20 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                     link, this);
         } catch (IOException e) {
             Log.e(TAG, "엔진을 실행하지 못함", e);
-            if (trial != null) {
-                trial.recordEngineEnd("실행하지 못함, " + e.getMessage());
-            }
             restartEngine();
         }
     }
 
     @Override
-    public void onEngineOutput(Engine sender, String line) {
-        if (sender == engine && trial != null) {
-            trial.recordOutput(line);
+    public void onEngineExit(Engine sender) {
+        if (sender == engine) {
+            restartEngine();
         }
-    }
-
-    @Override
-    public void onEngineExit(Engine sender, int code) {
-        if (sender != engine) {
-            return;
-        }
-        if (trial != null) {
-            trial.recordEngineEnd(String.valueOf(code));
-        }
-        restartEngine();
     }
 
     private void restartEngine() {
         engine = null;
         engineReady = false;
-        if (airLink != null) {
-            airLink.setPort(0);
-        }
         reportedPhone = PhoneState.IDLE;
         show(status.withPhone(PhoneState.IDLE).withSpeed(SpeedMeter.Speed.ZERO));
         long delay = engineRestarts.nextDelay(SystemClock.elapsedRealtime());
@@ -390,22 +284,13 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (sender != engine) {
             return;
         }
-        if (trial != null) {
-            trial.record(event);
-        }
         if (event instanceof EngineProtocol.Event.Hello) {
             engineReady = true;
             engine.send(EngineProtocol.config(settings));
-            if (airLink == null) {
-                engine.send(EngineProtocol.nets(status.nets()));
-            } else {
-                listen();
-            }
+            engine.send(EngineProtocol.nets(status.nets()));
             if (tun != null) {
                 useVpn();
             }
-        } else if (event instanceof EngineProtocol.Event.Listening listening) {
-            airLink.setPort(listening.port());
         } else if (event instanceof EngineProtocol.Event.State state) {
             if (!state.hint().isEmpty()) {
                 Log.i(TAG, "엔진 상태: " + state.hint());
@@ -419,9 +304,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             showSpeed();
         } else if (event instanceof EngineProtocol.Event.Log entry) {
             Log.i(TAG, "엔진 " + entry.level() + ": " + entry.message());
-            if (entry.message().startsWith("cannot listen")) {
-                service.stopBecause(Problem.ENGINE_FAILED); // 아이폰이 들어올 곳이 없다.
-            }
         }
     }
 
@@ -429,7 +311,12 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     private void openVpn() {
         try {
-            VpnService.Builder builder = service.new Builder()
+            // 시작을 누른 지 오래되었으면 그사이 다른 앱이 VPN 자리를 가져갔을 수 있다. 허락은 남아 있으니 되찾는다.
+            if (VpnService.prepare(service) != null) {
+                service.stopBecause(Problem.VPN_NEEDS_CONSENT);
+                return;
+            }
+            tun = service.new Builder()
                     .setSession(service.getString(R.string.app_name))
                     .addAddress(VPN_ADDRESS, 30)
                     .addRoute("0.0.0.0", 0)
@@ -438,11 +325,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                     .addDisallowedApplication(service.getPackageName())
                     // 정하지 않으면 시스템은 그때 붙어 있는 일반 Wi-Fi를 이 VPN의 바깥으로 보고, VPN으로 쓴 양을
                     // Wi-Fi 사용량에 넣는다. declareVpn이 나중에 바꿔도 VPN에 붙은 Wi-Fi 표시는 남는다.
-                    .setUnderlyingNetworks(new Network[0]);
-            if (airLink != null) {
-                leaveOutLinkMaker(builder);
-            }
-            tun = builder.establish();
+                    .setUnderlyingNetworks(new Network[0])
+                    .establish();
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             Log.e(TAG, "VPN을 열지 못함", e);
             service.stopBecause(Problem.VPN_FAILED);
@@ -452,20 +336,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             service.stopBecause(Problem.VPN_NEEDS_CONSENT);
             return;
         }
-        if (trial != null) {
-            trial.recordVpn();
-        }
         useVpn();
         later(this::declareVpn, VPN_REGISTRATION_MS);
-    }
-
-    /** 통로를 여닫는 일만 하는 앱이라 인터넷이 필요 없고, 이 VPN을 보고 통로를 거둘지도 모른다. */
-    private static void leaveOutLinkMaker(VpnService.Builder builder) {
-        try {
-            builder.addDisallowedApplication(AirLink.MAKER);
-        } catch (PackageManager.NameNotFoundException e) {
-            // 이 탭에는 없다.
-        }
     }
 
     private void useVpn() {
@@ -513,16 +385,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     }
 
     private void show(LinkStatus next) {
-        if (next.equals(status)) {
-            return;
-        }
-        boolean wasFound = status.phoneFound();
-        status = next;
-        service.publish(next);
-        if (screen != null && next.phoneFound()) {
-            screen.release();
-        } else if (wasFound) {
-            keepScreenOn();
+        if (!next.equals(status)) {
+            status = next;
+            service.publish(next);
         }
     }
 

@@ -17,17 +17,13 @@ final class SettingsStore {
     private static final String PHONE_ADDRESS = "phone_address";
     private static final String DNS = "dns";
     private static final String CODE = "code";
-    private static final String AIR_KEY = "air_key";
-    private static final String AIR_CODE = "air_code";
 
     private final SharedPreferences prefs;
 
     SettingsStore(Context context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
         if (!prefs.contains(SSID)) {
-            save(LinkSettings.defaults(canCreateHiddenWifi()
-                    ? LinkSettings.WifiMode.BUILT_IN : LinkSettings.WifiMode.EXTERNAL,
-                    new SecureRandom()));
+            save(LinkSettings.defaults(defaultMode(), new SecureRandom()));
         }
     }
 
@@ -36,36 +32,20 @@ final class SettingsStore {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
     }
 
+    private static LinkSettings.WifiMode defaultMode() {
+        return canCreateHiddenWifi() ? LinkSettings.WifiMode.BUILT_IN : LinkSettings.WifiMode.EXTERNAL;
+    }
+
     LinkSettings load() {
         return new LinkSettings(
                 prefs.getString(SSID, ""),
                 prefs.getString(PASSWORD, ""),
-                LinkSettings.WifiMode.valueOf(prefs.getString(WIFI_MODE, "")),
+                LinkSettings.WifiMode.named(prefs.getString(WIFI_MODE, ""), defaultMode()),
                 LinkSettings.Band.valueOf(prefs.getString(BAND, "")),
                 prefs.getInt(PORT, 0),
                 prefs.getString(PHONE_ADDRESS, ""),
                 List.of(prefs.getString(DNS, "").split(",")),
                 prefs.getString(CODE, ""));
-    }
-
-    /** 에어드롭 통로로 아이폰과 짝을 지을 때 쓰는 것. 처음 필요할 때 만든다. 다른 방식으로 이으면 null이다. */
-    AirPairing airPairing() {
-        if (load().wifiMode() != LinkSettings.WifiMode.AIRDROP) {
-            return null;
-        }
-        if (!prefs.contains(AIR_KEY)) {
-            renewAirPairing();
-        }
-        return new AirPairing(prefs.getString(AIR_KEY, ""), prefs.getString(AIR_CODE, ""));
-    }
-
-    /** 새로 만든다. 지금까지 짝을 지은 아이폰은 더 들어오지 못한다. */
-    void renewAirPairing() {
-        AirPairing pairing = AirPairing.create();
-        prefs.edit()
-                .putString(AIR_KEY, pairing.key())
-                .putString(AIR_CODE, pairing.code())
-                .apply();
     }
 
     void save(LinkSettings settings) {

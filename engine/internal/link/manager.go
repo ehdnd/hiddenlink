@@ -53,7 +53,6 @@ type Config struct {
 	Pass      string
 	Resolvers []netip.AddrPort
 	Fixed     netip.AddrPort // if valid, the only place to look
-	Inbound   socks.Dialer   // if set, the phone connects to us, and there is no place to look
 }
 
 // Path is the way to the internet while the link is up. It never changes; the
@@ -221,7 +220,7 @@ func (m *Manager) Run(ctx context.Context) {
 	var last netip.AddrPort
 	for ctx.Err() == nil {
 		in := m.newest(ctx)
-		if s != nil && !in.fits(s.server) {
+		if s != nil && !in.allows(s.server.Addr) {
 			s.end()
 			s = nil
 		}
@@ -229,7 +228,7 @@ func (m *Manager) Run(ctx context.Context) {
 			m.watch(in, s)
 			continue
 		}
-		if len(in.nets) == 0 && !in.Fixed.IsValid() && in.Inbound == nil {
+		if len(in.nets) == 0 && !in.Fixed.IsValid() {
 			m.announce(Status{State: Idle}, nil)
 			<-in.ctx.Done()
 			continue
