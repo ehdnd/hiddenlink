@@ -31,15 +31,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.8</string>
+	<string>2.0</string>
 	<key>CFBundleVersion</key>
-	<string>9</string>
+	<string>20</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>16.0</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>탭이 이 iPhone에 연결해 인터넷을 쓸 수 있게 합니다.</string>
+	<string>태블릿이 이 iPhone에 연결해 인터넷을 쓸 수 있게 합니다.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

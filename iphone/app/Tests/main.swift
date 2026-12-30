@@ -258,10 +258,11 @@ func testWelcome() {
     func welcomed(_ entrance: Entrance, in subnets: [Subnet]) -> [Bool] {
         [tablet, stranger, cable, [127, 9, 9, 9], [128, 0, 0, 1], nil].map { entrance.welcomes($0, in: subnets) }
     }
-    expect(welcomed(.wifi, in: link), [true, false, false, false, false, false])
-    expect(welcomed(.wifi, in: []), [false, false, false, false, false, false])
-    expect(welcomed(.wifiAndTethering, in: link), [true, false, true, true, false, false])
-    expect(welcomed(.wifiAndTethering, in: []), [false, false, true, true, false, false])
+    // 케이블로 온 접속은 언제나 받는다. 나머지는 이어진 대역 안에 있어야 한다.
+    for entrance in [Entrance.wifiAndCable, .tethering] {
+        expect(welcomed(entrance, in: link), [true, false, true, true, false, false])
+        expect(welcomed(entrance, in: []), [false, false, true, true, false, false])
+    }
     expect(welcomed(.anywhere, in: []), [true, true, true, true, true, true])
 }
 
@@ -303,10 +304,16 @@ func testLaunchOptions() {
     expect(LaunchOptions(["--port", "0", "--egress", "cellular"]).port, 0)
     expect(LaunchOptions(["-tethering"]).tethering, true)
     expect(all.tethering, false)
+    expect(LaunchOptions(["--wifi"]).wifi, true)
+    expect(all.wifi, false)
     let check = LaunchOptions(["--check", "--cellular", "en0"])
     expect(check.check, true)
     expect(check.cellularAlias, "en0")
     expect(LaunchOptions(["-link", "bridge100"]).linkAlias, "bridge100")
+    let look = LaunchOptions(["-show", "code", "-settings", "-landscape"])
+    expect(look.sample, "code")
+    expect([look.settings, look.landscape, all.settings, all.landscape], [true, true, false, false])
+    expect(LaunchOptions(["-show"]).rejected, ["-show"])
     expect(LaunchOptions(["-cellular"]).rejected, ["-cellular"])
     expect(LaunchOptions(["-link"]).rejected, ["-link"])
     let bad = LaunchOptions(["-NSDoubleLocalizedStrings", "YES", "-port", "70000", "-code", "12", "-egress", "wifi", "-port"])
@@ -314,53 +321,124 @@ func testLaunchOptions() {
     expect(bad.anyEgress, false)
 }
 
-func testStatusText() {
+func testGlance() {
     var status = ServerStatus()
-    expect(status.summary.mood, .off)
-    for listener: ServerStatus.Listener in [.noLink, .noAddress, .failed(.EADDRINUSE), .failed(.EPERM), .failed(nil)] {
-        status.listener = listener
-        expect(status.summary.mood, .problem, "\(listener)")
+    var around = Surroundings()
+    func see(_ title: String, _ detail: String?, _ cord: Cord, _ actions: [Glance.Action], code: Bool = false, line: Int = #line) {
+        expect(status.glance(in: around), Glance(cord: cord, title: title, detail: detail, showsCode: code, actions: actions), "\(line)")
     }
-    status.listener = .noLink
-    expect(status.summary.title, "탭의 Wi-Fi에 연결되어 있지 않습니다")
-    expect(status.linkText, "연결 안 됨")
-    status.listener = .open
-    expect(status.summary.title, "셀룰러 인터넷이 없습니다")
-    let advice = status.summary.advice
-    status.hasVpn = true
-    expect(status.summary.title, "셀룰러 인터넷이 없습니다")
-    expect(status.summary.advice == advice, false)
-    status.cellular = .detour
-    expect(status.summary.mood, .waiting)
-    status.cellular = .silent
-    expect(status.summary.title, "셀룰러에서 아무 답이 없습니다")
-    status.cellular = .denied
-    expect(status.summary.title, "이 앱의 셀룰러 사용이 꺼져 있습니다")
+    see("꺼짐", nil, .loose, [.turnOn])
+    status.listener = .opening
+    see("켜는 중", nil, .ready, [.turnOff])
+    status.listener = .failed(.EADDRINUSE)
+    see("다른 앱과 포트 겹침", "a-Shell이나 프록시 앱 종료", .loose, [.turnOff])
+    for code in [POSIXErrorCode.EPERM, nil] {
+        status.listener = .failed(code)
+        see("태블릿을 받을 수 없음", "껐다 켜기", .loose, [.turnOff])
+    }
+
+    // 케이블로는 언제나 받으므로 Wi-Fi가 없는 것은 문제가 아니다. 붙어 있어도 태블릿의 것인지 모른다. 늘 이어질 두 길을 말한다.
     status.cellular = .available
-    expect(status.summary.title, "탭을 기다리고 있습니다")
-    status.acceptsTethering = true
-    expect(status.summary.title, "케이블로 연결할 탭을 기다리고 있습니다")
-    expect(status.summary.mood, .waiting)
-    expect(status.linkText, "없음, 케이블로만 받음")
-    status.linkAddress = "172.20.10.1"
-    expect(status.summary.title, "탭을 기다리고 있습니다")
-    expect(status.summary.mood, .waiting)
-    expect(status.summary.advice.contains("케이블"), true)
-    expect(status.linkText, "172.20.10.1")
-    status.acceptsTethering = false
-    expect(status.summary.title, "탭을 기다리고 있습니다")
-    expect(status.summary.advice.contains("케이블"), false)
-    status.tablet = .withoutCode
-    expect(status.summary.title, "탭을 찾았습니다")
-    for tablet in [ServerStatus.Tablet.wrongCode, .tooManyWrongCodes] {
-        status.tablet = tablet
-        expect(status.summary.mood, .problem)
-    }
+    status.listener = .open
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
+    expect(status.linkText, "없음")
+    status.linkAddress = "169.254.7.7"
+    status.isSelfAssigned = true
+    see("태블릿 기다리는 중", "Wi-Fi 주소 없음, Wi-Fi 껐다 켜기", .ready, [.turnOff])
+    status.linkAddress = "192.168.0.5"
+    status.isSelfAssigned = false
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
+    expect(status.linkText, "192.168.0.5")
+
+    status.cellular = .unavailable
+    around.isSettling = true
+    see("켜는 중", nil, .ready, [.turnOff])
+    around.isSettling = false
+    see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드 확인", .ready, [.turnOff, .check])
+    status.hasVpn = true
+    see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드, VPN 확인", .ready, [.turnOff, .check])
+    status.cellular = .silent
+    see("셀룰러 응답 없음", "신호 확인", .ready, [.turnOff, .check])
+    status.cellular = .denied
+    see("이 앱의 셀룰러 꺼짐", nil, .ready, [.turnOff, .openSettings])
+    // 이어진 뒤에 셀룰러가 사라지면 하나만 풀린 것으로 보인다.
     status.tablet = .connected
-    expect(status.summary.mood, .good)
+    see("이 앱의 셀룰러 꺼짐", nil, .most, [.turnOff, .openSettings])
+    // 셀룰러에 문제가 있어도 태블릿이 묻는 코드를 가리지 않는다.
+    status.tablet = .withoutCode
+    see("", "태블릿에 입력", .most, [.turnOff], code: true)
+
+    status.cellular = .available
+    status.tablet = .tooManyWrongCodes
+    see("여러 번 틀림", nil, .ready, [.turnOff, .makeNewCode])
+    // 코드를 새로 만들면 태블릿은 옛 코드로 다시 와 본다. 사용자가 틀린 것이 아니므로 틀렸다고 하지 않는다.
+    status.tablet = .wrongCode
+    see("", "태블릿에 입력", .most, [.turnOff], code: true)
+
+    status.tablet = .connected
+    status.cellular = .detour
+    see("연결됨", "다른 앱을 써도 됨, 이 앱을 종료하면 끊김", .whole, [.turnOff])
+    around.worksInBackground = false
+    see("연결됨", "지금은 이 화면 켜 두기", .whole, [.turnOff])
+    status.cellular = .silent
+    see("셀룰러 응답 없음", "신호 확인\n지금은 이 화면 켜 두기", .most, [.turnOff, .check])
     status.upPerSecond = 1200
     status.downPerSecond = 3_400_000
-    expect(status.speedText, "받기 3.4MB/초, 보내기 1.2KB/초")
+    expect(status.downText, "3.4MB/초")
+    expect(status.upText, "1.2KB/초")
+
+    // ci/iphone/simulator.sh가 이 이름으로 화면을 찍는다.
+    let samples = ["off": "꺼짐", "waiting": "태블릿 기다리는 중", "noaddress": "태블릿 기다리는 중", "code": "",
+                   "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐", "vpn": "셀룰러 없음", "silent": "셀룰러 응답 없음",
+                   "connected": "연결됨", "call": "연결됨"]
+    for (name, title) in samples {
+        expect(Sample(name).map { $0.status.glance(in: $0.surroundings).title }, title, name)
+    }
+    expect(Sample("없는 이름") == nil, true)
+}
+
+func testCord() {
+    let middle = CordShape.height / 2
+    for (width, beyond) in [(320, 0), (393, 0), (440, 0), (793, 59)] as [(CGFloat, CGFloat)] {
+        let shape = CordShape(width: width, middle: middle, beyond: beyond)
+        var phase: CGFloat = 0.35
+        for cord in Cord.allCases {
+            phase = shape.phase(front: cord.front, near: phase)
+            let curves = shape.curves(front: cord.front, phase: phase)
+            expect(curves.count, 3)
+            for curve in curves {
+                expect(curve.points[0].x == CordShape.start && abs(curve.points[0].y - middle) <= middle - shape.band.from.y, true, "세 가닥은 묶은 띠 안에서 시작한다")
+                let far = curve.points.map(\.x).max() ?? 0
+                expect(cord == .whole ? far > width + CordShape.thickness : far < width - beyond - 20, true, "\(width) \(cord) \(far)")
+                let reach = curve.points.map { abs($0.y - middle) }.max() ?? 0
+                expect(reach + CordShape.thickness / 2 <= CordShape.height / 2, true, "\(width) \(cord) \(reach)")
+            }
+            guard cord != .whole else { continue }
+            let ends = curves.compactMap { $0.points.last?.y }
+            expect(ends[0] + 10 < ends[1] && ends[1] + 10 < ends[2], true, "풀린 끝은 떨어져 있다: \(ends)")
+        }
+    }
+
+    let shape = CordShape(width: 393, middle: middle), motion = CordMotion(.loose), start = Date()
+    func largestStep(from: TimeInterval, to: TimeInterval) -> CGFloat {
+        var largest: CGFloat = 0, old = motion.curves(in: shape, at: start + from)
+        for step in 1...Int((to - from) * 120) {
+            let new = motion.curves(in: shape, at: start + from + Double(step) / 120)
+            for (a, b) in zip(old, new) where a.points.count == b.points.count {
+                largest = max(largest, zip(a.points, b.points).map { abs($0.y - $1.y) }.max() ?? 0)
+            }
+            old = new
+        }
+        return largest
+    }
+    motion.move(to: .most, in: shape, at: start)
+    // 땋이는 도중에 마음을 바꿔도 튀지 않는다.
+    expect(largestStep(from: 0, to: 0.25) < 12, true, "\(largestStep(from: 0, to: 0.25))")
+    func places(_ time: Date) -> [CGFloat] { motion.curves(in: shape, at: time).flatMap { $0.points.flatMap { [$0.x, $0.y] } } }
+    let before = places(start + 0.25)
+    motion.move(to: .loose, in: shape, at: start + 0.25)
+    expect(places(start + 0.25) == before, true)
+    expect(places(.distantFuture) == places(start + 1), true)
 }
 
 func testTabletWatch() {
@@ -390,6 +468,41 @@ func testTabletWatch() {
            [false, false, false, true])
 }
 
+func testLinkWatch() {
+    let tab: [UInt8] = [192, 168, 49, 50], home: [UInt8] = [192, 168, 0, 5], own: [UInt8] = [169, 254, 7, 7]
+    let start = ContinuousClock.now
+    func watch(_ seen: [(second: Int, address: [UInt8]?)]) -> [String] {
+        var watch = LinkWatch()
+        return seen.map { second, address in
+            watch.see(address, at: start + .seconds(second)) ? "끊음" : watch.isAway ? "기다림" : "그대로"
+        }
+    }
+    // 같은 주소로 돌아오면 끊지 않는다.
+    expect(watch([(0, tab), (9, tab), (10, nil), (40, nil), (41, tab), (42, nil), (101, nil), (102, tab)]),
+           ["그대로", "그대로", "기다림", "기다림", "그대로", "기다림", "기다림", "그대로"])
+    // 다른 주소를 받으면 옛 연결은 더는 쓸 수 없다.
+    expect(watch([(0, tab), (1, home), (2, home)]), ["그대로", "끊음", "그대로"])
+    expect(watch([(0, tab), (1, nil), (2, home), (3, tab)]), ["그대로", "기다림", "끊음", "끊음"])
+    // 마지막으로 본 지 60초가 지나면 그만 기다린다. 앱이 멈춰 있어서 오래 보지 못했을 때도 같다.
+    expect(watch([(0, tab), (60, nil), (61, nil), (62, nil), (63, home)]), ["그대로", "기다림", "끊음", "그대로", "그대로"])
+    expect(watch([(0, tab), (500, nil)]), ["그대로", "끊음"])
+    expect(watch([(0, tab), (500, tab)]), ["그대로", "그대로"])
+    // 처음부터 주소가 없으면 기다릴 것도 없다.
+    expect(watch([(0, nil), (1, tab)]), ["그대로", "그대로"])
+    // 스스로 정한 주소는 옮겨 간 곳이 아니다. 하지만 그 주소로 온 연결도 그 주소와 함께 끝난다.
+    expect(watch([(0, tab), (1, own), (3, tab)]), ["그대로", "기다림", "그대로"])
+    expect(watch([(0, tab), (1, own), (61, own), (62, own)]), ["그대로", "기다림", "끊음", "그대로"])
+    expect(watch([(0, own), (1, nil), (2, own), (3, tab)]), ["그대로", "기다림", "그대로", "끊음"])
+}
+
+#if canImport(Darwin)
+/// 여기서 빠진 종류로 들어온 접속은 모두 거절된다.
+func testEntranceKinds() {
+    expect(Entrance.wifiAndCable.kinds, [.wifi])
+    expect(Entrance.tethering.kinds, [.wifi, .wired, .other])
+}
+#endif
+
 func testSilence() {
     let wav = Silence.wav
     let header = join(text("RIFF"), bytes(0xa4, 0x3e, 0, 0), text("WAVE"),
@@ -409,8 +522,13 @@ testWelcome()
 testPairingCode()
 testTraffic()
 testLaunchOptions()
-testStatusText()
+testGlance()
+testCord()
 testTabletWatch()
+testLinkWatch()
+#if canImport(Darwin)
+testEntranceKinds()
+#endif
 testSilence()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

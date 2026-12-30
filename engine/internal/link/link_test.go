@@ -39,6 +39,7 @@ type bench struct {
 	statuses chan Status
 	received atomic.Uint64
 	uploaded atomic.Uint64
+	returns  atomic.Int64
 	began    time.Time
 }
 
@@ -51,6 +52,7 @@ func run(t *testing.T, test func(b *bench)) {
 			Received: b.received.Load,
 			Uploaded: b.uploaded.Load,
 			Report:   func(s Status) { b.statuses <- s },
+			Returned: func() { b.returns.Add(1) },
 			Log:      func(string, string, ...any) {},
 		})
 		ctx, cancel := context.WithCancel(t.Context())
@@ -452,10 +454,16 @@ func TestDisappearsAndReturns(t *testing.T) {
 			b.Error("still has a path")
 		}
 		b.expectNothing(graceTime - 11*time.Second)
+		if n := b.returns.Load(); n != 0 {
+			b.Errorf("returned %d times before it returned", n)
+		}
 		b.net.Listen(phoneAddr, p.ServeConn)
 		b.expectWithin(10*time.Second, Up)
 		if b.Current().Life != path.Life {
 			b.Error("the same server came back, but its old connections are given up")
+		}
+		if n := b.returns.Load(); n != 1 {
+			b.Errorf("returned %d times, want once", n)
 		}
 	})
 }
@@ -492,6 +500,9 @@ func TestOneMissIsForgiven(t *testing.T) {
 		time.Sleep(4500 * time.Millisecond) // in the pause after the first miss
 		b.net.Listen(phoneAddr, p.ServeConn)
 		b.expectNothing(40 * time.Second)
+		if n := b.returns.Load(); n != 1 {
+			b.Errorf("returned %d times, want once", n)
+		}
 	})
 }
 
@@ -786,6 +797,7 @@ func TestNoSecretsInMessages(t *testing.T) {
 			Received: func() uint64 { return 0 },
 			Uploaded: func() uint64 { return 0 },
 			Report:   func(s Status) { lines = append(lines, fmt.Sprintf("%+v", s)) },
+			Returned: func() {},
 			Log:      func(_, format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) },
 		})
 		ctx, cancel := context.WithCancel(t.Context())
