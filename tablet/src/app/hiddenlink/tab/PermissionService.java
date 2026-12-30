@@ -146,7 +146,9 @@ public final class PermissionService extends Service {
         return running != null && running.pairing;
     }
 
+    /** 받던 것을 그만두고, 받으라는 알림도 거둔다. */
     static void cancel(Context context) {
+        context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
         if (running != null) {
             context.startService(command(context, ACTION_CANCEL));
         }
