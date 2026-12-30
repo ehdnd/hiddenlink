@@ -243,9 +243,11 @@ if [ "$ROOT" ]; then
 fi
 
 step '연결된 채로 숨김 Wi-Fi의 설정을 바꿨을 때'
-tap '^설정$' 10; check '주파수를 바꿈' tap '^2\.4 GHz$' 10
-check '처음부터 다시 시작함' run_until_log 15 HiddenLink '엔진 종료' tap '^저장$' 15
-check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+for band in '2\.4 GHz' 자동; do
+  tap '^설정$' 10; check "주파수를 바꿈: $band" tap "^$band\$" 10
+  check '켜 둔 것이 다 꺼지기를 기다려 다시 켬' run_until_log 15 HiddenLink '다 꺼지기를 기다림' tap '^저장$' 15
+  check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+done
 check '오간 양은 이어서 셈' see "$TOTAL" 5
 
 step '연결 끊기'
