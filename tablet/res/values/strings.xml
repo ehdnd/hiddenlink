@@ -95,7 +95,8 @@
     <string name="step_phone_found">찾음</string>
     <string name="step_internet_connecting">연결하는 중</string>
     <string name="step_internet_connected">연결됨</string>
-    <string name="speed">받기 %1$s, 보내기 %2$s</string>
+    <string name="speed">받기 %1$s/s, 보내기 %2$s/s</string>
+    <string name="total">켠 뒤로 오간 양 %1$s</string>
     <string name="udp_available">영상 통화와 게임도 쓸 수 있습니다.</string>
     <string name="udp_unavailable">영상 통화와 일부 게임은 안 될 수 있습니다.</string>
 
