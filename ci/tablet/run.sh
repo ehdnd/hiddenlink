@@ -16,7 +16,7 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
-  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; fi
+  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; adb shell cmd wifi status | head -8; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -32,8 +32,10 @@ leave_and_return() { # 홈 화면으로 나갔다가 앱을 다시 연다. 느�
 saved_wifi() { adb shell cmd wifi list-networks | grep AndroidWifi >/dev/null; }
 on_wifi() { adb shell cmd wifi status | grep 'connected to' >/dev/null; }
 pairing_kept() { [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]; }
-borrowed() { adb shell dumpsys activity processes | grep "mInstr=.*$PKG" >/dev/null; } # 살아 있는 앱에 셸이 붙어 있는가
 last_log() { adb logcat -d -v time -s "$1" | grep -E "$2" | tail -1; } # <앱> <글자>: 앱이 그렇게 적은 마지막 기록
+borrowed() { # 살아 있는 앱에 셸이 붙어 있고, 마지막으로 붙었을 때 권한을 빌렸는가
+  adb shell dumpsys activity processes | grep "mInstr=.*$PKG" >/dev/null && last_log HiddenLink '셸' | grep '셸에 VPN을 허용함' >/dev/null
+}
 has_new_log() { local last; last=$(last_log "$1" "$2"); [ "$last" ] && [ "$last" != "$3" ]; }
 run_until_log() { # <초> <앱> <글자> <명령…>: 명령을 실행하고, 앱이 그렇게 새로 적을 때까지 기다린다
   local before; before=$(last_log "$2" "$3"); "${@:4}"; wait_for "$1" has_new_log "$2" "$3" "$before"
@@ -374,6 +376,10 @@ if [ "$SDK" -ge 36 ]; then
   tap '^연결 시작$' 10; check '화면에도 까닭이 나옴' see "$TAKEN" 10; shot permission-taken
   adb shell am force-stop $OTHER_VPN; check '그 앱을 끝내면 다시 받음' attach 60 tap '^다시 받기$' 10
   wait_for 10 debugging_off; link_phone; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+  # 시스템은 거절당한 앞의 명령을 잊지 않고, 앱이 새로 뜨면 다시 붙인다. 그 명령은 이미 끝나 있다
+  adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+  open_app; check '앱을 다시 열면 권한을 혼자 빌림' wait_for 60 borrowed; wait_for 10 debugging_off
+  link_phone; tap '^연결 시작$' 10; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 
   if [ "$ROOT" ]; then
     step '아이폰 핫스팟에 붙어서 권한 받기'
