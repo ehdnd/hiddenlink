@@ -1,5 +1,6 @@
 package app.hiddenlink.tab;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -20,7 +21,8 @@ final class ApInterface {
 
     /** {@code found} 가운데 숨김 Wi-Fi의 것. 가릴 수 없으면 모두이다. */
     List<Net> own(List<Net> found) {
-        List<Net> own = found.stream().filter(net -> net.name().equals(name)).toList();
+        List<Net> own = new ArrayList<>(found);
+        own.removeIf(net -> !net.name().equals(name));
         if (!own.isEmpty()) {
             confirmed = name;
         }
