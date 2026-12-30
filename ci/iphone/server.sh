@@ -20,8 +20,10 @@ python3 Tests/test-server.py --server 127.0.0.1:7890 --code 123456 --slow; ANY=$
 grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|available\)' "$LOGS/cellular.log" "$LOGS/dead.log" &&
   curl -sS -m 20 -o /dev/null -w '직접 찾은 길로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7892 \
     https://www.apple.com/library/test/success.html; DETOUR=$?
-# 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다. 핫스팟의 주소가 잠깐 없는 동안에는 핫스팟으로 온 탭이 있다고 하지 않는다.
-python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable &&
+# 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다. 코드를 묻고 간 것도 잊지 않는다.
+# 핫스팟의 주소가 잠깐 없는 동안에는 핫스팟으로 온 탭이 있다고 하지 않는다.
+python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 &&
+  grep -q 'address=172.20.10.1 .*tablet=withoutCode cable=true' "$LOGS/tethering.log" &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log" &&
   ! grep -q 'address=none .*tablet=connected cable=false' "$LOGS/tethering.log"; TETHERING=$?
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
