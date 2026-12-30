@@ -88,11 +88,14 @@ public final class LinkService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    /** 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다. */
+    /**
+     * 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다.
+     * 아직 아이폰을 찾기 전이면 잃은 것은 자리뿐이다. 그때 어떻게 할지는 세션이 정한다.
+     */
     @Override
     public void onRevoke() {
         LINK.post(() -> {
-            if (session != null) {
+            if (session != null && session.hasVpn()) {
                 stopBecause(Problem.VPN_TAKEN_OVER);
             }
         });

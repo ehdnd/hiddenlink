@@ -99,6 +99,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         return used;
     }
 
+    /** 탭의 앱들이 쓰는 VPN을 열었는가. */
+    boolean hasVpn() {
+        return tun != null;
+    }
+
     boolean usesSameWifi(LinkSettings other) {
         return settings.usesSameWifi(other);
     }
