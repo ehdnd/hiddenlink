@@ -211,7 +211,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
     private void pollNetworks() {
         try {
-            List<Net> nets = TabNetworks.find(connectivity);
+            List<Net> found = TabNetworks.find(connectivity);
+            List<Net> nets = ap == null ? found : ap.own(found);
             used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
