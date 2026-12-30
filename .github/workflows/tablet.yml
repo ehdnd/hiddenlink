@@ -1,0 +1,73 @@
+name: 탭 앱
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["tablet/**", "engine/**", "iphone/hiddenlink.py", "ci/tablet/**", "ci/emulator.sh", "ci/ui.py", ".github/workflows/tablet.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 설치 파일
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: tablet/test.sh
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-29' 'platforms;android-36' 'build-tools;36.0.0' >/dev/null
+          [ -n "$SIGNING_KEY" ] || echo '::warning::TABLET_SIGNING_KEY 비밀값이 없어 임시 키로 서명합니다. 이 파일은 설치된 앱 위에 덮어 설치할 수 없습니다.'
+          tablet/build.sh
+        env: { SIGNING_KEY: "${{ secrets.TABLET_SIGNING_KEY }}" }
+      - run: ci/tablet/java-api.sh tablet/build/hiddenlink.apk
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hiddenlink-apk
+          path: tablet/build/hiddenlink.apk
+      - run: ci/tablet/other-vpn/build.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: other-vpn
+          path: ci/tablet/other-vpn/build/other-vpn.apk
+          retention-days: 1
+  emulator:
+    name: 고친 뒤 다시 켜기 API ${{ matrix.api }} ${{ matrix.n }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: "34", image: google_apis, n: 1 }
+          - { api: "34", image: google_apis, n: 2 }
+          - { api: "36", image: google_apis_playstore, n: 1 }
+          - { api: "36", image: google_apis_playstore, n: 2 }
+          - { api: "36", image: google_apis_playstore, n: 3 }
+          - { api: "37.0", image: google_apis, n: 1 }
+          - { api: "35", image: google_apis, n: 1 }
+          - { api: "33", image: google_apis, n: 1 }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: { name: hiddenlink-apk }
+      - uses: actions/download-artifact@v6
+        with: { name: other-vpn }
+      - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
+        env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
+      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/other-vpn.apk"
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: shots-${{ matrix.api }}-${{ matrix.n }}
+          path: shots
