@@ -268,6 +268,11 @@ func testWelcome() {
     // 탭의 주소가 아니라, 탭이 들어온 이 iPhone의 주소를 기억해야 한다.
     let wifi = Subnet(address: [192, 168, 49, 50], mask: [255, 255, 255, 0])
     expect([tablet, stranger, cable, [192, 168, 49, 1]].map((link + [wifi]).ownAddress), [[172, 20, 10, 1], nil, nil, [192, 168, 49, 50]])
+    // 공유기의 넓은 대역이 핫스팟의 좁은 대역을 품을 수 있다.
+    let router = Subnet(address: [172, 20, 5, 5], mask: [255, 255, 0, 0])
+    for both in [[router] + link, link + [router]] {
+        expect([tablet, stranger].map(both.ownAddress), [[172, 20, 10, 1], [172, 20, 5, 5]])
+    }
 }
 
 // MARK: 나머지
