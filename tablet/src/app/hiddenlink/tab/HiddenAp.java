@@ -126,6 +126,8 @@ final class HiddenAp {
         app.registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                intent.getIntExtra(EXTRA_AP_MODE, 0);
+                Log.i("HLap", String.valueOf(intent.getExtras()));
                 if (intent.getIntExtra(EXTRA_AP_MODE, 0) == AP_MODE_LOCAL_ONLY) {
                     int state = intent.getIntExtra(EXTRA_AP_STATE, 0);
                     watched.changed(state != AP_STATE_DISABLED && state != AP_STATE_FAILED);
