@@ -41,7 +41,7 @@ jobs:
           path: ci/tablet/other-vpn/build/other-vpn.apk
           retention-days: 1
   emulator:
-    name: 고친 뒤 다시 켜기 API ${{ matrix.api }} ${{ matrix.n }}
+    name: 걸리는 시간 API ${{ matrix.api }} ${{ matrix.n }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -49,14 +49,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: "34", image: google_apis, n: 1 }
-          - { api: "34", image: google_apis, n: 2 }
-          - { api: "36", image: google_apis_playstore, n: 1 }
-          - { api: "36", image: google_apis_playstore, n: 2 }
-          - { api: "36", image: google_apis_playstore, n: 3 }
-          - { api: "37.0", image: google_apis, n: 1 }
-          - { api: "35", image: google_apis, n: 1 }
           - { api: "33", image: google_apis, n: 1 }
+          - { api: "34", image: google_apis, n: 1 }
+          - { api: "35", image: google_apis, n: 1 }
+          - { api: "36", image: google_apis_playstore, n: 1 }
+          - { api: "37.0", image: google_apis, n: 1 }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6

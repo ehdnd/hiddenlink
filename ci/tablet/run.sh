@@ -16,7 +16,8 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
-  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; adb shell cmd wifi status | head -8; fi
+  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -222,6 +223,16 @@ parts = re.split(r'(?m)^(?=.*HiddenLink.*: @@ \d)', text)
 tags = re.compile(r'HiddenLink|WifiService|SoftApManager|ActiveModeWarden|HalDevMgr|WifiNative|WifiHal|WifiVendorHal|Tethering|IpServer|ClientMode|Hostapd|hostapd|android\.hardware\.wifi|WifiCountry|wificond|WifiConfigStore|WifiThreadRunner|netd|AndroidRuntime|Supplicant|supplicant')
 bad = [i for i, p in enumerate(parts) if i and ('@@@ 실패' in p or re.search('@(실패|멈춤) closed=false', p))]
 print(f'되풀이 {len(parts) - 1}, 실패 {len(bad)}: {bad}')
+def when(part, mark):
+    m = re.search(r'(\d\d):(\d\d):(\d\d\.\d+) \w/HiddenLink\s*\(\s*\d+\): ' + re.escape(mark), part)
+    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
+rounds = []
+for i, p in enumerate(parts[1:], 1):
+    start = when(p, '@@ ')
+    rounds.append((i, *(None if (t := when(p, mark)) is None else round(t - start, 2) for mark in ('@요청 대역', '@켜짐 closed=false'))))
+for name, k in (('요청까지', 1), ('켜지기까지', 2)):
+    known = sorted(r[k] for r in rounds if r[k] is not None)
+    print(f'{name}: {len(known)}번, 가장 짧게 {known[0]} 가운데 {known[len(known) // 2]} 가장 길게 {known[-1]}초, 없음 {[r[0] for r in rounds if r[k] is None]}')
 for i in bad[:3] + [1]:
     lines = [l[:230] for l in parts[i].splitlines() if tags.search(l[18:60])]
     print('=======', i, 'ok' if i not in bad else 'FAILED', len(lines)); print('\n'.join(lines[:260]))
