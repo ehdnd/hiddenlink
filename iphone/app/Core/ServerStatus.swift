@@ -14,7 +14,7 @@ enum Entrance {
     func welcomes(_ peer: [UInt8]?, in subnets: [Subnet]) -> Bool {
         guard self != .anywhere else { return true }
         guard let peer else { return false }
-        return subnets.contains { $0.contains(peer) } || Subnet.loopback.contains(peer)
+        return subnets.ownAddress(facing: peer) != nil || Subnet.loopback.contains(peer)
     }
 }
 

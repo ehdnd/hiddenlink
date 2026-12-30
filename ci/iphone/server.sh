@@ -23,12 +23,13 @@ grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|av
 # 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다. 코드를 묻고 간 것도 잊지 않는다.
 # 핫스팟의 주소가 없는 동안에는 핫스팟으로 온 탭이 있거나 다녀갔다고 하지 않는다. 주소가 돌아오면 바로 있다고 하고,
 # 20초 동안 아무것도 오가지 않으면 없다고 한다.
+H=172.20.10.1
+STORY="$H:withoutCode:true:0 none:withoutCode:true:0 .*none:absent:false:0 $H:connected:false:1 $H:connected:false:0 ($H:absent:false:0 )?"
+STORY+="$H:connected:false:1 none:absent:false:0 .*$H:connected:true:0 none:connected:true:0"
 python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 &&
-  grep -q 'address=172.20.10.1 .*tablet=withoutCode cable=true' "$LOGS/tethering.log" &&
-  grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log" &&
   ! grep 'address=none .*tablet=\(connected\|withoutCode\) cable=false' "$LOGS/tethering.log" &&
-  sed -n 's/.*address=\([^ ]*\) .*connections=\([0-9]*\).*/\1:\2/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
-    grep 'none:0 172.20.10.1:1 172.20.10.1:0 172.20.10.1:1 none:0'; TETHERING=$?
+  sed -n 's/.*address=\([^ ]*\) .*tablet=\([^ ]*\) cable=\([^ ]*\) connections=\([0-9]*\).*/\1:\2:\3:\4/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
+    grep -E "$STORY"; TETHERING=$?
 ((TETHERING)) && cat "$LOGS/tethering.log"
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log" &&

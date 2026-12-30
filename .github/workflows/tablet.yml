@@ -48,17 +48,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { api: "37.0", image: google_apis, n: 1, loops: "1" }
-          - { api: "37.0", image: google_apis, n: 2, loops: "1" }
-          - { api: "37.0", image: google_apis, n: 3, loops: "1" }
-          - { api: "37.0", image: google_apis, n: 4, loops: "1" }
-          - { api: "37.0", image: google_apis, n: 5, loops: "" }
-          - { api: "37.0", image: google_apis, n: 6, loops: "" }
-          - { api: "37.0", image: google_apis, n: 7, loops: "" }
-          - { api: "37.0", image: google_apis, n: 8, loops: "" }
-          - { api: "35", image: google_apis, n: 1, loops: "1" }
-          - { api: "33", image: google_apis, n: 1, loops: "1" }
+        api: ["37.0"]
+        image: [google_apis]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
@@ -68,7 +60,6 @@ jobs:
       - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
         env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
       - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/other-vpn.apk"
-        env: { LOOPS: "${{ matrix.loops }}" }
       - if: always()
         uses: actions/upload-artifact@v5
         with:

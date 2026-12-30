@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 protocol SocksSessionDelegate: AnyObject {
-    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict
+    func session(from peer: NWEndpoint, to address: [UInt8]?, tried code: [UInt8]) -> CodeGuard.Verdict
     func sessionDidEnd(_ session: SocksSession)
 }
 
@@ -15,9 +15,8 @@ final class SocksSession: @unchecked Sendable {
     /// 한 번에 읽는 최대 바이트. 방향마다 이만큼까지만 앱 메모리에 머문다.
     static let chunkSize = 64 * 1024
 
-    /// 케이블로 들어왔다. 이 iPhone의 주소가 바뀌어도 쓸 수 있다.
-    let isOnCable: Bool
-    var isShakingHands: Bool { phase == .handshake }
+    /// 탭이 들어온 이 iPhone의 주소. 케이블로 왔으면 nil이고, 주소와 상관없이 쓸 수 있다.
+    let address: [UInt8]?
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
     var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
@@ -40,12 +39,12 @@ final class SocksSession: @unchecked Sendable {
     private var frames: FrameCodec?
     private var udpRelay: UdpRelay?
 
-    init(client: NWConnection, isOnCable: Bool, egress: Egress, traffic: Traffic,
+    init(client: NWConnection, address: [UInt8]?, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
         self.client = client
-        self.isOnCable = isOnCable
+        self.address = address
         self.handshake = SocksHandshake { [weak delegate] code in
-            delegate?.session(from: client.endpoint, tried: code) ?? .refused
+            delegate?.session(from: client.endpoint, to: address, tried: code) ?? .refused
         }
         self.egress = egress
         self.traffic = traffic

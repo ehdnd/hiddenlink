@@ -264,6 +264,10 @@ func testWelcome() {
         expect(welcomed(entrance, in: []), [false, false, true, true, false, false])
     }
     expect(welcomed(.anywhere, in: []), [true, true, true, true, true, true])
+
+    // 탭의 주소가 아니라, 탭이 들어온 이 iPhone의 주소를 기억해야 한다.
+    let wifi = Subnet(address: [192, 168, 49, 50], mask: [255, 255, 255, 0])
+    expect([tablet, stranger, cable, [192, 168, 49, 1]].map((link + [wifi]).ownAddress), [[172, 20, 10, 1], nil, nil, [192, 168, 49, 50]])
 }
 
 // MARK: 나머지
@@ -282,12 +286,19 @@ func testTraffic() {
     traffic.count(500, .up)
     traffic.measureSpeed(at: start)
     expect([traffic.upPerSecond, traffic.downPerSecond], [0, 0], "nothing to compare yet")
+    expect(traffic.lastActivity, nil)
     traffic.count(1000, .up)
     traffic.count(6000, .down)
     traffic.measureSpeed(at: start + .seconds(2))
     expect([traffic.upPerSecond, traffic.downPerSecond], [500, 3000])
     traffic.measureSpeed(at: start + .seconds(3))
     expect([traffic.up, traffic.down, traffic.upPerSecond, traffic.downPerSecond], [1500, 6000, 0, 0])
+    expect(traffic.lastActivity, start + .seconds(2))
+    for (second, direction) in [(4, .up), (5, .down)] as [(Int, Traffic.Direction)] {
+        traffic.count(1, direction)
+        traffic.measureSpeed(at: start + .seconds(second))
+        expect(traffic.lastActivity, start + .seconds(second))
+    }
 
     let texts = [0: "0B", 999: "999B", 1000: "1.0KB", 1234: "1.2KB", 99_940: "99.9KB", 99_960: "100KB",
                  999_400: "999KB", 999_600: "1.0MB", 12_345_678: "12.3MB", 5_000_000_000: "5.0GB"]
@@ -471,28 +482,51 @@ func testTabletWatch() {
 func testLinkWatch() {
     let tab: [UInt8] = [192, 168, 49, 50], home: [UInt8] = [192, 168, 0, 5], own: [UInt8] = [169, 254, 7, 7]
     let start = ContinuousClock.now
-    func watch(_ seen: [(second: Int, address: [UInt8]?)]) -> [String] {
+    /// 이렇게 주소를 보았을 때 address로 온 연결의 처지.
+    func fates(at address: [UInt8]?, _ seen: [(second: Int, addresses: [[UInt8]])]) -> [String] {
         var watch = LinkWatch()
-        return seen.map { second, address in
-            watch.see(address, at: start + .seconds(second)) ? "끊음" : watch.isAway ? "기다림" : "그대로"
+        return seen.map { second, addresses in
+            watch.see(addresses, at: start + .seconds(second))
+            return watch.isHere(address) ? "있음" : watch.keeps(address) ? "지킴" : "끊음"
         }
     }
-    // 같은 주소로 돌아오면 끊지 않는다.
-    expect(watch([(0, tab), (9, tab), (10, nil), (40, nil), (41, tab), (42, nil), (101, nil), (102, tab)]),
-           ["그대로", "그대로", "기다림", "기다림", "그대로", "기다림", "기다림", "그대로"])
-    // 다른 주소를 받으면 옛 연결은 더는 쓸 수 없다.
-    expect(watch([(0, tab), (1, home), (2, home)]), ["그대로", "끊음", "그대로"])
-    expect(watch([(0, tab), (1, nil), (2, home), (3, tab)]), ["그대로", "기다림", "끊음", "끊음"])
+    // 60초 안에 같은 주소로 돌아오면 끊지 않는다. 그사이 다른 Wi-Fi에 다녀왔어도 같다.
+    expect(fates(at: tab, [(0, [tab]), (9, [tab]), (10, []), (40, []), (41, [tab]), (42, []), (101, []), (102, [tab])]),
+           ["있음", "있음", "지킴", "지킴", "있음", "지킴", "지킴", "있음"])
+    expect(fates(at: tab, [(0, [tab]), (1, [own]), (3, [home]), (30, [tab])]), ["있음", "지킴", "지킴", "있음"])
     // 마지막으로 본 지 60초가 지나면 그만 기다린다. 앱이 멈춰 있어서 오래 보지 못했을 때도 같다.
-    expect(watch([(0, tab), (60, nil), (61, nil), (62, nil), (63, home)]), ["그대로", "기다림", "끊음", "그대로", "그대로"])
-    expect(watch([(0, tab), (500, nil)]), ["그대로", "끊음"])
-    expect(watch([(0, tab), (500, tab)]), ["그대로", "그대로"])
-    // 처음부터 주소가 없으면 기다릴 것도 없다.
-    expect(watch([(0, nil), (1, tab)]), ["그대로", "그대로"])
-    // 스스로 정한 주소는 옮겨 간 곳이 아니다. 하지만 그 주소로 온 연결도 그 주소와 함께 끝난다.
-    expect(watch([(0, tab), (1, own), (3, tab)]), ["그대로", "기다림", "그대로"])
-    expect(watch([(0, tab), (1, own), (61, own), (62, own)]), ["그대로", "기다림", "끊음", "그대로"])
-    expect(watch([(0, own), (1, nil), (2, own), (3, tab)]), ["그대로", "기다림", "그대로", "끊음"])
+    expect(fates(at: tab, [(0, [tab]), (60, [home]), (61, [home]), (62, [home])]), ["있음", "지킴", "끊음", "끊음"])
+    expect(fates(at: tab, [(0, [tab]), (500, [])]), ["있음", "끊음"])
+    expect(fates(at: tab, [(0, [tab]), (500, [tab])]), ["있음", "있음"])
+    // 다른 주소가 생기거나 사라지는 것은 상관이 없고, 다른 주소가 남아 있어도 제 주소가 없으면 끝난다.
+    expect(fates(at: tab, [(0, [home, tab]), (1, [tab]), (90, [tab]), (91, [home, tab])]), ["있음", "있음", "있음", "있음"])
+    expect(fates(at: tab, [(0, [home, tab]), (1, [home]), (61, [home])]), ["있음", "지킴", "끊음"])
+    // 케이블에는 주소가 없다.
+    expect(fates(at: nil, [(0, []), (1, [tab]), (500, [])]), ["있음", "있음", "있음"])
+    expect(LinkWatch().keeps(nil), true)
+
+    /// 10초부터 14초까지 tab만 없다가 돌아왔고, 무엇이든 마지막으로 오간 것이 lastActivity일 때.
+    func shows(at address: [UInt8]?, _ seconds: [Int], lastActivity: Int?) -> [Bool] {
+        var watch = LinkWatch()
+        for (second, addresses) in [(0, [tab, home]), (9, [tab, home]), (10, [home]), (13, [home]), (14, [tab, home])] {
+            watch.see(addresses, at: start + .seconds(second))
+        }
+        return seconds.map {
+            watch.hasTablet(at: address, lastActivity: lastActivity.map { start + .seconds($0) }, now: start + .seconds($0))
+        }
+    }
+    // 돌아오면 바로 있다고 하고, 돌아온 뒤로 20초 동안 조용하면 없다고 한다. 3분이 지나도 남아 있는 연결은 다시 믿는다.
+    for lastActivity in [nil, 5, 13] {
+        expect(shows(at: tab, [14, 33, 34, 193, 194], lastActivity: lastActivity), [true, true, false, false, true])
+    }
+    // 돌아온 뒤에 무엇이 오갔더라도 다시 20초 동안 조용하면 마찬가지다.
+    expect(shows(at: tab, [50, 69, 70, 193, 194], lastActivity: 50), [true, true, false, false, true])
+    // 사라진 적이 없으면 조용해도 그대로 있다고 본다.
+    for address in [home, nil] { expect(shows(at: address, [14, 100], lastActivity: nil), [true, true]) }
+    var away = LinkWatch()
+    away.see([tab], at: start)
+    away.see([], at: start + .seconds(1))
+    expect(away.hasTablet(at: tab, lastActivity: start + .seconds(1), now: start + .seconds(1)), false)
 }
 
 #if canImport(Darwin)

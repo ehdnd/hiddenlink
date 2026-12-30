@@ -40,8 +40,6 @@ final class SocksServer: @unchecked Sendable {
     private var udpTrial: UdpTrial?
     private var link: LinkAddress?
     private var linkWatch = LinkWatch()
-    /// 주소가 마지막으로 바뀐 때와 그때까지 오간 양.
-    private var lastMove: (time: ContinuousClock.Instant, traffic: Int)?
 
     private var listener: NWListener?
     private var listenerState = ServerStatus.Listener.stopped
@@ -49,10 +47,10 @@ final class SocksServer: @unchecked Sendable {
 
     private var sessions: [ObjectIdentifier: SocksSession] = [:]
     private var codeGuard: CodeGuard
-    /// 마지막으로 맞는 코드를 낸 접속.
-    private var lastLogin: (time: ContinuousClock.Instant, isOnCable: Bool)?
+    /// 마지막으로 맞는 코드를 낸 접속. address는 SocksSession의 것과 같다.
+    private var lastLogin: (time: ContinuousClock.Instant, address: [UInt8]?)?
     /// 코드가 맞지 않은 탭의 마지막 모습.
-    private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant, isOnCable: Bool)?
+    private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant, address: [UInt8]?)?
 
     init(configuration: ServerConfiguration) {
         self.configuration = configuration
@@ -99,19 +97,18 @@ final class SocksServer: @unchecked Sendable {
         queue.async { [self] in
             codeGuard = CodeGuard(code: code)
             endSessions()
-            if published.tablet != .absent { lastAttempt = (.withoutCode, .now, published.isOnCable) }
+            if published.tablet != .absent { lastAttempt = (.withoutCode, .now, published.isOnCable ? nil : link?.ipv4) }
             publish(.now)
         }
     }
 
-    /// 케이블이 아닌 길로 이어진 탭은 끊긴다. 곧 다시 연결해 온다.
+    /// 이제 받지 않는 길로 이어진 탭은 바로 끊는다. 다른 탭은 그대로 둔다.
     func changeEntrance(to entrance: Entrance) {
         queue.async { [self] in
             guard configuration.entrance != entrance else { return }
             configuration.entrance = entrance
-            guard timer != nil else { return }
-            endWirelessSessions()
             linkDidChange()
+            sessions.values.filter { !linkWatch.isHere($0.address) }.forEach { $0.end(broken: true) }
         }
     }
 
@@ -137,17 +134,18 @@ final class SocksServer: @unchecked Sendable {
         status.isSelfAssigned = link?.isSelfAssigned ?? false
         status.cellular = cellular
         status.hasVpn = hasVpn
-        // 주소가 없던 동안 지켜 둔 연결은 그사이 탭이 떠났어도 남는다. 탭이 있으면 20초 안에 무엇이든 오가거나 다시 로그인한다.
-        let isQuiet = lastMove.map { now - $0.time >= .seconds(20) && traffic.up + traffic.down == $0.traffic } ?? false
-        let relaying = sessions.values.filter { $0.isRelaying && ($0.isOnCable || !linkWatch.isAway && !isQuiet) }
-        status.connections = relaying.count
-        let login = lastLogin.flatMap { isRecent($0.time) ? $0 : nil }
-        if !relaying.isEmpty || login != nil {
+        // 탭이 들어와 있는 주소. 케이블이면 nil이다.
+        var arrivals = sessions.values.filter(\.isRelaying).map(\.address).filter {
+            linkWatch.hasTablet(at: $0, lastActivity: traffic.lastActivity, now: now)
+        }
+        status.connections = arrivals.count
+        if let lastLogin, isRecent(lastLogin.time), linkWatch.isHere(lastLogin.address) { arrivals.append(lastLogin.address) }
+        if !arrivals.isEmpty {
             status.tablet = .connected
-            status.isOnCable = relaying.allSatisfy(\.isOnCable) && login?.isOnCable != false
-        } else if let lastAttempt, isRecent(lastAttempt.time) {
+            status.isOnCable = arrivals.allSatisfy { $0 == nil }
+        } else if let lastAttempt, isRecent(lastAttempt.time), linkWatch.isHere(lastAttempt.address) {
             status.tablet = lastAttempt.tablet
-            status.isOnCable = lastAttempt.isOnCable
+            status.isOnCable = lastAttempt.address == nil
         }
         status.up = traffic.up
         status.down = traffic.down
@@ -311,19 +309,13 @@ final class SocksServer: @unchecked Sendable {
         publish(.now)
     }
 
+    /// 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
     private func checkLink() {
-        let old = link
         link = LinkAddress.current(through: configuration.entrance.kinds, alias: configuration.linkAlias)
-        guard configuration.entrance != .anywhere else { return }
-        egress.localSubnets = link?.subnets ?? []
-        // 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
-        if link?.ipv4 != old?.ipv4 {
-            lastMove = (.now, traffic.up + traffic.down)
-            // 인사를 마치지 못한 탭은 처음부터 다시 온다. 남겨 두면 주소도 없는데 나중에 다녀간 것으로 보인다.
-            sessions.values.filter { !$0.isOnCable && $0.isShakingHands }.forEach { $0.end(broken: true) }
-            forgetWirelessTablet()
-        }
-        if linkWatch.see(link?.ipv4, at: .now) { endWirelessSessions() }
+        let subnets = link?.subnets ?? []
+        if configuration.entrance != .anywhere { egress.localSubnets = subnets }
+        linkWatch.see(subnets.map(\.address), at: .now)
+        sessions.values.filter { !linkWatch.keeps($0.address) }.forEach { $0.end(broken: true) }
     }
 
     // MARK: 수신
@@ -393,12 +385,12 @@ final class SocksServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
+        let peer = connection.endpoint.ipv4, subnets = link?.subnets ?? []
         // 수신을 닫은 뒤에도 이미 줄 서 있던 연결이 올 수 있다.
-        guard listener != nil, sessions.count < Self.maximumSessions,
-              configuration.entrance.welcomes(connection.endpoint.ipv4, in: link?.subnets ?? []) else {
+        guard listener != nil, sessions.count < Self.maximumSessions, configuration.entrance.welcomes(peer, in: subnets) else {
             return connection.cancel()
         }
-        let session = SocksSession(client: connection, isOnCable: connection.endpoint.isLoopback,
+        let session = SocksSession(client: connection, address: peer.flatMap(subnets.ownAddress),
                                    egress: egress, traffic: traffic, queue: queue, delegate: self)
         sessions[ObjectIdentifier(session)] = session
         session.start()
@@ -409,26 +401,15 @@ final class SocksServer: @unchecked Sendable {
         lastLogin = nil
         lastAttempt = nil
     }
-
-    /// 케이블로 온 연결은 이 iPhone의 주소와 상관이 없다.
-    private func endWirelessSessions() {
-        sessions.values.filter { !$0.isOnCable }.forEach { $0.end(broken: true) }
-        forgetWirelessTablet()
-    }
-
-    private func forgetWirelessTablet() {
-        if lastLogin?.isOnCable == false { lastLogin = nil }
-        if lastAttempt?.isOnCable == false { lastAttempt = nil }
-    }
 }
 
 extension SocksServer: SocksSessionDelegate {
-    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict {
+    func session(from peer: NWEndpoint, to address: [UInt8]?, tried code: [UInt8]) -> CodeGuard.Verdict {
         let verdict = codeGuard.judge(code, from: peer.ipv4 ?? [])
         switch verdict {
-        case .right: lastLogin = (.now, peer.isLoopback)
-        case .wrong: lastAttempt = (.wrongCode, .now, peer.isLoopback)
-        case .refused: lastAttempt = (.tooManyWrongCodes, .now, peer.isLoopback)
+        case .right: lastLogin = (.now, address)
+        case .wrong: lastAttempt = (.wrongCode, .now, address)
+        case .refused: lastAttempt = (.tooManyWrongCodes, .now, address)
         }
         return verdict
     }
@@ -438,7 +419,7 @@ extension SocksServer: SocksSessionDelegate {
         guard session.isWaitingForCode else { return }
         // 코드를 새로 만들어야 한다는 안내는 코드 없이 다녀가는 탭 때문에 지우지 않는다.
         if let lastAttempt, lastAttempt.tablet == .tooManyWrongCodes, .now - lastAttempt.time < .seconds(30) { return }
-        lastAttempt = (.withoutCode, .now, session.isOnCable)
+        lastAttempt = (.withoutCode, .now, session.address)
     }
 }
 
@@ -451,9 +432,5 @@ private extension NWEndpoint {
             return (address.isLoopback ? IPv4Address.loopback : address.asIPv4).map { Array($0.rawValue) }
         default: return nil
         }
-    }
-
-    var isLoopback: Bool {
-        ipv4.map(Subnet.loopback.contains) ?? false
     }
 }
