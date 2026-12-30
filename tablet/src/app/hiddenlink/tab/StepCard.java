@@ -6,7 +6,6 @@ import android.widget.TextView;
 /** 연결 단계 하나를 보여 주는 카드. */
 final class StepCard {
     private final int number;
-    private final TextView title;
     private final TextView badge;
     private final TextView state;
     private final TextView detail;
@@ -14,16 +13,11 @@ final class StepCard {
 
     StepCard(View card, int number, int title) {
         this.number = number;
-        this.title = card.findViewById(R.id.step_title);
         badge = card.findViewById(R.id.step_badge);
         state = card.findViewById(R.id.step_state);
         detail = card.findViewById(R.id.step_detail);
         progress = card.findViewById(R.id.step_progress);
-        setTitle(title);
-    }
-
-    void setTitle(int text) {
-        title.setText(text);
+        card.<TextView>findViewById(R.id.step_title).setText(title);
     }
 
     void show(LinkStatus.Step step, int stateText, String detailText) {

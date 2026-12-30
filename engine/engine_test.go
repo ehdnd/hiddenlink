@@ -3,12 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -51,7 +45,6 @@ type app struct {
 	engine *exec.Cmd
 	conn   *net.UnixConn
 	states chan stateMessage
-	ports  chan uint16 // where it listens
 	exited chan struct{}
 
 	mu     sync.Mutex
@@ -72,7 +65,7 @@ func startApp(t *testing.T) *app {
 	}
 	defer l.Close()
 
-	a := &app{T: t, states: make(chan stateMessage, 100), ports: make(chan uint16, 10), exited: make(chan struct{})}
+	a := &app{T: t, states: make(chan stateMessage, 100), exited: make(chan struct{})}
 	a.engine = exec.Command(os.Args[0], "-sock", name)
 	a.engine.Env = append(os.Environ(), runEngine+"=1")
 	a.engine.Stderr = &a.errors
@@ -117,10 +110,6 @@ func (a *app) read(lines *bufio.Reader) {
 			var s stateMessage
 			json.Unmarshal(line, &s)
 			a.states <- s
-		case "listening":
-			var l listeningMessage
-			json.Unmarshal(line, &l)
-			a.ports <- l.Port
 		case "stats":
 			json.Unmarshal(line, &a.stats)
 		case "log":
@@ -413,147 +402,6 @@ func TestEngine(t *testing.T) {
 			t.Errorf("the engine mentioned %q:\n%s", secret, &app.output)
 		}
 	}
-}
-
-// listen lets the phone connect to the engine, with a new key, and returns what
-// the phone has to know.
-func (a *app) listen(secret string) fakephone.Tablet {
-	a.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		a.Fatal(err)
-	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		a.Fatal(err)
-	}
-	a.send(fmt.Sprintf(`{"t":"listen","port":%d,"key":%q,"secret":%q}`, 7891,
-		base64.StdEncoding.EncodeToString(pkcs8), base64.StdEncoding.EncodeToString([]byte(secret))))
-	select {
-	case port := <-a.ports:
-		return fakephone.Tablet{
-			Addr: fmt.Sprintf("127.0.0.1:%d", port), Pin: fakephone.Pin(&key.PublicKey), Secret: []byte(secret),
-		}
-	case <-time.After(5 * time.Second):
-		a.Fatal("the engine does not say where it listens")
-		panic("unreachable")
-	}
-}
-
-// The same with a phone that connects to the engine, which needs neither a code
-// nor to know any network.
-func TestPhoneConnects(t *testing.T) {
-	phone := &fakephone.Phone{Dial: dialInternet}
-	phone.SetListenPacket(fakephone.ListenInternet)
-	app := startApp(t)
-	app.expect(link.Idle)
-	app.configure(7890, code)
-	const secret = "something from the QR code"
-	tablet := app.listen(secret)
-	app.expect(link.Searching)
-
-	ctx, leave := context.WithCancel(t.Context())
-	defer leave()
-	go phone.Keep(ctx, tablet, 8)
-	if s := app.expect(link.Up); s.Addr != "" || s.RTT < 1 {
-		t.Errorf("up at first: %+v", s)
-	}
-	if s := app.expect(link.Up); s.UDP != socks.UDPOverTCP {
-		t.Errorf("up with UDP: %+v", s)
-	}
-	first := app.connect()
-	conn := expectTCP(t, first)
-	expectUDP(t, first)
-	expectDNS(t, first)
-	if _, err := first.DialTCP(t.Context(), closed); err == nil || !strings.Contains(err.Error(), "refused") {
-		t.Errorf("a closed port: %v", err)
-	}
-
-	leave() // and all connections with it
-	if _, err := conn.Read(make([]byte, 1)); err == nil {
-		t.Error("read something from a dead connection")
-	}
-	first.DialTCP(t.Context(), echo) // fails, and makes the engine look after the phone
-	app.expect(link.Searching)
-	ctx, leave = context.WithCancel(t.Context())
-	defer leave()
-	go phone.Keep(ctx, tablet, 8)
-	app.expect(link.Up)
-	app.expect(link.Up) // with UDP again
-	expectTCP(t, first).Close()
-
-	other := app.listen(secret + "!") // another key and another secret, while the port is free again
-	app.expect(link.Searching)
-	if conn, err := fakephone.Greet(t.Context(), tablet); err == nil {
-		conn.Close()
-		t.Error("the engine still knows the old key")
-	}
-	go phone.Keep(t.Context(), other, 8)
-	app.expect(link.Up)
-	app.expect(link.Up)
-	expectTCP(t, first).Close()
-	if other.Addr != tablet.Addr {
-		t.Errorf("listens at %s now, and not at %s any more", other.Addr, tablet.Addr)
-	}
-
-	app.send(`{"t":"quit"}`)
-	app.expectExit()
-	for _, word := range []string{code, secret, base64.StdEncoding.EncodeToString([]byte(secret)), "127.0.0.1"} {
-		if strings.Contains(app.output.String(), word) {
-			t.Errorf("the engine mentioned %q:\n%s", word, &app.output)
-		}
-	}
-}
-
-func TestCannotListen(t *testing.T) {
-	app := startApp(t)
-	app.expect(link.Idle)
-	app.send(`{"t":"listen","port":7891,"key":"bm9uc2Vuc2U=","secret":"MDEyMzQ1Njc4OWFiY2RlZg=="}`)
-	eventually(t, "the engine complains about the key", func() bool { return app.hasLogged("cannot listen: ") })
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	pkcs8, _ := x509.MarshalPKCS8PrivateKey(key)
-	app.send(fmt.Sprintf(`{"t":"listen","port":7891,"key":%q,"secret":"c2hvcnQ="}`, base64.StdEncoding.EncodeToString(pkcs8)))
-	eventually(t, "the engine complains about the secret", func() bool {
-		return app.hasLogged("cannot listen: the secret is too short")
-	})
-	select {
-	case port := <-app.ports:
-		t.Errorf("listens on port %d", port)
-	default:
-	}
-}
-
-// An upload must not hide in the send buffer of a connection that the phone has
-// made either.
-func TestAcceptedConnectionsAreLimited(t *testing.T) {
-	config := newListenConfig()
-	l, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	near, err := net.Dial("tcp", l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer near.Close()
-	conn, err := l.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	raw, err := conn.(*net.TCPConn).SyscallConn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw.Control(func(fd uintptr) {
-		if limit, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT); limit != unsentLimit {
-			t.Errorf("the limit is %d, %v", limit, err)
-		}
-		if on, err := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_KEEPALIVE); on != 1 {
-			t.Errorf("does not look after idle connections: %d, %v", on, err)
-		}
-	})
 }
 
 func TestExitWithApp(t *testing.T) {

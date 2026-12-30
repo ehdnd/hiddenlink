@@ -22,9 +22,6 @@ const (
 	firstPause = time.Second // between rounds
 	maxPause   = 5 * time.Second
 	authPause  = 5 * time.Second // between attempts with a code that was refused
-	// A phone that connects to us is often there again within moments, but some
-	// of the connections that it had before are still in the way.
-	inboundPause = 100 * time.Millisecond
 )
 
 // search tries all candidates again and again. It returns nil when there is new
@@ -35,11 +32,7 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 	for {
 		server, refused, hint := m.round(in, known)
 		if server != nil {
-			if in.Inbound != nil {
-				m.Log("info", "the phone has connected")
-			} else {
-				m.Log("info", "found a server at %v", server.Addr)
-			}
+			m.Log("info", "found a server at %v", server.Addr)
 			return server
 		}
 		if in.ctx.Err() != nil {
@@ -53,9 +46,6 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 			m.announce(Status{State: Searching, Msg: hint}, nil)
 			wait = pause
 			pause = min(2*pause, maxPause)
-		}
-		if in.Inbound != nil && hint == "" {
-			wait = inboundPause
 		}
 		select {
 		case <-time.After(wait):
@@ -91,9 +81,6 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 					timeout = knownTimeout
 				}
 				server := &socks.Server{Addr: addr, User: in.User, Pass: in.Pass, Dialer: m.Dialer}
-				if in.Inbound != nil {
-					server.Dialer, server.Framed = in.Inbound, true
-				}
 				results <- result{server, server.Login(ctx, timeout)}
 			}
 		}()
@@ -108,7 +95,7 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 				server = r.server
 				cancel() // the rest ends quickly
 			}
-		case errors.Is(r.err, socks.ErrAuth) && r.server.Addr.IsValid():
+		case errors.Is(r.err, socks.ErrAuth):
 			refused = r.server.Addr
 		default:
 			// With several hosts of the same kind, take the same one in every round.
@@ -122,12 +109,6 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 }
 
 func explainMiss(addr netip.AddrPort, err error) (text string, weight int) {
-	if !addr.IsValid() { // the phone connects to us
-		if errors.Is(err, socks.ErrProtocol) || errors.Is(err, socks.ErrAuth) {
-			return fmt.Sprintf("the phone has connected, but %v", err), 2
-		}
-		return "", 0
-	}
 	switch {
 	case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EACCES):
 		return "the system denies access to the local network", 3
@@ -140,14 +121,6 @@ func explainMiss(addr netip.AddrPort, err error) (text string, weight int) {
 	}
 }
 
-// fits reports whether a server from before can be the right one now.
-func (in input) fits(server *socks.Server) bool {
-	if in.Inbound != nil {
-		return server.Dialer == in.Inbound
-	}
-	return in.allows(server.Addr)
-}
-
 // allows reports whether the server may be at addr.
 func (in input) allows(addr netip.AddrPort) bool {
 	if in.Fixed.IsValid() {
@@ -158,12 +131,8 @@ func (in input) allows(addr netip.AddrPort) bool {
 	})
 }
 
-// candidates lists the addresses to try, the known one first. A phone that
-// connects to us has no address that matters.
+// candidates lists the addresses to try, the known one first.
 func (in input) candidates(known netip.AddrPort) []netip.AddrPort {
-	if in.Inbound != nil {
-		return []netip.AddrPort{{}}
-	}
 	if in.Fixed.IsValid() {
 		return []netip.AddrPort{in.Fixed}
 	}
