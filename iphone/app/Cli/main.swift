@@ -1,12 +1,13 @@
 import Foundation
 
-// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. 어디서 온 연결이든 받는다.
+// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. 따로 정하지 않으면 어디서 온 연결이든 받는다.
+// 표준 입력에 여섯 자리 숫자를 한 줄 쓰면 그것을 새 코드로 삼는다.
 
 let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
     let usage = """
         잘못된 인자: \(options.rejected.joined(separator: " "))
-        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering] [--link bridge100] [--check]
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering | --wifi] [--link bridge100] [--check]
 
         """
     FileHandle.standardError.write(Data(usage.utf8))
@@ -23,7 +24,7 @@ if options.check {
 
 var configuration = ServerConfiguration(code: options.code ?? PairingCode.generate())
 configuration.port = options.port ?? configuration.port
-configuration.entrance = options.tethering ? .wifiAndTethering : .anywhere
+configuration.entrance = options.tethering ? .tethering : options.wifi ? .wifiAndCable : .anywhere
 configuration.cellularOnly = !options.anyEgress
 configuration.cellularAlias = options.cellularAlias
 configuration.linkAlias = options.linkAlias
@@ -42,4 +43,9 @@ server.onStatus = { status in
           "connections=\(status.connections) up=\(status.up) down=\(status.down)")
 }
 server.start()
+Thread.detachNewThread {
+    while let line = readLine() {
+        if PairingCode.isValid(line) { server.changeCode(to: line) }
+    }
+}
 dispatchMain()
