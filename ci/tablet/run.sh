@@ -216,6 +216,7 @@ check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴' see "$TOTAL" 5; shot total
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
@@ -239,6 +240,12 @@ if [ "$ROOT" ]; then
   check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
   check '다시 연결되었다고 나옴' see '^연결되었습니다$' 10
 fi
+
+step '연결된 채로 숨김 Wi-Fi의 설정을 바꿨을 때'
+tap '^설정$' 10; check '주파수를 바꿈' tap '^2\.4 GHz$' 10
+check '처음부터 다시 시작함' run_until_log 15 HiddenLink '엔진 종료' tap '^저장$' 15
+check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+check '오간 양은 이어서 셈' see "$TOTAL" 5
 
 step '연결 끊기'
 tap '^연결 끊기$' 10
