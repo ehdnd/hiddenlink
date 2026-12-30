@@ -14,6 +14,11 @@ final class StatusHub {
         return current;
     }
 
+    /** 화면이 열려 있는가. */
+    static boolean isWatched() {
+        return listener != null;
+    }
+
     static void publish(LinkStatus status) {
         current = status;
         if (listener != null) {

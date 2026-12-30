@@ -45,6 +45,11 @@ extension Data {
         append(UInt8(value >> 8))
         append(UInt8(value & 0xff))
     }
+
+    mutating func appendUInt32(_ value: UInt32) {
+        appendUInt16(UInt16(value >> 16))
+        appendUInt16(UInt16(value & 0xffff))
+    }
 }
 
 /// `ATYP 주소 포트` 표기. SOCKS5와 UoT 프레임은 종류 번호만 다르다.

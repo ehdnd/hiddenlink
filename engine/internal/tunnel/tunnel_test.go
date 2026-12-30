@@ -605,7 +605,8 @@ func TestCloseWithOpenFlows(t *testing.T) {
 		for range 10 {
 			io.WriteString(b.dial(portEcho), "x")
 		}
-		go b.tryDial(portEcho) // may be in the middle of its handshake
+		tablet := b.tablet
+		go tablet.DialTCP(t.Context(), netip.AddrPortFrom(website, portEcho)) // may be in the middle of its handshake
 		for range 10 {
 			socket, err := b.tablet.DialUDP(netip.AddrPortFrom(website, 443))
 			if err != nil {
@@ -631,12 +632,19 @@ func TestCloseWithOpenFlows(t *testing.T) {
 	}
 }
 
-func openFiles(t *testing.T) int {
+// openFiles counts the descriptors, except for the pipes that Go keeps for the
+// next time that somebody copies from one socket to another, like our phone.
+func openFiles(t *testing.T) (count int) {
 	files, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(files)
+	for _, file := range files {
+		if target, err := os.Readlink("/proc/self/fd/" + file.Name()); err == nil && !strings.HasPrefix(target, "pipe:") {
+			count++
+		}
+	}
+	return count
 }
 
 func TestBrokenDevice(t *testing.T) {

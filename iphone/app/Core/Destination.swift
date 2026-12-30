@@ -13,6 +13,8 @@ struct Destination: Hashable {
 }
 
 struct Subnet: Hashable {
+    static let loopback = Subnet(address: [127, 0, 0, 0], mask: [255, 0, 0, 0])
+
     var address: [UInt8]
     var mask: [UInt8]
 
