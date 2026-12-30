@@ -461,6 +461,60 @@ func TestResetIsNotTheEnd(t *testing.T) {
 	}
 }
 
+func TestProbe(t *testing.T) {
+	b := newBed(t, socks.UDPNone)
+	conn := b.dial(portEcho)
+	io.WriteString(conn, "x")
+	io.ReadFull(conn, make([]byte, 1))
+	expectIdle := func(want time.Duration) {
+		t.Helper()
+		b.tunnel.mu.Lock()
+		defer b.tunnel.mu.Unlock()
+		if len(b.tunnel.proxies) != 1 {
+			t.Fatalf("%d connections to the phone, want 1", len(b.tunnel.proxies))
+		}
+		for proxy := range b.tunnel.proxies {
+			raw, err := proxy.SyscallConn()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw.Control(func(fd uintptr) {
+				got, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_KEEPIDLE)
+				if err != nil || got != int(want/time.Second) {
+					t.Errorf("asks after %d idle seconds (%v), want %v", got, err, want)
+				}
+			})
+		}
+	}
+	b.tunnel.Probe()
+	expectIdle(probeTime)
+	time.Sleep(probeTime + 100*time.Millisecond)
+	expectIdle(ProxyKeepAlive.Idle) // otherwise every idle connection would keep the phone awake
+}
+
+// hasty asks as soon as it knows the idle time. Linux does that at the next tick
+// of its clock, which hardly ever comes between two calls.
+type hasty struct {
+	knows, asked net.KeepAliveConfig
+}
+
+func (h *hasty) SetKeepAliveConfig(config net.KeepAliveConfig) error {
+	if config.Idle >= 0 && h.asked.Idle == 0 {
+		h.asked = h.knows
+		h.asked.Idle = config.Idle
+	}
+	h.knows = config
+	return nil
+}
+
+func TestAskWithTheRightInterval(t *testing.T) {
+	system := hasty{knows: ProxyKeepAlive}
+	ask(&system)
+	if system.asked != probing {
+		t.Errorf("asks with %+v, want %+v", system.asked, probing)
+	}
+}
+
 func TestManyConnections(t *testing.T) {
 	b := newBed(t, socks.UDPNone)
 	const size = 200_000
