@@ -31,4 +31,12 @@ public class ApShutdownTest {
         shutdown.closed(10_000);
         assertFalse(shutdown.isGoingOn(15_000));
     }
+
+    @Test
+    public void doesNotWaitForTheWifiOfAnotherApp() {
+        shutdown.changed(true);
+        shutdown.requested();
+        shutdown.closed(10_000);
+        assertFalse(shutdown.isGoingOn(10_000));
+    }
 }

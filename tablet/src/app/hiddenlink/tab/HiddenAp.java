@@ -91,6 +91,7 @@ final class HiddenAp {
             link.postDelayed(this::start, SHUTDOWN_POLL_MS);
             return;
         }
+        shutdown.requested();
         try {
             request(configuration(settings, bandsToTry.element()));
         } catch (InvocationTargetException e) {
