@@ -11,13 +11,19 @@ WIRELESS='^(무선 디버깅|Wireless debugging)$' PAIR='^(페어링 코드로 �
 FAILED=0; N=0
 
 step() { echo "--- $*"; }
+look() { # 주소에 무슨 일이 있었는가
+  echo '[주소]'; adb shell ip -4 -o addr | cut -c1-140; echo '[바뀐 것]'; tail -n 30 "$SHOTS/monitor.txt" | cut -c1-200
+  echo '[네트워크]'; adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | cut -c1-420 | head -8
+  echo '[핫스팟]'; hotspots | cut -c1-200 | head -60
+  echo '[시스템의 기록]'; adb logcat -d -v time | grep -E 'Tethering|IpServer|SoftApManager|ActiveModeWarden|DhcpServer|dhcpserver|netd|RoutingCoordinator|PrivateAddress|HiddenLink|InterfaceController' | tail -120 | cut -c1-260
+}
 shot() { # 화면을 파일로 남기고 로그에도 찍는다
   N=$((N + 1)); local file; file="$(printf %02d $N)-$1.png"
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
   if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
-    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; fi
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -40; adb shell cmd wifi status | head -8; look; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -182,6 +188,7 @@ python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --lis
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있지만, 무선 디버깅을 켜고 끈 뒤에는 사라진 때가 있어 다시 잇는다
 link_phone() { adb reverse tcp:7890 tcp:7890 >/dev/null; }
+[ -z "$ROOT" ] || { adb logcat -G 16M; adb shell su 0 ip -ts monitor address link >"$SHOTS/monitor.txt" 2>&1 & }
 link_phone
 
 step '아이폰 주소를 이 컴퓨터로 정하기'
@@ -209,6 +216,42 @@ step '연결 코드'
 check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456; shot link-code
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
+
+
+if [ "${LOOPS:-}" ]; then
+  adb shell svc data disable; sleep 3
+  tap '^연결 끊기$' 10; see '^꺼져 있습니다$' 15; adb shell svc wifi enable; wait_for 40 on_wifi
+  MISSED=0; DONE=0; END=$((SECONDS + 1500))
+  while [ $SECONDS -lt $END ]; do
+    DONE=$((DONE + 1)); echo "=== 되풀이 $DONE ($SECONDS)"
+    if [ $((DONE % 3)) = 0 ]; then # 다른 핫스팟이 먼저 켜졌던 때
+      tap '^설정$' 10; wait_for 10 see '^다른 핫스팟 사용$' 0; tap '^다른 핫스팟 사용$' 8; tap '^저장$' 15; sleep 1
+      tap '^연결 시작$' 10
+      adb shell su 0 cmd wifi start-softap other wpa2 12345678 >/dev/null; wait_for 20 hotspot
+      wait_for 10 ap_ready || adb shell su 0 ip addr add 192.168.77.1/24 brd + dev "$(ap_name)"
+      see '^연결되었습니다$' 20; tap '^연결 끊기$' 10; see '^꺼져 있습니다$' 15; adb shell su 0 cmd wifi stop-softap >/dev/null
+      tap '^설정$' 10; tap '^이 앱이 만들기$' 8; tap '^저장$' 15; sleep 1; wait_for 40 on_wifi
+    fi
+    link_phone; tap '^연결 시작$' 10; see '^연결되었습니다$' 40 || echo '연결 안 됨'
+    if [ $((DONE % 4)) != 1 ]; then
+      adb shell "su 0 kill -STOP \$(pidof $PKG); su 0 kill -9 \$(pidof hostapd)"
+      wait_for 40 on_wifi || echo '일반 Wi-Fi가 돌아오지 않음'
+      adb shell "su 0 kill -CONT \$(pidof $PKG)"; wait_for 20 hotspot || echo '숨김 Wi-Fi가 다시 켜지지 않음'
+      see '^연결되었습니다$' 40 || echo '다시 연결 안 됨'
+    fi
+    [ $((DONE % 2)) = 0 ] && { netstats; send_over_ap; }
+    wait_for 20 ap_ready || echo '주소가 없음'
+    name=$(ap_name); echo "전: $name $(adb shell ip -4 -o addr show dev "$name" | cut -c1-90)"
+    adb shell su 0 ip -4 addr flush dev "$name"; echo "후: $(adb shell ip -4 -o addr show dev "$name" | cut -c1-90)"
+    from=$SECONDS
+    if wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'; then echo "알아챔 $((SECONDS - from))초"; else
+      echo "실패: 되풀이 $DONE 알아채지 못함"; MISSED=$((MISSED + 1)); look; fi
+    sleep 8; see '^연결되었습니다$' 40 || echo '다시 켜서 연결 안 됨'
+    tap '^연결 끊기$' 10; see '^꺼져 있습니다$' 15; adb shell svc wifi enable
+    wait_for 15 on_wifi || { adb shell svc wifi disable; sleep 2; adb shell svc wifi enable; wait_for 40 on_wifi || echo '일반 Wi-Fi가 돌아오지 않음'; }
+  done
+  echo "되풀이 $DONE, 놓침 $MISSED"; [ $MISSED = 0 ]; exit
+fi
 
 step '탭의 인터넷'
 netstats; WIFI_USED=$(used 1); VPN_USED=$(used 17); echo "지금까지 기록된 양: Wi-Fi $WIFI_USED, VPN $VPN_USED"
