@@ -47,12 +47,15 @@ final class HiddenAp {
     private static final String AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED";
     private static final String EXTRA_AP_STATE = "wifi_state";
     private static final String EXTRA_AP_MODE = "android.net.wifi.extra.WIFI_AP_MODE";
+    private static final String EXTRA_AP_INTERFACE = "android.net.wifi.extra.WIFI_AP_INTERFACE_NAME";
     private static final int AP_STATE_DISABLED = 11;
+    private static final int AP_STATE_ENABLED = 13;
     private static final int AP_STATE_FAILED = 14;
     private static final int AP_MODE_LOCAL_ONLY = 2;
 
-    /** 앱에 하나만 있다. 끊고 바로 다시 시작하면 서비스까지 새로 뜨기 때문이다. link 스레드에서만 쓴다. */
+    /** 시스템이 알려 주는 것들. 앱에 하나씩만 있다. 끊고 바로 다시 시작하면 서비스까지 새로 뜨기 때문이다. link 스레드에서만 쓴다. */
     private static ApShutdown shutdown;
+    private static final ApInterface onAir = new ApInterface();
 
     private final WifiManager wifi; // 시스템 콜백은 이 객체를 약하게만 참조하므로 여기서 붙잡아 둔다.
     private final Handler link;
@@ -92,6 +95,7 @@ final class HiddenAp {
             return;
         }
         shutdown.requested();
+        onAir.changed(null); // 새 Wi-Fi의 이름은 아직 모른다. 옛 Wi-Fi가 꺼졌다는 소식을 놓쳤을 수도 있다.
         try {
             request(configuration(settings, bandsToTry.element()));
         } catch (InvocationTargetException e) {
@@ -113,6 +117,11 @@ final class HiddenAp {
         }
     }
 
+    /** {@code found} 가운데 이 Wi-Fi의 것. */
+    List<Net> own(List<Net> found) {
+        return onAir.own(found);
+    }
+
     private static ApShutdown watchShutdown(Context app, Handler link) {
         ApShutdown watched = new ApShutdown();
         app.registerReceiver(new BroadcastReceiver() {
@@ -121,6 +130,7 @@ final class HiddenAp {
                 if (intent.getIntExtra(EXTRA_AP_MODE, 0) == AP_MODE_LOCAL_ONLY) {
                     int state = intent.getIntExtra(EXTRA_AP_STATE, 0);
                     watched.changed(state != AP_STATE_DISABLED && state != AP_STATE_FAILED);
+                    onAir.changed(state == AP_STATE_ENABLED ? intent.getStringExtra(EXTRA_AP_INTERFACE) : null);
                 }
             }
         }, new IntentFilter(AP_STATE_CHANGED), null, link, Context.RECEIVER_NOT_EXPORTED);
