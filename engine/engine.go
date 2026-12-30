@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -59,8 +58,8 @@ type engine struct {
 	out     *outbox
 	manager *link.Manager
 	stats   tunnel.Stats
-	dnsIP   atomic.Pointer[netip.Addr] // where the apps of the tablet find their DNS server
-	tunnel  *tunnel.Tunnel             // nil while there is no tun device
+	dnsIP   atomic.Pointer[netip.Addr]    // where the apps of the tablet find their DNS server
+	tunnel  atomic.Pointer[tunnel.Tunnel] // nil while there is no tun device
 }
 
 func newEngine(conn *control.Conn) *engine {
@@ -71,6 +70,7 @@ func newEngine(conn *control.Conn) *engine {
 		Received: e.stats.Down.Load,
 		Uploaded: e.stats.Uploaded.Load,
 		Report:   e.out.state,
+		Returned: e.probe,
 		Log:      e.out.log,
 	})
 	e.dnsIP.Store(&defaultDNS)
@@ -82,13 +82,9 @@ func newEngine(conn *control.Conn) *engine {
 // them, and the apps lose their patience with the answer.
 const unsentLimit = 128 << 10
 
-// newDialer checks idle connections, because a phone that was restarted knows
-// nothing of them, and the apps wait for messages that never come.
 func newDialer() *net.Dialer {
 	return &net.Dialer{
-		KeepAliveConfig: net.KeepAliveConfig{
-			Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4,
-		},
+		KeepAliveConfig: tunnel.ProxyKeepAlive,
 		Control: func(_, _ string, c syscall.RawConn) error {
 			return c.Control(func(fd uintptr) {
 				unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, unsentLimit)
@@ -217,14 +213,20 @@ func (e *engine) startTunnel(mtu uint32) {
 		e.out.log("error", "cannot use the tun device: %v", err)
 		return
 	}
-	e.tunnel = t
+	e.tunnel.Store(t)
 	e.out.withStats.Store(true)
 }
 
 func (e *engine) stopTunnel() {
-	if e.tunnel != nil {
+	if t := e.tunnel.Swap(nil); t != nil {
 		e.out.withStats.Store(false)
-		e.tunnel.Close()
-		e.tunnel = nil
+		t.Close()
+	}
+}
+
+// probe is called by the manager.
+func (e *engine) probe() {
+	if t := e.tunnel.Load(); t != nil {
+		t.Probe()
 	}
 }

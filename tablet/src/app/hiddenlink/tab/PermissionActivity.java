@@ -30,6 +30,8 @@ public final class PermissionActivity extends Activity {
         }
     };
     private final Consumer<PermissionService.Stage> stageWatch = stage -> render();
+    private View taken;
+    private View methods;
     private TextView headline;
     private TextView guide;
     private Button action;
@@ -43,6 +45,9 @@ public final class PermissionActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_permission);
+        taken = findViewById(R.id.permission_taken);
+        methods = findViewById(R.id.permission_methods);
+        findViewById(R.id.permission_again).setOnClickListener(v -> PermissionService.tryAgain(this));
         headline = findViewById(R.id.headline);
         guide = findViewById(R.id.guide);
         action = findViewById(R.id.permission_action);
@@ -56,7 +61,9 @@ public final class PermissionActivity extends Activity {
         this.<TextView>findViewById(R.id.permission_command).setText(command);
         findViewById(R.id.copy_permission_command).setOnClickListener(v ->
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(null, command)));
-        if (state == null && !PermissionService.isPairing() && PermissionService.canBorrowAlone(this)) {
+        boolean isTaken = PermissionService.stage() == PermissionService.Stage.TAKEN; // 먼저 까닭부터 보여 준다
+        if (state == null && !isTaken && !PermissionService.isPairing()
+                && PermissionService.canBorrowAlone(this)) {
             PermissionService.startAlone(this);
         }
     }
@@ -110,6 +117,9 @@ public final class PermissionActivity extends Activity {
         renderSteps(developerOptions);
 
         PermissionService.Stage stage = PermissionService.stage();
+        boolean isTaken = stage == PermissionService.Stage.TAKEN;
+        taken.setVisibility(isTaken ? View.VISIBLE : View.GONE);
+        methods.setVisibility(isTaken ? View.GONE : View.VISIBLE);
         if (stage == PermissionService.Stage.WORKING) {
             advise(stage.title, getString(stage.guide), 0, null);
         } else if (stage == PermissionService.Stage.WIFI_NEEDED) { // 전에 페어링했으면 Wi-Fi만 있으면 된다.

@@ -33,9 +33,10 @@ public final class LinkService extends VpnService {
     private static final Handler LINK = startLinkThread();
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    // 아래 셋은 LINK 스레드에서만 쓴다.
+    // 아래 넷은 LINK 스레드에서만 쓴다.
     private LinkSession session;
     private boolean usedBefore; // 설정이 바뀌어 새로 시작하기 전의 연결을 쓴 적이 있다
+    private TrafficMeter meter = new TrafficMeter(); // 설정이 바뀌어 새로 시작해도 이어서 센다
     private int lastStartId;
 
     /** 저장된 설정으로 연결을 시작한다. 이미 돌고 있으면 바뀐 설정만 적용한다. */
@@ -88,11 +89,15 @@ public final class LinkService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    /** 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다. */
+    /**
+     * 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다.
+     * 아직 아이폰을 찾기 전이면 잃은 것은 자리뿐이다. 빈 VPN도 빼앗겼으면 사용량이 조금 남을 수 있지만 연결에는 지장이
+     * 없다. 자리를 되찾을지는 세션이 정한다.
+     */
     @Override
     public void onRevoke() {
         LINK.post(() -> {
-            if (session != null) {
+            if (session != null && session.hasVpn()) {
                 stopBecause(Problem.VPN_TAKEN_OVER);
             }
         });
@@ -116,8 +121,9 @@ public final class LinkService extends VpnService {
         if (session != null) {
             usedBefore |= session.wasUsed();
             session.close();
+            meter.restart();
         }
-        session = new LinkSession(this, LINK, settings);
+        session = new LinkSession(this, LINK, settings, meter);
         session.start();
     }
 
@@ -131,6 +137,7 @@ public final class LinkService extends VpnService {
             session.close();
             session = null;
             usedBefore = false;
+            meter = new TrafficMeter();
             publish(stopped);
         }
         int startId = lastStartId;

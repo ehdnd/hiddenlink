@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.VpnService;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -25,6 +26,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final String VPN_ADDRESS = "172.19.0.1";
     private static final String EMPTY_VPN_ADDRESS = "192.0.2.1"; // 문서에만 쓰는 주소라 어디에도 없다
     private static final long VPN_REGISTRATION_MS = 200;
+    private static final long OTHER_VPN_MS = 3_000;
     private static final long POLL_MS = 2_000;
     private static final long POLL_WITHOUT_WIFI_MS = 500;
     private static final int POLLS_WITHOUT_ADDRESS = 10; // 5초
@@ -35,6 +37,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private final ConnectivityManager connectivity;
     private final Handler link;
     private final RestartBudget wifiRestarts = new RestartBudget();
+    private final TrafficMeter meter;
     private final RestartBudget engineRestarts = new RestartBudget();
     private LinkSettings settings;
     private LinkStatus status = LinkStatus.STOPPED;
@@ -47,19 +50,20 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private int pollsWithoutAddress;
     private Engine engine; // 다시 실행하기를 기다리는 동안에는 null
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
-    private SpeedMeter speedMeter;
     private PhoneState reportedPhone = PhoneState.IDLE;
     /** 처음 연결될 때 연 VPN. 쥐고 있는 동안에는 엔진이 죽어도 닫히지 않아 앱들이 다른 네트워크로 새지 않는다. */
     private ParcelFileDescriptor tun;
     private Network declaredVpn; // declareVpn이 이미 알린 네트워크
+    private long behindOtherVpnSince; // 다른 VPN에 가려져 있지 않으면 0
     private final Runnable showReportedPhone = () -> show(status.withPhone(reportedPhone));
 
-    LinkSession(LinkService service, Handler link, LinkSettings settings) {
+    LinkSession(LinkService service, Handler link, LinkSettings settings, TrafficMeter meter) {
         this.service = service;
         this.wifi = service.getSystemService(WifiManager.class);
         this.connectivity = service.getSystemService(ConnectivityManager.class);
         this.link = link;
         this.settings = settings;
+        this.meter = meter;
     }
 
     void start() {
@@ -96,6 +100,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         return used;
     }
 
+    /** 탭의 앱들이 쓰는 VPN을 열었는가. */
+    boolean hasVpn() {
+        return tun != null;
+    }
+
     boolean usesSameWifi(LinkSettings other) {
         return settings.usesSameWifi(other);
     }
@@ -124,7 +133,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (sharesInterface() && tun == null && emptyVpn == null) {
             openEmptyVpn();
         }
-        ap = new HiddenAp(wifi, link, settings, this);
+        ap = new HiddenAp(service, wifi, link, settings, this);
         ap.start();
     }
 
@@ -202,7 +211,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
     private void pollNetworks() {
         try {
-            List<Net> nets = TabNetworks.find(connectivity);
+            List<Net> found = TabNetworks.find(connectivity);
+            List<Net> nets = ap == null ? found : ap.own(found);
             used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
@@ -221,9 +231,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         if (status.vpn()) {
             declareVpn();
         }
-        showSpeed();
+        showTraffic();
         later(this::pollNetworks, status.nets().isEmpty() ? POLL_WITHOUT_WIFI_MS : POLL_MS);
-        restartWifiWithoutAddress(); // 다시 켜기를 포기하면 세션이 닫히므로 맨 끝에 둔다.
+        if (!giveWayToOtherVpn()) {
+            restartWifiWithoutAddress(); // 둘 다 세션을 닫을 수 있으므로 맨 끝에 둔다.
+        }
     }
 
     /**
@@ -248,7 +260,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     }
 
     private void startEngine() {
-        speedMeter = new SpeedMeter();
         try {
             engine = new Engine(service.getApplicationInfo().nativeLibraryDir + "/libhlengine.so",
                     link, this);
@@ -269,7 +280,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         engine = null;
         engineReady = false;
         reportedPhone = PhoneState.IDLE;
-        show(status.withPhone(PhoneState.IDLE).withSpeed(SpeedMeter.Speed.ZERO));
+        meter.restart();
+        show(status.withPhone(PhoneState.IDLE));
+        showTraffic();
         long delay = engineRestarts.nextDelay(SystemClock.elapsedRealtime());
         if (delay == RestartBudget.GIVE_UP) {
             service.stopBecause(Problem.ENGINE_FAILED);
@@ -299,8 +312,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                 openVpn();
             }
         } else if (event instanceof EngineProtocol.Event.Stats stats) {
-            speedMeter.update(SystemClock.elapsedRealtime(), stats.up(), stats.down());
-            showSpeed();
+            meter.update(SystemClock.elapsedRealtime(), stats.up(), stats.down());
+            showTraffic();
         } else if (event instanceof EngineProtocol.Event.Log entry) {
             Log.i(TAG, "엔진 " + entry.level() + ": " + entry.message());
         }
@@ -308,9 +321,30 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     // VPN
 
+    /**
+     * 아이폰을 기다리는 동안 다른 앱이 이 앱의 통신까지 가져가는 VPN을 켰으면 끝낸다. 그대로 두면 아이폰에 닿지 못하면서
+     * 아이폰을 찾는 신호만 그 VPN으로 나간다. 시작할 때 밀어낸 VPN도 잠깐 남아 있으므로 조금 지켜본다.
+     */
+    private boolean giveWayToOtherVpn() {
+        if (tun != null || !TabNetworks.isBehindOtherVpn(connectivity)) {
+            behindOtherVpnSince = 0;
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (behindOtherVpnSince == 0) {
+            behindOtherVpnSince = now;
+        }
+        if (now - behindOtherVpnSince < OTHER_VPN_MS) {
+            return false;
+        }
+        service.stopBecause(Problem.VPN_OTHER_ON);
+        return true;
+    }
+
     private void openVpn() {
+        boolean otherVpnOn = false;
         try {
-            tun = service.new Builder()
+            VpnService.Builder vpn = service.new Builder()
                     .setSession(service.getString(R.string.app_name))
                     .addAddress(VPN_ADDRESS, 30)
                     .addRoute("0.0.0.0", 0)
@@ -319,15 +353,21 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                     .addDisallowedApplication(service.getPackageName())
                     // 정하지 않으면 시스템은 그때 붙어 있는 일반 Wi-Fi를 이 VPN의 바깥으로 보고, VPN으로 쓴 양을
                     // Wi-Fi 사용량에 넣는다. declareVpn이 나중에 바꿔도 VPN에 붙은 Wi-Fi 표시는 남는다.
-                    .setUnderlyingNetworks(new Network[0])
-                    .establish();
+                    .setUnderlyingNetworks(new Network[0]);
+            tun = vpn.establish();
+            if (tun == null) { // 시작을 누른 뒤에 다른 앱이 VPN 자리를 가져갔다.
+                otherVpnOn = TabNetworks.isOtherVpnOn(connectivity);
+                if (!otherVpnOn && VpnService.prepare(service) == null) {
+                    tun = vpn.establish(); // 그 앱의 VPN은 꺼져 있고 허락은 남아 있어 자리를 되찾았다.
+                }
+            }
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             Log.e(TAG, "VPN을 열지 못함", e);
             service.stopBecause(Problem.VPN_FAILED);
             return;
         }
         if (tun == null) {
-            service.stopBecause(Problem.VPN_NEEDS_CONSENT);
+            service.stopBecause(otherVpnOn ? Problem.VPN_OTHER_ON : Problem.VPN_NEEDS_CONSENT);
             return;
         }
         useVpn();
@@ -374,8 +414,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         }
     }
 
-    private void showSpeed() {
-        show(status.withSpeed(speedMeter.current(SystemClock.elapsedRealtime())));
+    private void showTraffic() {
+        show(status.withTraffic(meter.current(SystemClock.elapsedRealtime())));
     }
 
     private void show(LinkStatus next) {

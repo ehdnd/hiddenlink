@@ -24,6 +24,9 @@ jobs:
       - name: 앱의 서버
         run: ci/iphone/server.sh
       - if: always()
+        name: 코드 새로 만들기
+        run: python3 iphone/app/Tests/test-new-code.py
+      - if: always()
         name: 파이썬 서버
         run: cd iphone && python3 -m unittest test_hiddenlink
       - if: always()
@@ -37,7 +40,7 @@ jobs:
   app:
     name: 설치 파일과 시뮬레이터
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: iphone/app/build-ipa.sh

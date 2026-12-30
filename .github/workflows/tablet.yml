@@ -34,6 +34,12 @@ jobs:
         with:
           name: hiddenlink-apk
           path: tablet/build/hiddenlink.apk
+      - run: ci/tablet/other-vpn/build.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: other-vpn
+          path: ci/tablet/other-vpn/build/other-vpn.apk
+          retention-days: 1
   emulator:
     name: 에뮬레이터 API ${{ matrix.api }} ${{ matrix.image }}
     needs: build
@@ -43,14 +49,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { api: "33", image: google_apis }
           - { api: "34", image: google_apis }
+          - { api: "35", image: google_apis }
+          - { api: "36", image: google_apis_playstore } # 디버깅용이 아닌 정식 빌드
+          - { api: "37.0", image: google_apis }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
         with: { name: hiddenlink-apk }
+      - uses: actions/download-artifact@v6
+        with: { name: other-vpn }
       - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
         env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
-      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots"
+      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/other-vpn.apk"
       - if: always()
         uses: actions/upload-artifact@v5
         with:

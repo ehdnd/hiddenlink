@@ -1,156 +1,154 @@
 import SwiftUI
 
+/// 첫 화면. 상태와 지금 할 일만 있다. 나머지는 설정에 있다.
+/// 상태가 바뀌어도 글, 줄, 버튼의 자리는 그대로다.
 struct ContentView: View {
     @ObservedObject var model: AppModel
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 54
-    @State private var isConfirmingNewCode = false
+    @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 34
+    @State private var page: Page?
+
+    private static let margin: CGFloat = 28
 
     var body: some View {
-        NavigationStack {
-            Form {
-                powerSection
-                codeSection
-                if model.isOn {
-                    statusSection
+        let glance = model.glance
+        GeometryReader { geometry in
+            // 가로로 눕혀도 줄은 안전 영역을 지나 화면 끝까지 간다. 글과 버튼은 안에 둔다.
+            let sides = EdgeInsets(top: 0, leading: geometry.safeAreaInsets.leading + Self.margin,
+                                   bottom: 0, trailing: geometry.safeAreaInsets.trailing + Self.margin)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    text(glance)
+                        .padding(sides)
+                        .padding(.top, 48)
+                        .frame(maxWidth: .infinity, minHeight: geometry.size.height * 0.37, alignment: .bottomLeading)
+                    CordView(cord: glance.cord, beyond: geometry.safeAreaInsets.trailing)
+                        .padding(.leading, geometry.safeAreaInsets.leading)
+                    buttons(glance)
+                        .padding(sides)
+                        .padding(.bottom, 24)
                 }
-                checkSection
-                helpSection
-                tetheringSection
-                screenSection
+                .animation(.easeOut(duration: 0.2), value: glance)
             }
-            .navigationTitle("히든링크")
+            .ignoresSafeArea(edges: .horizontal)
         }
-        .onAppear { model.restore() }
-    }
-
-    private var powerSection: some View {
-        Section {
-            Toggle(isOn: $model.isSwitchedOn) {
-                Text("탭에 인터넷 나눠 주기")
-                    .font(.headline)
-            }
-            summaryRow
-            if model.isOn && model.status.cellular == .denied {
-                Button("설정 열기") {
-                    if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                }
-            }
-            if model.isOn && !model.worksInBackground {
-                Label("지금은 이 화면을 켜 두어야 합니다. 통화 중이라면 끝난 뒤 저절로 풀립니다.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
+        .foregroundStyle(ink)
+        .overlay(alignment: .topTrailing) { settingsButton }
+        .background(Tone.ground(colorScheme).color.ignoresSafeArea())
+        .sheet(item: $page) { PageView(page: $0, model: model) }
+        .onAppear {
+            model.restore()
+            page = model.firstPage
         }
     }
 
-    private var summaryRow: some View {
-        let summary = model.status.summary
-        return Label {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(summary.title)
-                    .font(.headline)
-                Text(summary.advice)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    private func text(_ glance: Glance) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if glance.showsCode {
+                Text(verbatim: "\(model.code.prefix(3)) \(model.code.suffix(3))")
+                    .font(.system(size: codeSize, weight: .medium))
+                    .monospacedDigit()
+                    .kerning(0.7)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .accessibilityLabel(model.code.map { String($0) }.joined(separator: " "))
+            } else {
+                Text(glance.title)
+                    .font(.title3.weight(.semibold))
             }
-        } icon: {
-            Image(systemName: summary.mood.symbol)
-                .foregroundStyle(summary.mood.color)
+            if let detail = glance.detail {
+                Text(detail)
+                    .foregroundStyle(quiet)
+            }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private var codeSection: some View {
-        Section {
-            Text(verbatim: "\(model.code.prefix(3)) \(model.code.suffix(3))")
-                .font(.system(size: codeSize, weight: .bold, design: .monospaced))
-                .lineLimit(1)
-                .minimumScaleFactor(0.3)
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(model.code.map { String($0) }.joined(separator: " "))
-            Button("코드 새로 만들기") { isConfirmingNewCode = true }
-                .confirmationDialog("코드를 새로 만들까요?", isPresented: $isConfirmingNewCode, titleVisibility: .visible) {
-                    Button("새로 만들기", role: .destructive) { model.makeNewCode() }
-                } message: {
-                    Text("지금 연결된 탭은 끊기고, 탭 앱에 새 코드를 입력해야 합니다.")
-                }
-        } header: {
-            Text("탭에 입력할 코드")
+    private func buttons(_ glance: Glance) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttonList(glance) }
+            VStack(alignment: .leading, spacing: 8) { buttonList(glance) }
         }
     }
 
-    private var statusSection: some View {
-        Section {
-            LabeledContent(model.acceptsTethering ? "주소" : "Wi-Fi 주소", value: model.status.linkText)
-            LabeledContent("셀룰러 인터넷", value: model.status.cellularText)
-            LabeledContent("연결", value: model.status.connectionsText)
-            LabeledContent("속도", value: model.status.speedText)
-                .monospacedDigit()
-        } header: {
-            Text("상태")
+    private func buttonList(_ glance: Glance) -> some View {
+        ForEach(glance.actions, id: \.self) { action in
+            Button(action.title) { perform(action) }
+                .buttonStyle(CordButton(rank: rank(of: action)))
         }
     }
 
-    private var checkSection: some View {
-        Section {
-            Button(model.isChecking ? "검사하고 있습니다" : "셀룰러 검사하기") { model.check() }
-                .disabled(model.isChecking)
-            if let report = model.report {
-                Text(verbatim: report)
-                    .font(.footnote.monospaced())
-                    .textSelection(.enabled)
-                Button("결과 복사하기") { UIPasteboard.general.string = report }
-            }
-        } footer: {
-            Text("탭에 ‘셀룰러 인터넷 없음’이 나올 때 씁니다. 설정에서 Wi-Fi를 끄고 한 번, 탭의 Wi-Fi에 연결하고 한 번 눌러 결과를 견줘 보세요. 7초쯤 걸리고, IP 주소와 연결 코드는 적지 않습니다.")
+    private func rank(of action: Glance.Action) -> CordButton.Rank {
+        switch action {
+        case .turnOff: return .quiet
+        case .turnOn, .openSettings, .makeNewCode, .check: return .main
         }
     }
 
-    private var helpSection: some View {
-        Section {
-            Label("개인용 핫스팟은 끄고, 탭 앱의 QR 코드를 카메라로 찍어 Wi-Fi에 연결합니다. ‘인터넷 연결 없음’이라고 나와도 정상입니다.",
-                  systemImage: "1.circle.fill")
-            Label("맨 위 스위치를 켭니다.", systemImage: "2.circle.fill")
-            Label("탭 앱이 코드를 물으면 여섯 자리 숫자를 입력합니다.", systemImage: "3.circle.fill")
-        } header: {
-            Text("사용 방법")
+    private var settingsButton: some View {
+        Button { page = .settings } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 19))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(ink)
+        .accessibilityLabel("설정")
+        .padding(.horizontal, 14)
+    }
+
+    private func perform(_ action: Glance.Action) {
+        switch action {
+        case .turnOn: model.isSwitchedOn = true
+        case .turnOff: model.isSwitchedOn = false
+        case .openSettings:
+            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+        case .makeNewCode: model.makeNewCode()
+        case .check:
+            model.check()
+            page = .check
         }
     }
 
-    private var tetheringSection: some View {
-        Section {
-            Toggle("USB와 블루투스로도 받기", isOn: $model.acceptsTethering)
-        } footer: {
-            Text("USB 케이블이나 블루투스로 연결하는 다른 탭 앱을 쓸 때만 켭니다. 히든링크 탭 앱은 Wi-Fi로 연결하므로 꺼 둡니다.")
-        }
-    }
-
-    private var screenSection: some View {
-        Section {
-            Toggle("화면 켜두기", isOn: $model.keepsScreenOn)
-        } footer: {
-            Text("화면이 꺼진 뒤 연결이 끊기면 이 스위치를 켜고 충전기를 연결해 주세요.")
-        }
-    }
+    private var ink: Color { Tone.ink(colorScheme).color }
+    /// 바탕과의 대비가 5:1을 넘는 가장 옅은 글자색.
+    private var quiet: Color { Tone.ground(colorScheme).mixed(with: Tone.ink(colorScheme), 0.72).color }
 }
 
-private extension StatusSummary.Mood {
-    var symbol: String {
-        switch self {
-        case .off: return "power.circle"
-        case .waiting: return "hourglass"
-        case .problem: return "exclamationmark.triangle.fill"
-        case .good: return "checkmark.circle.fill"
-        }
+/// 둥근 버튼.
+private struct CordButton: ButtonStyle {
+    enum Rank {
+        /// 지금 할 일.
+        case main
+        /// 끄기처럼 늘 있는 것.
+        case quiet
     }
 
-    var color: Color {
-        switch self {
-        case .off, .waiting: return .secondary
-        case .problem: return .orange
-        case .good: return .green
+    let rank: Rank
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let ground = Tone.ground(colorScheme), ink = Tone.ink(colorScheme)
+        configuration.label
+            .font(.callout.weight(.medium))
+            .multilineTextAlignment(.leading)
+            .foregroundStyle(rank == .main ? ground.color : ink.color)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(background(ground, ink), in: Capsule())
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+
+    private func background(_ ground: Tone, _ ink: Tone) -> Color {
+        switch rank {
+        case .main: return ink.color
+        case .quiet: return ground.mixed(with: ink, 0.08).color
         }
     }
 }
