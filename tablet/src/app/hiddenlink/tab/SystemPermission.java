@@ -25,7 +25,7 @@ public final class SystemPermission extends Instrumentation {
     private static final String TAG = "HiddenLink";
     private static final String NAME = "android.permission.NETWORK_SETTINGS";
     private static final String BY_APP = "by_app";
-    private static volatile boolean startedByPc;
+    private static boolean startedByPc;
     private boolean byApp;
 
     static boolean isMissing(Context context) {
@@ -65,18 +65,14 @@ public final class SystemPermission extends Instrumentation {
                     | UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             allowVpnFor(shell);
             shell.adoptShellPermissionIdentity(NAME);
-            // finish()를 부르면 권한이 돌아가므로 부르지 않는다.
-            PermissionService.onBorrowed(getTargetContext(), byApp);
         } catch (SecurityException | IllegalStateException e) {
             // 셸은 권한을 한 번에 한 앱에만 빌려준다. 화면을 대신 조작하는 도구가 셸에 붙어 있어도 빌릴 수 없다.
             Log.w(TAG, "셸의 권한을 다른 앱이 빌리고 있음", e);
             PermissionService.onTaken(getTargetContext(), byApp);
-        } catch (RuntimeException e) {
-            // 권한을 받아 올 셸 명령이 이미 끝났다. 붙는 도중에 끊겼거나, 전에 거절당한 명령을 시스템이 새로 뜬 앱에 다시
-            // 붙인 것이다. 거절당한 뒤 새 명령으로 빌리면, 시스템은 앞의 명령을 탭을 다시 켤 때까지 잊지 않는다.
-            Log.w(TAG, "셸 명령이 이미 끝나 권한을 빌리지 못함", e);
-            startedByPc = false;
+            return;
         }
+        PermissionService.onBorrowed(getTargetContext(), byApp);
+        // finish()를 부르면 권한이 돌아가므로 부르지 않는다.
     }
 
     /** 셸의 권한을 빌린 앱이 VPN을 열면, 시스템은 사용자가 이 앱이 아니라 셸에 VPN을 허용했는지를 본다. */
