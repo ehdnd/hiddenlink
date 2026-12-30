@@ -839,13 +839,17 @@ def test_connections_and_changing_addresses():
             time.sleep(0.05)
         connection.shutdown(socket.SHUT_WR)
 
-    # Without anybody on the cable there is nobody left as soon as the address is gone, and nobody is back with the
-    # address before something comes through. That is in the log of the server.
-    with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(echo).port):
+    # Without anybody on the cable there is nobody left as soon as the address is gone. When it is back, so is the
+    # tablet, unless nothing comes through for 20 s. All of that is in the log of the server.
+    with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(echo).port) as quiet:
         time.sleep(1.5)  # The server looks at its addresses and tells its state once a second.
         bridge("inet", "172.20.10.1", "delete")
         time.sleep(2.5)
         bridge("inet", "172.20.10.1", "netmask", NETMASK)
+        time.sleep(24)
+        assert is_alive(quiet)
+        time.sleep(1.5)
+        bridge("inet", "172.20.10.1", "delete")
         time.sleep(1.5)
 
     port = TcpTarget(echo_until_dropped).port

@@ -211,27 +211,33 @@ check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
 
 adb shell cmd wifi set-verbose-logging enabled
-TAGS='HiddenLink:V WifiService:V SoftApManager:V WifiActiveModeWarden:V ActiveModeWarden:V HalDevMgr:V WifiNative:V WifiVendorHal:V WifiHal:V hostapd:V Tethering:V WifiClientModeManager:V WifiClientModeImpl:I WifiApConfigStore:V AndroidRuntime:E'
-again() { # <이름> <명령…>: 하고 나서 다시 연결되는지 본다. 안 되면 시스템의 기록을 남긴다
-  local before; before=$(adb shell date +%m-%d\ %H:%M:%S.000 | tr -d '\r')
-  "${@:2}"
-  if see '^연결되었습니다$' 40; then
-    echo "됨: $1"
-  else
-    echo "안 됨: $1"; $UI text . | head -12
-    adb logcat -d -v time -t "$before" -s $TAGS | cut -c1-260 | head -400
-    tap '^연결 시작$' 5; see '^연결되었습니다$' 40 && echo '한 번 더 누르니 됨'
-  fi
-  adb logcat -d -v time -t "$before" -s HiddenLink:V | grep '숨김 Wi-Fi' | cut -c1-200
-}
-band() { tap '^설정$' 10; tap "$1" 10; run_until_log 15 HiddenLink '엔진 종료' tap '^저장$' 15; }
-stop_and_start() { tap '^연결 끊기$' 10; tap '^연결 시작$' 10; }
-sleep 5
-for round in 1 2 3 4 5 6; do
-  step "$round 번째"
-  again '2.4로' band '^2\.4 GHz$'; sleep $((round * 2))
-  again '자동으로' band '^자동$'; sleep $((round * 2))
-  again '끊었다가 바로 시작' stop_and_start; sleep 3
+[ "$ROOT" ] || exit 1
+step '주파수를 하나로'
+tap '^설정$' 10; tap '^2\.4 GHz$' 10; tap '^저장$' 15; sleep 8; see '^연결되었습니다$' 30
+adb logcat -G 16M
+cat >"$SHOTS/loop.sh" <<'END'
+P=app.hiddenlink.tab
+go() { cmd activity start-foreground-service -n $P/.LinkService -a $P.START >/dev/null; }
+halt() { cmd activity startservice -n $P/.LinkService -a $P.STOP >/dev/null; }
+for d in 0 0.05 0.1 0.15 0.2 0.25 0.3 0.4 0.5 0.7 0 0.05 0.1 0.15 0.2 0.25 0.3 0.4 0.5 0.7; do
+  go; sleep 5
+  log -t HiddenLink "@@ $d"
+  halt; sleep $d; go
+  sleep 6
 done
-adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -150 | cut -c1-240
+END
+adb push "$SHOTS/loop.sh" /data/local/tmp/loop.sh; adb logcat -c
+timeout 400 adb shell su 0 sh /data/local/tmp/loop.sh
+adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E >"$SHOTS/app.txt"
+adb logcat -d -v time -s HiddenLink:V WifiService:V SoftApManager:V ActiveModeWarden:V HalDevMgr:V WifiNative:V WifiHal:V Tethering:V WifiClientModeManager:V AndroidRuntime:E >"$SHOTS/system.txt"
+echo '@@@ 앱'; cut -c1-200 "$SHOTS/app.txt"
+echo '@@@ 시스템'; python3 -I - "$SHOTS/system.txt" <<'END'
+import re, sys
+parts = re.split(r'(?m)^(?=.*HiddenLink.*: @@ )', open(sys.argv[1], errors='replace').read())
+bad = [p for p in parts[1:] if '@실패 closed=false' in p.split('엔진 info: found')[0] or '@멈춤 closed=false' in p]
+print(f'되풀이 {len(parts) - 1}, 새 요청이 실패하거나 멈춤을 들은 것 {len(bad)}')
+for p in bad[:2] + parts[1:2]:
+    lines = [l[:260] for l in p.splitlines()]
+    print('=======', len(lines)); print('\n'.join(lines[:170]))
+END
 exit 0

@@ -50,7 +50,16 @@ final class HiddenAp {
     private WifiManager.LocalOnlyHotspotReservation reservation;
     private boolean closed;
 
-    HiddenAp(WifiManager wifi, Handler link, LinkSettings settings, Listener listener) {
+    private static boolean watching;
+    HiddenAp(android.content.Context context, WifiManager wifi, Handler link, LinkSettings settings, Listener listener) {
+        if (!watching) {
+            watching = true;
+            context.getApplicationContext().registerReceiver(new android.content.BroadcastReceiver() {
+                @Override public void onReceive(android.content.Context c, android.content.Intent intent) {
+                    Log.i(TAG, "@방송 상태 " + intent.getIntExtra("wifi_state", 0) + " 방식 " + intent.getIntExtra("android.net.wifi.extra.WIFI_AP_MODE", 0) + " " + intent.getExtras().keySet());
+                }
+            }, new android.content.IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED"), null, link, android.content.Context.RECEIVER_NOT_EXPORTED);
+        }
         this.wifi = wifi;
         this.link = link;
         this.settings = settings;
@@ -67,6 +76,7 @@ final class HiddenAp {
             return;
         }
         try {
+            Log.i(TAG, "@요청 대역 " + bandsToTry.element());
             request(configuration(settings, bandsToTry.element()));
         } catch (InvocationTargetException e) {
             handleRefusal(e.getCause());
@@ -80,6 +90,7 @@ final class HiddenAp {
 
     void close() {
         closed = true;
+        Log.i(TAG, "@닫음 reservation=" + (reservation != null));
         if (reservation != null) {
             reservation.close();
             reservation = null;
@@ -156,6 +167,7 @@ final class HiddenAp {
             new WifiManager.LocalOnlyHotspotCallback() {
         @Override
         public void onStarted(WifiManager.LocalOnlyHotspotReservation started) {
+            Log.i(TAG, "@켜짐 closed=" + closed);
             if (closed) {
                 started.close();
             } else if (isOurHiddenNetwork(started.getSoftApConfiguration())) {
@@ -170,6 +182,7 @@ final class HiddenAp {
 
         @Override
         public void onFailed(int reason) {
+            Log.i(TAG, "@실패 closed=" + closed + " 이유 " + reason);
             if (closed) {
                 return;
             }
@@ -183,6 +196,7 @@ final class HiddenAp {
 
         @Override
         public void onStopped() {
+            Log.i(TAG, "@멈춤 closed=" + closed);
             if (!closed) {
                 listener.onWifiStopped();
             }
