@@ -389,6 +389,41 @@ func TestResetByApp(t *testing.T) {
 	eventually(t, "the flow ends", func() bool { return b.stats.TCP.Load() == 0 && b.phone.Open.Load() == 0 })
 }
 
+// An app that has ended its side and reads the answer must not take a reset for
+// the end of it. That was a race, hence the many connections.
+func TestResetOfHalfClosed(t *testing.T) {
+	b := newBed(t, socks.UDPNone)
+	b.serve(portHold, func(c *net.TCPConn) {
+		io.Copy(io.Discard, c)
+		io.WriteString(c, "a part of the answer")
+		time.Sleep(2 * time.Millisecond)
+		c.SetLinger(0)
+		c.Close()
+	})
+	var wg sync.WaitGroup
+	var wrong atomic.Int64
+	for range 16 {
+		wg.Go(func() {
+			for range 250 {
+				conn, err := b.tryDial(portHold)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.CloseWrite()
+				if _, err := io.ReadAll(conn); err == nil {
+					wrong.Add(1)
+				}
+				conn.Close()
+			}
+		})
+	}
+	wg.Wait()
+	if n := wrong.Load(); n > 0 {
+		t.Errorf("%d broken answers looked complete", n)
+	}
+}
+
 // The network stack reports a reset only once. Whoever comes later must not take
 // it for the end of the data.
 func TestResetIsNotTheEnd(t *testing.T) {
