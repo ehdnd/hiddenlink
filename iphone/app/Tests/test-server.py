@@ -822,6 +822,7 @@ def test_connections_and_changing_addresses():
 
     def echo_until_dropped(connection):
         """This device cannot see that a connection was dropped after its address is gone, but the target can."""
+        connection.settimeout(120)  # The server waits 60 seconds for the address.
         try:
             echo(connection)
         except ConnectionResetError:
@@ -838,6 +839,15 @@ def test_connections_and_changing_addresses():
             time.sleep(0.05)
         connection.shutdown(socket.SHUT_WR)
 
+    # Without anybody on the cable there is nobody left as soon as the address is gone, and nobody is back with the
+    # address before something comes through. That is in the log of the server.
+    with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(echo).port):
+        time.sleep(1.5)  # The server looks at its addresses and tells its state once a second.
+        bridge("inet", "172.20.10.1", "delete")
+        time.sleep(2.5)
+        bridge("inet", "172.20.10.1", "netmask", NETMASK)
+        time.sleep(1.5)
+
     port = TcpTarget(echo_until_dropped).port
     digests = queue.Queue()
     with entering_by_cable() as cable:
@@ -846,7 +856,7 @@ def test_connections_and_changing_addresses():
             hotspot = enter("172.20.10.1", port)
             download = enter("172.20.10.1", TcpTarget(trickle).port)
             threading.Thread(target=lambda: digests.put(digest_of(download)), daemon=True).start()
-            time.sleep(1.5)  # The server also tells its state once a second.
+            time.sleep(1.5)
             assert is_alive(cable) and is_alive(hotspot)
             bridge("inet", "172.20.10.1", "delete")
             time.sleep(3)
@@ -862,19 +872,23 @@ def test_connections_and_changing_addresses():
             assert is_alive(cable), "dropped with the address of the hotspot"
             another_hotspot = enter("172.20.10.3", port)
             assert is_alive(cable) and is_alive(another_hotspot)
+            visitor = connect("172.20.10.3")  # It has not said its code yet when the hotspot goes away.
+            visitor.sendall(b"\5\1\2")
+            assert receive(visitor, 2) == b"\5\2"
         time.sleep(1.5)
         assert is_alive(cable), "dropped with the hotspot"
-    for connection in (hotspot, download, another_hotspot):
+    assert endings.get(timeout=75) == "reset", "kept although the hotspot is gone for good"
+    for connection in (hotspot, download, another_hotspot, visitor):
         connection.close()
 
 
 def test_a_visitor_on_the_cable_is_not_forgotten():
-    """Nobody else was here yet. What the server says about its visitors is in its log."""
+    """It asks for the code and leaves. Nobody else was here yet. What the server says about it is in its log."""
     with connect() as visitor:
         visitor.sendall(b"\5\1\2")
         assert receive(visitor, 2) == b"\5\2"
     with hotspot_at("172.20.10.1"):
-        time.sleep(2.5)  # The server looks at its addresses and tells its state once a second.
+        time.sleep(2.5)
 
 
 def test_the_hotspot_is_closed_unless_asked():
@@ -908,8 +922,8 @@ def test_the_switch_for_the_hotspot():
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
-CABLE = [test_connections_and_changing_addresses]
-CLOSED = [test_a_visitor_on_the_cable_is_not_forgotten, test_the_hotspot_is_closed_unless_asked]
+CABLE = [test_a_visitor_on_the_cable_is_not_forgotten, test_connections_and_changing_addresses]
+CLOSED = [test_the_hotspot_is_closed_unless_asked]
 SWITCH = [test_the_switch_for_the_hotspot]
 
 
@@ -934,7 +948,8 @@ def main():
     parser.add_argument("--no-cellular", action="store_true",
                         help="the server runs with --egress cellular on a machine without cellular")
     parser.add_argument("--cable", action="store_true",
-                        help="only change the address: the server runs with --tethering --link bridge100. Uses sudo ifconfig")
+                        help="only change the address: the server runs with --tethering --link bridge100 and knows nobody yet. "
+                             "Uses sudo ifconfig")
     parser.add_argument("--closed-hotspot", action="store_true",
                         help="only enter from the hotspot: the server runs with --wifi --link bridge100. Uses sudo ifconfig")
     parser.add_argument("--switch", type=int, metavar="PID",

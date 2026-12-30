@@ -14,15 +14,16 @@ struct LinkWatch {
 
     /// 지금의 주소를 본다. 옛 주소로 온 연결을 이제 끊어야 하면 true.
     mutating func see(_ address: [UInt8]?, at now: ContinuousClock.Instant) -> Bool {
-        if let address {
-            let hasMoved = last.map { $0.address != address } ?? false
-            last = (address, now)
-            isAway = false
-            return hasMoved
+        if let last, address != last.address {
+            // 스스로 정한 주소(169.254.x.x)는 DHCP의 답을 기다리는 동안만 쓴다. 곧 옛 주소를 다시 받을 수 있다.
+            let isMissing = address?.starts(with: [169, 254]) ?? true
+            isAway = isMissing && now - last.time <= Self.patience
+            if isAway { return false }
+            self.last = address.map { ($0, now) }
+            return true
         }
-        guard let last else { return false }
-        isAway = now - last.time <= Self.patience
-        if !isAway { self.last = nil }
-        return !isAway
+        last = address.map { ($0, now) }
+        isAway = false
+        return false
     }
 }

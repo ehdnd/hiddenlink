@@ -469,7 +469,7 @@ func testTabletWatch() {
 }
 
 func testLinkWatch() {
-    let tab: [UInt8] = [192, 168, 49, 50], home: [UInt8] = [192, 168, 0, 5]
+    let tab: [UInt8] = [192, 168, 49, 50], home: [UInt8] = [192, 168, 0, 5], own: [UInt8] = [169, 254, 7, 7]
     let start = ContinuousClock.now
     func watch(_ seen: [(second: Int, address: [UInt8]?)]) -> [String] {
         var watch = LinkWatch()
@@ -489,6 +489,10 @@ func testLinkWatch() {
     expect(watch([(0, tab), (500, tab)]), ["그대로", "그대로"])
     // 처음부터 주소가 없으면 기다릴 것도 없다.
     expect(watch([(0, nil), (1, tab)]), ["그대로", "그대로"])
+    // 스스로 정한 주소는 옮겨 간 곳이 아니다. 하지만 그 주소로 온 연결도 그 주소와 함께 끝난다.
+    expect(watch([(0, tab), (1, own), (3, tab)]), ["그대로", "기다림", "그대로"])
+    expect(watch([(0, tab), (1, own), (61, own), (62, own)]), ["그대로", "기다림", "끊음", "그대로"])
+    expect(watch([(0, own), (1, nil), (2, own), (3, tab)]), ["그대로", "기다림", "그대로", "끊음"])
 }
 
 #if canImport(Darwin)

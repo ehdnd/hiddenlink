@@ -216,7 +216,7 @@ check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
-check '오간 양이 화면에 나옴' see '켠 뒤로 오간 양 [0-9.]+ MB' 5; shot total
+TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴' see "$TOTAL" 5; shot total
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
@@ -240,6 +240,12 @@ if [ "$ROOT" ]; then
   check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
   check '다시 연결되었다고 나옴' see '^연결되었습니다$' 10
 fi
+
+step '연결된 채로 숨김 Wi-Fi의 설정을 바꿨을 때'
+tap '^설정$' 10; check '주파수를 바꿈' tap '^2\.4 GHz$' 10
+check '처음부터 다시 시작함' run_until_log 15 HiddenLink '엔진 종료' tap '^저장$' 15
+check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+check '오간 양은 이어서 셈' see "$TOTAL" 5
 
 step '연결 끊기'
 tap '^연결 끊기$' 10
@@ -438,10 +444,11 @@ if [ "$SDK" -ge 36 ]; then
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   step 'PC로 권한을 받아 쓰던 앱을 업데이트했을 때'
   adb install -r "$APK" >/dev/null; check '권한이 사라짐' wait_for 5 not borrowed
-  check '다시 받으라고 알림' wait_for 20 noticed '숨김 Wi-Fi 권한이 필요합니다'
+  NEEDED='숨김 Wi-Fi 권한이 필요합니다'; check '다시 받으라고 알림' wait_for 20 noticed "$NEEDED"
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '알림이 사라짐' wait_for 5 not noticed "$NEEDED"
+  adb install -r "$APK" >/dev/null; check '또 업데이트하면 또 알림' wait_for 20 noticed "$NEEDED"
   adb shell cmd statusbar expand-notifications; sleep 2; shot reminder
-  check '알림을 누르면 받는 방법이 나옴' eval 'tap "^숨김 Wi-Fi 권한이 필요합니다$" 0 && see "^PC로 받기 \(권장\)$" 10'
-  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '알림이 사라짐' wait_for 5 not noticed '숨김 Wi-Fi 권한이 필요합니다'
+  check '알림을 누르면 받는 방법이 나옴' eval 'tap "^$NEEDED$" 0 && see "^PC로 받기 \(권장\)$" 10'
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
 fi
 

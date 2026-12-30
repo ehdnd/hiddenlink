@@ -33,9 +33,10 @@ public final class LinkService extends VpnService {
     private static final Handler LINK = startLinkThread();
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    // 아래 셋은 LINK 스레드에서만 쓴다.
+    // 아래 넷은 LINK 스레드에서만 쓴다.
     private LinkSession session;
     private boolean usedBefore; // 설정이 바뀌어 새로 시작하기 전의 연결을 쓴 적이 있다
+    private TrafficMeter meter = new TrafficMeter(); // 설정이 바뀌어 새로 시작해도 이어서 센다
     private int lastStartId;
 
     /** 저장된 설정으로 연결을 시작한다. 이미 돌고 있으면 바뀐 설정만 적용한다. */
@@ -120,8 +121,9 @@ public final class LinkService extends VpnService {
         if (session != null) {
             usedBefore |= session.wasUsed();
             session.close();
+            meter.restart();
         }
-        session = new LinkSession(this, LINK, settings);
+        session = new LinkSession(this, LINK, settings, meter);
         session.start();
     }
 
@@ -135,6 +137,7 @@ public final class LinkService extends VpnService {
             session.close();
             session = null;
             usedBefore = false;
+            meter = new TrafficMeter();
             publish(stopped);
         }
         int startId = lastStartId;
