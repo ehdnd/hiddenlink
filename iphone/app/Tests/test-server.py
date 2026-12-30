@@ -877,6 +877,15 @@ def test_connections_and_changing_addresses():
         connection.close()
 
 
+def test_a_visitor_on_the_cable_is_not_forgotten():
+    """It asks for the code and leaves. Nobody else was here yet. What the server says about it is in its log."""
+    with connect() as visitor:
+        visitor.sendall(b"\5\1\2")
+        assert receive(visitor, 2) == b"\5\2"
+    with hotspot_at("172.20.10.1"):
+        time.sleep(2.5)
+
+
 def test_the_hotspot_is_closed_unless_asked():
     """The cable needs no switch, but the hotspot does."""
     with entering_by_cable(), hotspot_at("172.20.10.1"):
@@ -908,7 +917,7 @@ def test_the_switch_for_the_hotspot():
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
-CABLE = [test_connections_and_changing_addresses]
+CABLE = [test_a_visitor_on_the_cable_is_not_forgotten, test_connections_and_changing_addresses]
 CLOSED = [test_the_hotspot_is_closed_unless_asked]
 SWITCH = [test_the_switch_for_the_hotspot]
 
@@ -934,7 +943,8 @@ def main():
     parser.add_argument("--no-cellular", action="store_true",
                         help="the server runs with --egress cellular on a machine without cellular")
     parser.add_argument("--cable", action="store_true",
-                        help="only change the address: the server runs with --tethering --link bridge100. Uses sudo ifconfig")
+                        help="only change the address: the server runs with --tethering --link bridge100 and knows nobody yet. "
+                             "Uses sudo ifconfig")
     parser.add_argument("--closed-hotspot", action="store_true",
                         help="only enter from the hotspot: the server runs with --wifi --link bridge100. Uses sudo ifconfig")
     parser.add_argument("--switch", type=int, metavar="PID",
