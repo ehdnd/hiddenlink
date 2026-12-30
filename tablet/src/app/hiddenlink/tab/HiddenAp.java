@@ -91,6 +91,7 @@ final class HiddenAp {
             return;
         }
         try {
+            Log.i(TAG, "@요청 대역 " + bandsToTry.element());
             request(configuration(settings, bandsToTry.element()));
         } catch (InvocationTargetException e) {
             handleRefusal(e.getCause());
@@ -104,6 +105,7 @@ final class HiddenAp {
 
     void close() {
         closed = true;
+        Log.i(TAG, "@닫음 reservation=" + (reservation != null));
         shutdown.closed(SystemClock.elapsedRealtime());
         if (reservation != null) {
             reservation.close();
@@ -195,6 +197,7 @@ final class HiddenAp {
             new WifiManager.LocalOnlyHotspotCallback() {
         @Override
         public void onStarted(WifiManager.LocalOnlyHotspotReservation started) {
+            Log.i(TAG, "@켜짐 closed=" + closed);
             if (closed) {
                 shutdown.closed(SystemClock.elapsedRealtime());
                 started.close();
@@ -210,6 +213,7 @@ final class HiddenAp {
 
         @Override
         public void onFailed(int reason) {
+            Log.i(TAG, "@실패 closed=" + closed + " 이유 " + reason);
             if (closed) {
                 return;
             }
@@ -224,6 +228,7 @@ final class HiddenAp {
 
         @Override
         public void onStopped() {
+            Log.i(TAG, "@멈춤 closed=" + closed);
             if (!closed) {
                 listener.onWifiStopped();
             }
