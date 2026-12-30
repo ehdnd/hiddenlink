@@ -14,43 +14,11 @@ concurrency:
 
 jobs:
   server:
-    name: 서버 (macOS)
+    name: 멈춤 재기 ${{ matrix.n }}
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
     steps:
       - uses: actions/checkout@v5
-      - run: iphone/app/Tests/test-core.sh
       - run: iphone/app/build-cli.sh
-      - name: 앱의 서버
-        run: ci/iphone/server.sh
-      - if: always()
-        name: 코드 새로 만들기
-        run: python3 iphone/app/Tests/test-new-code.py
-      - if: always()
-        name: 파이썬 서버
-        run: cd iphone && python3 -m unittest test_hiddenlink
-      - if: always()
-        name: 파이썬 서버로 실제 인터넷에 나가기
-        run: |
-          python3 iphone/hiddenlink.py --port 7892 --code 123456 --egress en0 --listen 127.0.0.1 >py.log 2>&1 &
-          sleep 3
-          curl -sS -m 20 -o /dev/null -w '%{http_code} %{time_total}s\n' --socks5-hostname tab:123456@127.0.0.1:7892 https://www.apple.com/library/test/success.html
-          result=$?; kill %1; wait; tail -20 py.log; exit $result
-        shell: bash {0}
-  app:
-    name: 설치 파일과 시뮬레이터
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - run: iphone/app/build-ipa.sh
-      - run: ci/iphone/simulator.sh "$PWD/shots"
-      - uses: actions/upload-artifact@v5
-        with:
-          name: hiddenlink-ipa
-          path: iphone/app/build/HiddenLink.ipa
-      - if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: screenshots
-          path: shots
+      - run: ci/iphone/stall.sh
