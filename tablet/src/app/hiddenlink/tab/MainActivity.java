@@ -313,6 +313,9 @@ public final class MainActivity extends Activity {
             return;
         }
         store.save(changed);
+        if (changed.wifiMode() == LinkSettings.WifiMode.EXTERNAL) {
+            PermissionService.cancel(this); // 숨김 Wi-Fi를 만들 때만 필요한 권한이다.
+        }
         if (StatusHub.current().running()) {
             LinkService.start(this);
         } else {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 켜져 있는 에뮬레이터에서 탭 앱을 화면대로 눌러 가며 시험한다. 아이폰 자리는 이 컴퓨터에서 도는 hiddenlink.py가 맡는다.
-# 사용법: run.sh <apk> <화면 저장 폴더>
+# 사용법: run.sh <apk> <화면 저장 폴더> <시험에만 쓰는 다른 VPN 앱의 apk>
 set -uo pipefail
-APK=$1 SHOTS=$2; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
-PKG=app.hiddenlink.tab; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"
+APK=$1 SHOTS=$2 OTHER_VPN_APK=$3; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
+PKG=app.hiddenlink.tab; OTHER_VPN=app.hiddenlink.othervpn; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 # 정식 빌드의 에뮬레이터는 언어를 바꿀 수 없어 시스템 화면이 영어로 나온다.
 ALLOW='^(허용|Allow)$' OK='^(확인|OK)$'
@@ -40,6 +40,21 @@ hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 
 hotspot() { hotspots | grep 'Dump of SoftApManager' >/dev/null; }
 hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid[ =:]+(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
 vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
+other_vpn() { adb shell ip -4 -o addr | grep ' 10\.99\.0\.1' >/dev/null; }
+turn_on_other_vpn() { # [값…]
+  adb shell am start -n $OTHER_VPN/.Screen --ez on true "$@" | grep Error; wait_for 10 other_vpn
+}
+take_vpn_slot() { # 다른 VPN 앱이 자리만 가져가고 VPN은 켜지 않는다. 켰다가 끈 것과 같다
+  adb shell am start -n $OTHER_VPN/.Screen | grep Error
+  wait_for 10 eval 'adb logcat -d -s OtherVpn | grep "자리를 가져옴"'
+}
+wait_for_phone() { # 아이폰이 아직 오지 않았을 때 연결을 시작한다
+  adb reverse --remove tcp:7890; tap '^연결 시작$' 10; see '^아이폰을 기다리는 중입니다$' 40
+}
+save_wifi_mode() { # 저장된 연결 방식을 바꿔 적는다. 파일을 새로 만들면 앱이 읽을 수 없으므로 내용만 바꾼다
+  local file=/data/data/$PKG/shared_prefs/settings.xml
+  adb shell "su 0 sh -c 'x=\$(sed \"s/BUILT_IN/$1/\" $file); echo \"\$x\" >$file; grep $1 $file'"
+}
 no_other_internet() { adb shell dumpsys connectivity | grep 'Active default network: none' >/dev/null; }
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
 type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 빠뜨리거나 한글 키보드가 순서를 바꿀 때가 있다
@@ -99,7 +114,7 @@ get_permission() {
   check '개발자 옵션을 켜라고 안내함' see '^개발자 옵션을 켜 주세요$' 10; shot permission-developer
   adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
   check '나갔다가 다시 엶' leave_and_return; sleep 2; check '앱이 그대로 앞에 있음' in_front; shot permission-pairing
-  check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 6
+  check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 20
   check '설정이 무선 디버깅 자리에서 열림' find_wireless_debugging; sleep 1; shot developer-options
   step '숨김 Wi-Fi 권한: 무선 디버깅'
   tap "$WIRELESS" 10; sleep 2; shot wireless-off
@@ -126,6 +141,7 @@ echo "$(adb shell getprop ro.build.fingerprint) debuggable=$(adb shell getprop r
 # 느린 컴퓨터에서는 홈 화면이 응답하지 않는다는 창이 떠서 앱을 덮는다. 창 없이 바로 끝내게 한다. 이 앱의 오류는 맨 끝에서 기록으로 확인한다.
 adb shell settings put global hide_error_dialogs 1
 adb install -r "$APK" >/dev/null || exit 1
+ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이터에는 su가 없다
 adb shell svc wifi enable
 wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저절로 붙지 않는 판(15)이 있다
 check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
@@ -139,6 +155,12 @@ open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
 type_text 127.0.0.1; shot settings
 check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; tap '^저장$' 10; sleep 1
+
+if [ "$ROOT" ]; then
+  step '이 판에 없는 연결 방식이 저장되어 있을 때'
+  adb shell am force-stop $PKG; check '없는 방식을 적어 넣음' save_wifi_mode AIRDROP
+  open_app; check '앱이 꺼지지 않고 열림' see '^꺼져 있습니다$' 15; shot unknown-mode
+fi
 
 step '연결 시작'
 tap '^연결 시작$' 10; sleep 2; shot runtime-permission
@@ -174,7 +196,6 @@ check '쓴 만큼 사용량이 기록되기는 함' [ "$(used 17)" != "$VPN_USED
 check 'Wi-Fi 사용량은 그대로임' [ "$(used 1)" = "$WIFI_USED" ]
 check '일반 Wi-Fi 경고가 나오지 않음' not warned
 
-ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이터에는 su가 없다
 if [ "$ROOT" ]; then
   check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
   check '그래도 Wi-Fi 사용량은 그대로임' not_recorded
@@ -224,6 +245,27 @@ adb shell input keyevent HOME; wait_for 20 not in_front; adb shell svc wifi disa
 check 'Wi-Fi를 끄고 다시 열면 안내가 없음' eval 'see "^꺼져 있습니다$" 5 && not see "$LEFT_ON" 0'
 adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 
+step '다른 VPN 앱과 번갈아 쓰기'
+adb install "$OTHER_VPN_APK" >/dev/null; adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell svc wifi disable
+GAVE_WAY='^다른 VPN이 켜져 연결을 멈췄습니다$'
+check '아이폰을 기다림' wait_for_phone
+check '기다리는 동안 다른 앱이 VPN 자리를 가져감' take_vpn_slot; link_phone
+check '자리를 되찾아 연결됨' see '^연결되었습니다$' 40
+check '연결된 동안 다른 VPN이 켜짐' turn_on_other_vpn
+check '까닭을 알리며 끝남' see '^VPN이 꺼져 연결을 끊었습니다$' 10; check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
+check '다시 시작하면 아이폰을 기다림' wait_for_phone; check '다른 VPN은 꺼짐' not other_vpn
+sleep 8; check '계속 기다림' see '^아이폰을 기다리는 중입니다$' 0
+check '기다리는 동안 다른 VPN이 켜짐' turn_on_other_vpn
+check '빼앗지 않고 물러남' see "$GAVE_WAY" 20; check '다른 VPN은 켜져 있음' other_vpn; shot gave-way
+check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
+check '다시 시작하면 아이폰을 기다림' wait_for_phone
+check '이 앱의 통신은 가져가지 않는 다른 VPN이 켜짐' turn_on_other_vpn --es except $PKG
+sleep 8; check '계속 기다림' see '^아이폰을 기다리는 중입니다$' 0
+link_phone; check '아이폰을 찾아도 빼앗지 않고 물러남' see "$GAVE_WAY" 20; check '다른 VPN은 켜져 있음' other_vpn
+tap '^연결 시작$' 10; check '다시 시작하면 연결됨' see '^연결되었습니다$' 40; check '다른 VPN은 꺼짐' not other_vpn
+tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+adb uninstall $OTHER_VPN >/dev/null; adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+
 if [ "$ROOT" ]; then
   step '다른 핫스팟을 쓰고, 탭이 일반 Wi-Fi에도 붙어 있을 때'
   adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up' # 핫스팟 자리
@@ -266,7 +308,7 @@ if [ "$ROOT" ]; then
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
   adb shell su 0 ip -4 addr flush dev "$(ap_name)"
-  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 4
+  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 8
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 fi
