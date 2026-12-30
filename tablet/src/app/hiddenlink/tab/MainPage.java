@@ -164,10 +164,10 @@ final class MainPage {
         if (status.internetStep() != LinkStatus.Step.DONE) {
             return "";
         }
-        TrafficMeter.Traffic traffic = status.traffic();
-        return context.getString(R.string.speed, TrafficMeter.format(traffic.down()), TrafficMeter.format(traffic.up()))
-                + "\n" + context.getString(R.string.total, TrafficMeter.format(traffic.total()))
-                + "\n" + context.getString(status.phone().udp() ? R.string.udp_available : R.string.udp_unavailable);
+        String speed = context.getString(R.string.speed, SpeedMeter.format(status.speed().down()),
+                SpeedMeter.format(status.speed().up()));
+        return speed + "\n" + context.getString(status.phone().udp()
+                ? R.string.udp_available : R.string.udp_unavailable);
     }
 
     private void renderJoin(LinkStatus status, LinkSettings settings) {

@@ -314,7 +314,7 @@ final class SocksServer: @unchecked Sendable {
         egress.localSubnets = link?.subnets ?? []
         // 수신은 주소에 묶지 않았으므로 닫지 않는다. 닫았다 열면 몇 초까지 접속이 거절될 수 있다.
         if link?.ipv4 != old?.ipv4 { forgetWirelessTablet() }
-        if linkWatch.see(link?.isSelfAssigned == false ? link?.ipv4 : nil, at: .now) { endWirelessSessions() }
+        if linkWatch.see(link?.ipv4, at: .now) { endWirelessSessions() }
     }
 
     // MARK: 수신

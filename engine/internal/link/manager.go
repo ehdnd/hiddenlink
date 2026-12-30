@@ -70,7 +70,6 @@ type Options struct {
 	Received func() uint64 // how many bytes have arrived through the server so far
 	Uploaded func() uint64 // how many bytes TCP connections have sent through it so far
 	Report   func(Status)  // is called for every change
-	Returned func()        // is called when the server answers again after a while; it may have dropped connections
 	Log      func(level, format string, args ...any)
 }
 
@@ -242,9 +241,6 @@ func (m *Manager) Run(ctx context.Context) {
 		found := &session{server: server, received: m.Received()}
 		if s != nil && server.Addr == last && (s.expiry == nil || s.expiry.Stop()) {
 			found.life, found.end = s.life, s.end // its old connections may still work
-			if s.expiry != nil {
-				m.Returned()
-			}
 		} else {
 			if s != nil {
 				s.end()
@@ -333,9 +329,6 @@ func (m *Manager) watch(in input, s *session) {
 				misses++
 				interval = recheckInterval
 			} else {
-				if misses > 0 {
-					m.Returned()
-				}
 				misses = 0
 				if !s.online {
 					interval = offlineInterval
