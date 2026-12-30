@@ -44,11 +44,17 @@ other_vpn() { adb shell ip -4 -o addr show up | grep ' 10\.99\.0\.1' >/dev/null;
 turn_on_other_vpn() { # [값…]
   adb shell am start -n $OTHER_VPN/.Screen --ez on true "$@" | grep Error; wait_for 10 other_vpn
 }
-slots_taken() { adb logcat -d -s OtherVpn | grep -c '자리를 가져옴'; }
+other_did() { adb logcat -d -s OtherVpn | grep -c "$1"; } # 다른 VPN 앱이 남긴 기록의 수
 take_vpn_slot() { # 다른 VPN 앱이 자리만 가져가고 VPN은 켜지 않는다. 켰다가 끈 것과 같다
-  local before; before=$(slots_taken); adb shell am start -n $OTHER_VPN/.Screen | grep Error
-  wait_for 10 eval '[ "$(slots_taken)" -gt "$before" ]'
+  local before; before=$(other_did '자리를 가져옴'); adb shell am start -n $OTHER_VPN/.Screen | grep Error
+  wait_for 10 eval '[ "$(other_did "자리를 가져옴")" -gt "$before" ]'
 }
+take_permission() { # 다른 VPN 앱이 셸의 권한을 빌린다. 강제 종료할 때까지 쥐고 있다
+  local before; before=$(other_did '권한을 빌림'); adb shell am instrument -w $OTHER_VPN/.Borrower >/dev/null 2>&1 &
+  wait_for 20 eval '[ "$(other_did "권한을 빌림")" -gt "$before" ]'
+}
+TAKEN='^다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다$'
+taken_notice() { adb shell dumpsys notification --noredact | grep 'android.title=.*다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다' >/dev/null; }
 take_empty_vpn() { # 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN을 빼앗는다. 빼앗았으면 그 인터페이스가 앱이 닫을 때까지 꺼진 채로 남는다
   adb shell "up() { ip -4 -o addr show up | grep ' 192\.0\.2\.1' >/dev/null; }
     for _ in \$(seq 1000); do up && break; sleep 0.01; done; am start -n $OTHER_VPN/.Screen >/dev/null
@@ -351,6 +357,14 @@ if [ "$SDK" -ge 36 ]; then
   check '사용자가 켠 무선 디버깅은 그대로 둠' not debugging_off; adb shell settings put global adb_wifi_enabled 0
   link_phone; tap '^연결 시작$' 10; check '다시 연결됨' see '^연결되었습니다$' 40
 
+  step '다른 앱이 숨김 Wi-Fi 권한을 먼저 빌렸을 때'
+  adb shell am force-stop $PKG; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+  check '다른 앱이 권한을 빌림' take_permission
+  open_app; check '혼자 받으려다 까닭을 알림으로 알림' wait_for 60 taken_notice
+  tap '^연결 시작$' 10; check '화면에도 까닭이 나옴' see "$TAKEN" 10; shot permission-taken
+  adb shell am force-stop $OTHER_VPN; link_phone; tap '^다시 받기$' 10
+  check '그 앱을 끝내면 권한을 받아 연결됨' see '^연결되었습니다$' 90; check '여전히 숨김' hidden
+
   if [ "$ROOT" ]; then
     step '아이폰 핫스팟에 붙어서 권한 받기'
     tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
@@ -372,6 +386,13 @@ if [ "$SDK" -ge 36 ]; then
   sleep 3; check '권한이 필요하다는 알림이 남지 않음' eval '! adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep "id=[23] "'
   link_phone; tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 
+  step '다른 앱이 먼저 빌린 권한을 PC로 받으려 할 때'
+  adb shell am force-stop $PKG; check '다른 앱이 권한을 빌림' take_permission
+  adb shell am instrument -w $PKG/.SystemPermission >/dev/null 2>&1 &
+  check '앱이 열려 까닭을 알림' see "$TAKEN" 30; sleep 5; check '까닭이 그대로 남아 있음' see "$TAKEN" 0
+  adb shell am force-stop $OTHER_VPN; adb shell am instrument -w $PKG/.SystemPermission >/dev/null 2>&1 &
+  check '그 앱을 끝내고 다시 실행하면 받음' see '^연결 시작$' 25
+
   step 'Wi-Fi 없이 PC로 권한 받기: 새로 설치하고 처음부터'
   adb uninstall $PKG >/dev/null; adb shell svc wifi disable; adb install "$APK" >/dev/null
   check 'Wi-Fi가 꺼짐' wait_for 10 not on_wifi
@@ -379,6 +400,9 @@ if [ "$SDK" -ge 36 ]; then
   tap '^연결 시작$' 10; sleep 2; tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2; tap "$OK" 8; sleep 2
   check 'PC로 받는 방법을 먼저 보여 줌' see '^PC로 받기 \(권장\)$' 0; shot permission-pc
   COMMAND=$($UI text . | grep -m1 '^adb shell am instrument'); echo "화면에 나온 명령: $COMMAND"
+  check '다른 앱이 권한을 빌림' take_permission; $COMMAND >/dev/null 2>&1 &
+  check '까닭을 알림' see "$TAKEN" 30; adb shell am force-stop $OTHER_VPN; tap '^다시 받기$' 10
+  check '받는 방법이 다시 나옴' see '^PC로 받기 \(권장\)$' 5
   $COMMAND >/dev/null 2>&1 & PC=$!
   check '권한을 빌림' wait_for 25 borrowed
   check '앱이 다시 열림' see '^연결 시작$' 15; shot permission-pc-done

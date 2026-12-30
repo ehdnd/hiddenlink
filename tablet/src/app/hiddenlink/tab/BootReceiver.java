@@ -11,7 +11,8 @@ public final class BootReceiver extends BroadcastReceiver {
         PermissionService.turnOffLeftDebugging(context);
         boolean needed = new SettingsStore(context).load().wifiMode() == LinkSettings.WifiMode.BUILT_IN
                 && SystemPermission.isMissing(context);
-        if (needed && PermissionService.canBorrowAlone(context) && PermissionService.stage().isOver()) {
+        if (needed && PermissionService.canBorrowAlone(context)
+                && PermissionService.stage() == PermissionService.Stage.IDLE) {
             PermissionService.startAlone(context);
         }
     }
