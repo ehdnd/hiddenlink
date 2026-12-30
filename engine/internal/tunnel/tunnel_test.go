@@ -461,6 +461,37 @@ func TestResetIsNotTheEnd(t *testing.T) {
 	}
 }
 
+func TestProbe(t *testing.T) {
+	b := newBed(t, socks.UDPNone)
+	conn := b.dial(portEcho)
+	io.WriteString(conn, "x")
+	io.ReadFull(conn, make([]byte, 1))
+	expectIdle := func(want time.Duration) {
+		t.Helper()
+		b.tunnel.mu.Lock()
+		defer b.tunnel.mu.Unlock()
+		if len(b.tunnel.proxies) != 1 {
+			t.Fatalf("%d connections to the phone, want 1", len(b.tunnel.proxies))
+		}
+		for proxy := range b.tunnel.proxies {
+			raw, err := proxy.SyscallConn()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw.Control(func(fd uintptr) {
+				got, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_KEEPIDLE)
+				if err != nil || got != int(want/time.Second) {
+					t.Errorf("asks after %d idle seconds (%v), want %v", got, err, want)
+				}
+			})
+		}
+	}
+	b.tunnel.Probe()
+	expectIdle(probeTime)
+	time.Sleep(probeTime + 100*time.Millisecond)
+	expectIdle(ProxyKeepAlive.Idle) // otherwise every idle connection would keep the phone awake
+}
+
 func TestManyConnections(t *testing.T) {
 	b := newBed(t, socks.UDPNone)
 	const size = 200_000
