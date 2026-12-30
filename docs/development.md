@@ -40,6 +40,7 @@ sudo bench/run.sh <엔진>        # 리눅스
 - **사용량 기록**: `VpnService.Builder.setUnderlyingNetworks`에 빈 목록을 줍니다. 그러지 않으면 시스템이 그때 붙어 있던 일반 Wi‑Fi를 VPN의 바깥으로 보고, VPN으로 쓴 양을 Wi‑Fi 사용량에 넣을 수 있습니다.
 - **숨김 Wi‑Fi가 켜지는 순간의 사용량**: 일반 Wi‑Fi와 숨김 Wi‑Fi를 함께 켤 수 없는 기기(`isStaApConcurrencySupported`)는 둘이 같은 인터페이스(`wlan0`)를 번갈아 씁니다. 시스템은 네트워크가 생기거나 바뀔 때에만 어느 인터페이스가 Wi‑Fi인지 다시 적으므로, 그냥 켜면 숨김 Wi‑Fi로 오간 양이 전에 붙었던 Wi‑Fi의 사용량에 들어갑니다. 그래서 켜기 직전에 이 앱에만 걸리는 빈 VPN을 열고 켜지면 닫습니다. 연결된 채로 숨김 Wi‑Fi나 다른 핫스팟이 다시 켜졌을 때는 VPN의 바깥 네트워크를 다시 알립니다(`LinkSession.clearWifiLabel`).
 - **주소 없이 켜진 숨김 Wi‑Fi**: 같은 기기에서 일반 Wi‑Fi에 붙은 채로 숨김 Wi‑Fi를 켜면, 시스템이 일반 Wi‑Fi의 주소를 뒤늦게 지우면서 방금 붙인 주소까지 지우는 일이 드물게 있습니다(에뮬레이터에서 백 번에 한두 번). 5초 동안 주소가 없으면 다시 켭니다.
+- **숨김 Wi‑Fi를 끄자마자 다시 켤 때**: 시스템은 꺼 달라고 한 뒤에도 잠깐 더 치웁니다. 그사이에 새로 켜 달라고 하면 옛 Wi‑Fi가 다 꺼졌다는 소식이 새 요청의 실패로 올 때가 있습니다(에뮬레이터에서 열두 번에 한 번쯤). 새 Wi‑Fi는 켜졌다가 쓰는 앱이 없어 곧 도로 꺼집니다. 그래서 시스템이 `WIFI_AP_STATE_CHANGED`로 다 껐다고 알린 뒤에 켜 달라고 합니다(`HiddenAp`, `ApShutdown`). 그 소식이 오지 않으면 5초까지만 기다립니다.
 - **아이폰 핫스팟에서 떠나기**: 태블릿의 주소가 아이폰의 개인용 핫스팟이 쓰는 172.20.10.0/28이고 다른 Wi‑Fi가 없을 때만, 빌린 권한으로 그 네트워크를 지웁니다(`PermissionService.leaveIphoneHotspot`).
 - **서명 키**: 저장소가 공개되어 있어 키는 넣지 않습니다. 저장소의 `Settings > Secrets and variables > Actions`에 `TABLET_SIGNING_KEY`로 넣은 키(base64)로 서명하고, 없으면 빌드할 때마다 임시 키를 만듭니다. 고정한 키의 SHA‑256 지문은 `194f333c558ef3d0a9cf3d9e9726b9b4ca734b7fa1a4faac8915d45e11540555`입니다.
 
