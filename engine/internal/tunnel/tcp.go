@@ -86,13 +86,14 @@ func (t *Tunnel) forwardTCP(r *tcp.ForwarderRequest, target netip.AddrPort) {
 
 	t.Stats.TCP.Add(1)
 	defer t.Stats.TCP.Add(-1)
-	stopReset := context.AfterFunc(ctx, func() {
+	reset := func() {
 		app.endpoint.Abort()
 		proxy.SetLinger(0)
 		proxy.Close()
-	})
+	}
+	stopReset := context.AfterFunc(ctx, reset)
 	defer stopReset()
-	t.relay(app, proxy, cancel)
+	t.relay(app, proxy, reset)
 }
 
 func (t *Tunnel) waitForLink(ctx context.Context) (*link.Path, error) {
@@ -166,7 +167,8 @@ func (c *appConn) lostBefore(done <-chan struct{}) bool {
 }
 
 // relay copies in both directions until both have ended. The end of one is
-// passed on and leaves the other open; an error resets both connections.
+// passed on and leaves the other open; an error resets both connections before
+// relay returns, because the app would take an orderly close for the end.
 func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 	upDone, downDone := make(chan struct{}), make(chan struct{})
 	go func() {
