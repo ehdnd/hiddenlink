@@ -11,9 +11,7 @@ public final class BootReceiver extends BroadcastReceiver {
         PermissionService.turnOffLeftDebugging(context);
         boolean needed = new SettingsStore(context).load().wifiMode() == LinkSettings.WifiMode.BUILT_IN
                 && SystemPermission.isMissing(context);
-        // 강제 종료한 앱에 PC로 권한을 주면, 시스템은 그렇게 켜진 앱에도 부팅 알림을 보낸다.
-        if (needed && !SystemPermission.startedByPc() && PermissionService.canBorrowAlone(context)
-                && PermissionService.stage() == PermissionService.Stage.IDLE) {
+        if (needed && PermissionService.canBorrowAlone(context) && PermissionService.stage().isOver()) {
             PermissionService.startAlone(context);
         }
     }
