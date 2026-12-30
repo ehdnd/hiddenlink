@@ -21,7 +21,7 @@ struct QrScanner: View {
                     Text(sawOtherCode ? "짝을 짓는 QR 코드가 아닙니다. 탭 앱의 설정 > 연결 방식에서 ‘에어드롭 통로 (시험)’을 고르고 저장하면 나오는 QR 코드를 비춰 주세요."
                                       : "탭 앱에 나온 QR 코드를 비춰 주세요.")
                 } else if isAllowed == false {
-                    Text("카메라를 쓸 수 없습니다. 아래 ‘설정 열기’를 눌러 ‘카메라’를 켜 주세요.")
+                    Text("카메라를 쓸 수 없습니다. 아래 ‘설정 열기’를 눌러 ‘카메라’를 켜 주세요. 켤 수 없으면 이 화면을 닫고 ‘사진에서 QR 코드 읽기’를 누르세요.")
                     Button("설정 열기") {
                         if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
                     }

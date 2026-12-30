@@ -46,5 +46,11 @@ xcrun simctl openurl "$DEVICE" 'hiddenlink://tab?k=wrong'; sleep 6; shot pair-wr
 xcrun simctl terminate "$DEVICE" $PHONE
 xcrun simctl launch "$DEVICE" $PHONE -autostart -check -egress cellular -port 7890 -code 123456; sleep 10; shot check
 xcrun simctl ui "$DEVICE" appearance dark; sleep 1; shot connected-dark
+xcrun simctl terminate "$DEVICE" $PHONE; xcrun simctl ui "$DEVICE" appearance light
+# 카메라를 쓸 수 없으면 QR 코드가 나온 탭 화면의 사진으로 짝을 짓는다.
+xcrun simctl launch "$DEVICE" $PHONE -photo "$APP/Info.plist"; sleep 4; shot pair-photo-wrong; xcrun simctl terminate "$DEVICE" $PHONE
+LINK="hiddenlink://tab?k=$(printf 'A%.0s' {1..86})"; xcrun swift Tests/make-qr.swift "$LINK" "$SHOTS/qr.png"
+xcrun simctl launch "$DEVICE" $PHONE -photo "$SHOTS/qr.png"; sleep 6; shot pair-photo
+[ "$(xcrun simctl spawn "$DEVICE" defaults read $PHONE pairedTablet)" = "$LINK" ] || { echo '사진으로 짝을 짓지 못함'; RESULT=1; }
 xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "HiddenLink"' --style compact 2>/dev/null | grep -i -E 'error|fault|AVAudio|HiddenLink\[' | tail -15 | cut -c1-240
 exit $RESULT
