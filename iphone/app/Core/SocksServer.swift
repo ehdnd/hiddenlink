@@ -121,7 +121,8 @@ final class SocksServer: @unchecked Sendable {
     /// 에어드롭 통로로 이을 탭을 바꾼다. nil이면 그 통로를 쓰지 않는다.
     func changeTablet(to tablet: PairedTablet?) {
         queue.async { [self] in
-            guard configuration.tablet != tablet else { return }
+            // 짝이 아니라고 나온 뒤에 같은 코드를 다시 찍었으면 처음부터 다시 해 본다.
+            guard configuration.tablet != tablet || airLink.state == .refused else { return }
             configuration.tablet = tablet
             guard timer != nil else { return }
             airLink.stop()
@@ -165,6 +166,7 @@ final class SocksServer: @unchecked Sendable {
         status.cellular = cellular
         status.hasVpn = hasVpn
         status.airDrop = isAirDropInUse ? .open : airLink.state
+        status.airDropProofs = airLink.proofs
         let relaying = sessions.values.filter(\.isRelaying)
         status.connections = relaying.count
         var ways = Set(relaying.map(\.way))

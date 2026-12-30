@@ -9,6 +9,7 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -32,6 +33,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private static final int POLLS_WITHOUT_ADDRESS = 10; // 5초
     private static final long CODE_CHECK_MS = 6_000;
     private static final int AIR_PORT = 7891; // 쓸 수 없으면 엔진이 다른 것을 골라 알려 준다
+    private static final long SCREEN_ON_MS = 20 * 60_000;
 
     private final LinkService service;
     private final WifiManager wifi;
@@ -49,6 +51,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private AirLink airLink; // 에어드롭 통로를 쓸 때만 있다
     private boolean airOpen;
     private TrialWatch trial; // 에어드롭 통로를 쓸 때만 있다
+    private PowerManager.WakeLock screen; // 에어드롭 통로를 쓸 때만 있다
     private boolean searching; // Wi-Fi가 처음으로 켜진 뒤부터 true
     private boolean used; // 그 Wi-Fi에 처음으로 주소가 붙은 뒤부터 true
     private int pollsWithoutAddress;
@@ -104,6 +107,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             engine = null;
         }
         closeVpn(tun); // 엔진까지 끝나면 VPN이 닫힌다.
+        if (screen != null) {
+            screen.release();
+        }
         if (trial != null) {
             trial.close(problem);
         }
@@ -121,6 +127,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     /** 켜져 있는 Wi-Fi는 그대로 두고 나머지 설정을 바꾼다. */
     void apply(LinkSettings changed) {
+        keepScreenOn();
         boolean codeWasWrong = reportedPhone.kind() == PhoneState.Kind.AUTH_FAILED;
         if (changed.equals(settings) && !codeWasWrong) {
             return;
@@ -220,7 +227,13 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     // 에어드롭 통로
 
+    @SuppressWarnings("deprecation") // 다른 앱(Quick Share)의 창이 위에 떠 있어도 켜 두는 방법은 이것뿐이다
     private void startAirLink() {
+        // 이어져서 놓는 순간에 꺼지면 앱이 죽은 것처럼 보인다. 그때부터 탭에 정해 둔 시간만큼은 더 켜져 있게 한다.
+        screen = service.getSystemService(PowerManager.class).newWakeLock(
+                PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE, "hiddenlink:air");
+        screen.setReferenceCounted(false);
+        keepScreenOn();
         showAirLink();
         TrialLog log = new TrialLog(service.getFilesDir().toPath());
         trial = new TrialWatch(service, link, log);
@@ -230,6 +243,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     private void onAirLink(boolean isOpen) {
         airOpen = isOpen;
+        keepScreenOn();
         showAirLink();
         if (!isOpen) {
             // 그 통로로 들어온 연결은 다시 쓸 수 없는데 엔진은 수십 초가 지나야 알아챈다. 처음부터 다시 기다리게 한다.
@@ -237,6 +251,16 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             if (engineReady) {
                 listen();
             }
+        }
+    }
+
+    /**
+     * 아이폰을 기다리는 동안 탭의 화면을 켜 둔다. 화면이 꺼진 탭은 Quick Share로 다른 기기에 보이지 않을 수 있는데, 그동안 사용자는
+     * 아이폰만 만진다. 이미 꺼진 화면을 켜지는 않는다.
+     */
+    private void keepScreenOn() {
+        if (screen != null && !status.phoneFound()) {
+            screen.acquire(SCREEN_ON_MS);
         }
     }
 
@@ -281,6 +305,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
                     clearWifiLabel(); // 다른 핫스팟이 켜졌다. 이 앱의 숨김 Wi-Fi는 onWifiStarted에서 한다.
                 }
+                Log.i(TAG, "탭이 만든 Wi-Fi: " + nets);
                 show(status.withNets(nets));
                 if (engineReady) {
                     engine.send(EngineProtocol.nets(nets));
@@ -319,15 +344,29 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
                     link, this);
         } catch (IOException e) {
             Log.e(TAG, "엔진을 실행하지 못함", e);
+            if (trial != null) {
+                trial.recordEngineEnd("실행하지 못함, " + e.getMessage());
+            }
             restartEngine();
         }
     }
 
     @Override
-    public void onEngineExit(Engine sender) {
-        if (sender == engine) {
-            restartEngine();
+    public void onEngineOutput(Engine sender, String line) {
+        if (sender == engine && trial != null) {
+            trial.recordOutput(line);
         }
+    }
+
+    @Override
+    public void onEngineExit(Engine sender, int code) {
+        if (sender != engine) {
+            return;
+        }
+        if (trial != null) {
+            trial.recordEngineEnd(String.valueOf(code));
+        }
+        restartEngine();
     }
 
     private void restartEngine() {
@@ -474,9 +513,16 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     }
 
     private void show(LinkStatus next) {
-        if (!next.equals(status)) {
-            status = next;
-            service.publish(next);
+        if (next.equals(status)) {
+            return;
+        }
+        boolean wasFound = status.phoneFound();
+        status = next;
+        service.publish(next);
+        if (screen != null && next.phoneFound()) {
+            screen.release();
+        } else if (wasFound) {
+            keepScreenOn();
         }
     }
 

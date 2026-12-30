@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
     @Published var isAskingToPair = false
     /// 짝을 지을지 물어볼 탭. 잘못된 링크로 열렸으면 nil.
     private(set) var candidate: PairedTablet?
+    /// 마지막으로 고른 사진에 짝을 지을 수 있는 QR 코드가 없었다.
+    @Published private(set) var photoHadNoCode = false
 
     /// 화면의 스위치.
     var isSwitchedOn: Bool {
@@ -74,6 +76,8 @@ final class AppModel: ObservableObject {
     private let airDropWindow = AirDropWindow()
 
     private var tabletWatch = TabletWatch()
+    /// 에어드롭 창을 열려고 할 때의 status.airDropProofs.
+    private var proofsBeforeWindow = 0
 
     init() {
         let savedCode = defaults.string(forKey: Key.code).flatMap { PairingCode.isValid($0) ? $0 : nil }
@@ -103,7 +107,12 @@ final class AppModel: ObservableObject {
         server.onNote = { [weak self] line in
             DispatchQueue.main.async { [weak self] in self?.diary.add(line) }
         }
-        keepAlive.onChange = { [weak self] in self?.worksInBackground = $0 }
+        keepAlive.onChange = { [weak self] works in
+            guard let self, works != self.worksInBackground else { return }
+            worksInBackground = works
+            diary.add(works ? "소리 없는 재생이 돌아옴" : "소리 없는 재생이 막힘")
+        }
+        airDropWindow.onNote = { [weak self] in self?.diary.add($0) }
     }
 
     /// 지난번에 켜 둔 채로 앱이 종료되었다면 다시 켠다.
@@ -111,6 +120,7 @@ final class AppModel: ObservableObject {
         if usesAirDrop { diary.start("앱을 엶") }
         if options.autostart || defaults.bool(forKey: Key.isOn) { turnOn() }
         if options.check { check() }
+        if let photo = options.photo { Task { await pair(withPhoto: FileManager.default.contents(atPath: photo)) } }
         if options.window { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.openAirDropWindow() } }
     }
 
@@ -145,9 +155,19 @@ final class AppModel: ObservableObject {
     func pair(with tablet: PairedTablet) {
         self.tablet = tablet
         defaults.set(tablet.text, forKey: Key.tablet)
+        photoHadNoCode = false
         usesAirDrop = true
         diary.add("탭과 짝을 지음")
         isSwitchedOn = true
+    }
+
+    /// 카메라를 쓸 수 없을 때, 탭 화면을 캡처한 사진으로 짝을 짓는다. 사용자가 직접 고른 사진이라 다시 묻지 않는다.
+    func pair(withPhoto photo: Data?) async {
+        if let photo, let tablet = await QrPhoto.tablet(in: photo) {
+            pair(with: tablet)
+        } else {
+            photoHadNoCode = true
+        }
     }
 
     func unpair() {
@@ -157,17 +177,21 @@ final class AppModel: ObservableObject {
     }
 
     func openAirDropWindow() {
-        let wasLinked = status.airDrop == .open
+        proofsBeforeWindow = status.airDropProofs
         airDropWindow.open(onOpen: { [weak self] in
             guard let self else { return }
             diary.add("에어드롭 창이 열림")
             updateIdleTimer()
-            // 창이 뜨는 사이에 이어졌다.
-            if status.airDrop == .open && !wasLinked { airDropWindow.close() }
+            closeAirDropWindowIfLinked()  // 창이 뜨는 사이에 이어졌을 수 있다.
         }, onClose: { [weak self] in
             self?.diary.add("에어드롭 창이 닫힘")
             self?.updateIdleTimer()
         })
+    }
+
+    /// 이어지고 나면 창은 할 일이 없다. 끊긴 것을 아직 몰라서 이어져 있다고 나올 때 창을 열었을 수도 있으니, 그 뒤로 확인한 것만 믿는다.
+    private func closeAirDropWindowIfLinked() {
+        if status.airDrop == .open && status.airDropProofs > proofsBeforeWindow { airDropWindow.close() }
     }
 
     func lookForTabletAgain() {
@@ -207,8 +231,8 @@ final class AppModel: ObservableObject {
     }
 
     private func statusDidChange(to status: ServerStatus) {
-        if status.airDrop == .open && self.status.airDrop != .open { airDropWindow.close() }
         self.status = status
+        closeAirDropWindowIfLinked()
         diary.see(status)
         guard isOn else { return }
         let wasLost = tabletWatch.lost

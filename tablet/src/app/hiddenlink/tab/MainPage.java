@@ -28,7 +28,6 @@ final class MainPage {
     private final View join;
     private final View air;
     private final View tips;
-    private final View copyTrialLog;
     private final ImageView qr;
     private final ImageView airQr;
     private final TextView networkName;
@@ -60,7 +59,6 @@ final class MainPage {
         join = root.findViewById(R.id.join);
         air = root.findViewById(R.id.air);
         tips = root.findViewById(R.id.tips);
-        copyTrialLog = root.findViewById(R.id.copy_trial_log);
         qr = root.findViewById(R.id.qr);
         airQr = root.findViewById(R.id.air_qr);
         networkName = root.findViewById(R.id.network_name);
@@ -91,7 +89,6 @@ final class MainPage {
         } else if (card == air) {
             showQr(airQr, pairing.qrText());
         }
-        copyTrialLog.setVisibility(pairing == null ? View.GONE : View.VISIBLE);
     }
 
     private void renderAdvice(Advice advice, boolean running) {

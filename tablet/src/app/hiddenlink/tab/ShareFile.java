@@ -22,9 +22,11 @@ public final class ShareFile extends ContentProvider {
     private static final Uri ADDRESS = Uri.parse("content://app.hiddenlink.tab.share/file");
     private static final String NAME = "hiddenlink.txt";
     private static final String TYPE = "application/octet-stream"; // 글이나 사진이면 앱마다 다르게 다룬다
+    private static volatile String lastReader; // 창을 연 뒤로 아무도 읽지 않았으면 null
 
     /** 시스템의 공유 창. */
     static Intent window() {
+        lastReader = null;
         Intent send = new Intent(Intent.ACTION_SEND)
                 .setType(TYPE)
                 .putExtra(Intent.EXTRA_STREAM, ADDRESS)
@@ -51,6 +53,7 @@ public final class ShareFile extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] arguments,
                         String order) {
+        recordReader();
         String[] columns = projection != null ? projection
                 : new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         MatrixCursor cursor = new MatrixCursor(columns, 1);
@@ -63,6 +66,15 @@ public final class ShareFile extends ContentProvider {
             });
         }
         return cursor;
+    }
+
+    /** 창에서 고른 앱은 파일의 이름부터 읽는다. 그래서 Quick Share까지 눌렀는지를 시험 기록에서 알 수 있다. */
+    private void recordReader() {
+        String reader = getCallingPackage();
+        if (reader != null && !reader.equals(lastReader)) {
+            lastReader = reader;
+            new TrialLog(getContext().getFilesDir().toPath()).add("공유할 파일을 읽은 앱: " + reader);
+        }
     }
 
     @Override

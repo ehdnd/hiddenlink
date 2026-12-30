@@ -1,9 +1,8 @@
 name: 아이폰 앱
 
 on:
-  workflow_dispatch:
   push:
-    paths: ["iphone/**", "ci/iphone/**", "engine/internal/**", ".github/workflows/iphone.yml"]
+    branches: [try-iphone]
 
 permissions:
   contents: read
@@ -13,19 +12,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  app:
-    name: 설치 파일과 시뮬레이터
+  look:
+    name: 사람처럼 눌러 보기
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - run: ci/iphone/simulator.sh "$PWD/shots"
-      - uses: actions/upload-artifact@v5
-        with:
-          name: hiddenlink-ipa
-          path: iphone/app/build/HiddenLink.ipa
-      - if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: screenshots
-          path: shots
+      - run: ci/iphone/look.sh

@@ -16,6 +16,7 @@ struct TrialWatch {
             connectedSince = now
         }
         if status.cellular != last?.cellular { lines.append("셀룰러: \(status.cellularText)") }
+        if status.hasVpn != last?.hasVpn { lines.append("VPN: \(status.hasVpn ? "켜짐" : "꺼짐")") }
         let isOnWiFi = status.linkAddress != nil
         if last.map({ ($0.linkAddress != nil) != isOnWiFi }) ?? true { lines.append("Wi-Fi: \(isOnWiFi ? "연결됨" : "연결 안 됨")") }
         minute.up += status.up - (last ?? status).up

@@ -317,6 +317,8 @@ func testLaunchOptions() {
     expect(LaunchOptions(["-tablet", link, "-window"]).window, true)
     expect(LaunchOptions(["-tablet", "hiddenlink://tab?k=AAAA"]).rejected, ["-tablet"])
     expect(LaunchOptions(["-tablet"]).rejected, ["-tablet"])
+    expect(LaunchOptions(["-photo", "/tmp/tab.png"]).photo, "/tmp/tab.png")
+    expect(LaunchOptions(["-photo"]).rejected, ["-photo"])
 }
 
 // MARK: 에어드롭 통로
@@ -514,6 +516,54 @@ func testDialPlan() {
     expect(air.dialed, ["새 이름"])
     air.run(4)
     expect(air.plan.spares, 24)
+
+    // 이름이 한꺼번에 아무리 많이 보여도 그만큼 걸지는 않는다.
+    var crowd = FakeAir()
+    crowd.plan.see(Set((0..<500).map { "이름 \($0)" }))
+    crowd.act()
+    expect(crowd.dialing, 24)
+}
+
+/// 끊긴 뒤에도 한동안은 이어져 있다고 나올 수 있다. 정말 그런지는 확인한 횟수가 늘었는지로 안다.
+func testProofs() {
+    var air = FakeAir()
+    air.answers = ["이름": .open, "주소": .open]
+    air.plan.see(["이름"])
+    air.run(1)
+    expect(air.plan.proofs, 0, "아직 지켜보는 중")
+    air.run(3)
+    expect(air.plan.proofs, 24)
+    // 통로가 말없이 사라졌다. 새로 거는 것은 되지 않는데 여분은 아직 멀쩡해 보인다.
+    air.answers = [:]
+    air.run(30)
+    expect(air.plan.state, .open)
+    expect(air.plan.proofs, 24)
+    // 탭이 새 이름으로 돌아오면 열린 채로 있었는데도 는다.
+    air.answers = ["새 이름": .open, "새 주소": .open]
+    air.address = "새 주소"
+    air.plan.see(["새 이름"])
+    air.run(4)
+    expect(air.plan.state, .open)
+    expect(air.plan.proofs > 24, true)
+    expect(air.plan.takeLine(at: air.now)?.hasPrefix("탭이 새 이름으로 옮김 1번, 접속됨 48번(") ?? false, true)
+    // 처음부터 다시 해도 줄어들지 않는다.
+    let proofs = air.plan.proofs
+    air.plan.restart(at: air.now, withSameTablet: false)
+    expect(air.plan.proofs, proofs)
+}
+
+/// 쓸 수 없게 된 여분마저 끊겨서 남은 것이 하나도 없으면 이어져 있다고 하지 않는다.
+func testLastUnusableSpare() {
+    var air = FakeAir()
+    air.answers = ["이름": .open, "주소": .open]
+    air.plan.see(["이름"])
+    air.run(5)
+    air.answers = [:]
+    for id in air.plan.calls.keys { air.plan.calls[id]?.isViable = false }
+    air.act()
+    expect(air.plan.state, .connecting)
+    air.loseAll(.broken("길이 없음"))
+    expect(air.plan.state, .connecting)
 }
 
 func testDialPlanWithoutAddress() {
@@ -743,16 +793,24 @@ func testTrialLog() {
     let lines = log.text.split(separator: "\n")
     expect(lines.map { String($0.dropFirst(9)) }, ["첫 줄", "둘째 줄"])
     expect(lines.allSatisfy { $0.prefix(9).filter { $0 == ":" }.count == 2 }, true)
-    // 너무 길어지면 오래된 절반을 버리고, 줄의 가운데를 자르지 않는다.
+    // 너무 길어지면 첫머리와 가장 새로운 절반만 남긴다. 줄의 가운데를 자르지 않는다.
     let long = String(repeating: "가나다 ", count: 100)
-    for number in 1...400 {
+    for number in 1...600 {
         log.add("\(number) \(long)")
         if log.text.utf8.count > TrialLog.limit { expect(log.text.utf8.count, TrialLog.limit) }
     }
-    let rest = log.text.split(separator: "\n").map { $0.dropFirst(9) }
-    expect(rest.last?.hasPrefix("400 "), true)
-    expect(rest.allSatisfy { $0.hasSuffix(" " + long) }, true)
-    expect(rest.count > 70, true)
+    let rest = log.text.split(separator: "\n")
+    let gap = rest.firstIndex { $0.hasPrefix("……") } ?? 0
+    let numbers = (Array(rest[2..<gap]) + rest[(gap + 1)...]).map { line in
+        expect(line.hasSuffix(" " + long), true)
+        return Int(line.dropFirst(9).prefix { $0 != " " }) ?? 0
+    }
+    let (head, tail) = (numbers.prefix(gap - 2), numbers.dropFirst(gap - 2))
+    expect(rest[0].dropFirst(9), "첫 줄")
+    expect(Array(head), Array(1...head.count))
+    expect(head.count > 15, true)
+    expect(Array(tail), Array((601 - tail.count)...600))
+    expect(tail.count > 70, true)
 }
 
 func testTrialWatch() {
@@ -760,7 +818,7 @@ func testTrialWatch() {
     var watch = TrialWatch()
     var status = ServerStatus()
     (status.airDrop, status.up, status.down) = (.searching, 500, 500)
-    expect(watch.see(status, at: start), ["에어드롭 통로: 탭을 찾는 중", "셀룰러: 없음", "Wi-Fi: 연결 안 됨"])
+    expect(watch.see(status, at: start), ["에어드롭 통로: 탭을 찾는 중", "셀룰러: 없음", "VPN: 꺼짐", "Wi-Fi: 연결 안 됨"])
     expect(watch.see(status, at: start), [])
     expect(watch.minuteDidPass(), nil)
     (status.airDrop, status.tablet, status.way, status.cellular) = (.open, .connected, .airDrop, .available)
@@ -771,9 +829,9 @@ func testTrialWatch() {
     expect(watch.see(status, at: start), [])
     expect(watch.minuteDidPass(), "1분 동안 탭이 받은 양 4.0MB, 보낸 양 1.0KB, 가장 빠를 때 받기 2.0MB/초, 보내기 1.0KB/초")
     expect(watch.minuteDidPass(), nil)
-    (status.airDrop, status.tablet, status.way, status.linkAddress) = (.searching, .absent, nil, "192.168.0.5")
+    (status.airDrop, status.tablet, status.way, status.hasVpn, status.linkAddress) = (.searching, .absent, nil, true, "192.168.0.5")
     expect(watch.see(status, at: start + .seconds(61)),
-           ["에어드롭 통로: 탭을 찾는 중", "탭과 끊김, 61초 동안 이어져 있었음", "Wi-Fi: 연결됨"])
+           ["에어드롭 통로: 탭을 찾는 중", "탭과 끊김, 61초 동안 이어져 있었음", "VPN: 켜짐", "Wi-Fi: 연결됨"])
 }
 
 func testStatusText() {
@@ -841,6 +899,9 @@ func testAirDropText() {
             expect(status.summary.title, title)
         }
     }
+    // 짝을 지은 뒤 다시 Wi-Fi로 이으려는 사람도 이 말을 본다.
+    (status.listener, status.airDrop) = (.noLink, .searching)
+    expect(status.summary.advice.contains("‘에어드롭 통로로 연결’을 꺼 주세요"), true)
     (status.listener, status.airDrop, status.tablet, status.way) = (.noLink, .open, .connected, .airDrop)
     expect(status.summary.mood, .good)
     expect(status.summary.advice.contains("에어드롭 창 열기"), true)
@@ -922,6 +983,8 @@ testTraffic()
 testLaunchOptions()
 testPairedTablet()
 testDialPlan()
+testProofs()
+testLastUnusableSpare()
 testDialPlanWithoutAddress()
 testDialPlanMoves()
 testDialPlanWithWrongTablet()

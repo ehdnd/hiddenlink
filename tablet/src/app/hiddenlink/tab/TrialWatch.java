@@ -12,6 +12,7 @@ import android.net.TrafficStats;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 
@@ -30,6 +31,7 @@ final class TrialWatch extends BroadcastReceiver {
     private static final int BATTERY_MINUTES = 10;
     private static final long DAY_MS = 86_400_000;
     private static final long NAP_MS = 5_000; // 이보다 짧게 잠든 것은 적지 않는다
+    private static final int OUTPUT_LINES = 30; // 엔진이 죽으면서 몇천 줄을 쏟을 때가 있다. 까닭은 맨 앞에 있다
 
     private final Context context;
     private final Handler link;
@@ -42,6 +44,7 @@ final class TrialWatch extends BroadcastReceiver {
     private boolean vpnOpen;
     private SpeedMeter speedMeter; // 엔진이 실행될 때마다 처음부터 센다
     private Traffic traffic = new Traffic();
+    private int outputLines; // 엔진이 실행될 때마다 처음부터 센다
     private long asleepBefore = asleep();
     private int minutes;
     private String switches;
@@ -102,6 +105,18 @@ final class TrialWatch extends BroadcastReceiver {
         }
     }
 
+    void recordOutput(String line) {
+        if (++outputLines <= OUTPUT_LINES) {
+            log.add("엔진 출력: " + TrialLog.withoutAddresses(line));
+        }
+    }
+
+    /** @param how 끝날 때 남긴 값이나, 실행하지 못한 까닭. */
+    void recordEngineEnd(String how) {
+        outputLines = 0;
+        log.add("엔진 종료: " + TrialLog.withoutAddresses(how));
+    }
+
     void recordVpn() {
         vpnOpen = true;
         log.add("VPN 열림");
@@ -150,7 +165,8 @@ final class TrialWatch extends BroadcastReceiver {
     private void writeBattery() {
         BatteryManager battery = context.getSystemService(BatteryManager.class);
         log.add("배터리 " + battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
-                + (battery.isCharging() ? ", 충전 중" : ""));
+                + (battery.isCharging() ? ", 충전 중" : "")
+                + (context.getSystemService(PowerManager.class).isPowerSaveMode() ? ", 절전 모드" : ""));
     }
 
     /** 통로로 오간 양이 탭의 Wi-Fi 사용량으로 적히는지 본다. */

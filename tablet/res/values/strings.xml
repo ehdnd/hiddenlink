@@ -48,7 +48,7 @@
     <string name="air_waiting">에어드롭 통로를 기다리는 중입니다</string>
     <string name="air_closed">에어드롭 통로가 닫혔습니다</string>
     <string name="air_guide">아이폰의 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고르세요. 20초가 지나도 그대로면 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고르세요.</string>
-    <string name="air_lost_guide">다시 이으려면 아이폰의 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고르세요. 20초가 지나도 그대로면 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고르세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
+    <string name="air_lost_guide">다시 이으려면 탭의 Quick Share를 또 ‘모든 사람’으로 바꾼 뒤, 아이폰의 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고르세요. 20초가 지나도 그대로면 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고르세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 탭은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
     <string name="air_lost_channel">에어드롭 통로 끊김</string>
     <string name="share_file">히든링크가 에어드롭 통로를 열 때 쓰는 파일입니다. 지워도 됩니다.</string>
 
@@ -78,7 +78,7 @@
     <string name="wifi_stopped">숨김 Wi-Fi가 자꾸 꺼집니다</string>
     <string name="wifi_stopped_guide">탭의 모바일 핫스팟, 비행기 모드, 절전 모드를 끈 뒤 다시 시작하세요.</string>
     <string name="engine_failed">연결 프로그램이 멈췄습니다</string>
-    <string name="engine_failed_guide">다시 시작해 보세요. 계속 멈추면 앱을 지우고 다시 설치하세요.</string>
+    <string name="engine_failed_guide">다시 시작해 보세요. 계속 멈추면 앱을 지우지 말고, 설치 파일을 다시 열어 그대로 덮어 설치하세요.</string>
     <string name="vpn_needs_consent">VPN 연결을 허용해 주세요</string>
     <string name="vpn_needs_consent_guide">탭의 앱들이 아이폰의 인터넷을 쓰려면 VPN 기능이 필요합니다. 다시 시작하고, 나오는 창에서 ‘확인’을 누르세요. 창이 나오지 않으면 VPN 설정에서 다른 VPN 앱의 ‘연결 유지’(항상 켜기)를 끄세요.</string>
     <string name="vpn_failed">VPN을 열지 못했습니다</string>
@@ -148,7 +148,7 @@
     <string name="air">아이폰을 에어드롭 통로로 잇기</string>
     <string name="air_1">1. 처음 한 번만: 아이폰 카메라로 이 QR 코드를 비춰 히든링크를 열고, 이 탭과 짝을 지을지 물으면 허락하세요. 열리지 않으면 히든링크에서 ‘QR 코드 찍기’를 눌러 찍으세요.</string>
     <string name="air_2">2. 탭: 화면 맨 위에서 아래로 쓸어내려 Quick Share를 길게 누릅니다. 나와 공유할 수 있는 사람을 ‘모든 사람’으로 바꾸고 ‘Apple 기기와 공유’를 켭니다. ‘모든 사람’은 10분이 지나면 저절로 되돌아갑니다.</string>
-    <string name="air_3">3. 아이폰: 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고른 뒤 기다립니다. 이어지면 창이 저절로 닫힙니다.</string>
+    <string name="air_3">3. 이 화면에 ‘연결 시작’이 보이면 먼저 누릅니다. 아이폰: 히든링크에서 ‘에어드롭 창 열기’를 누르고 AirDrop을 고른 뒤 기다립니다. 이어지면 창이 저절로 닫힙니다.</string>
     <string name="air_4">4. 20초가 지나도 그대로면 이 화면의 ‘탭의 공유 창 열기’를 누르고 Quick Share를 고릅니다. 그 창도 이어지면 저절로 닫힙니다. 그래도 안 되면 아이폰의 설정 &gt; 일반 &gt; AirDrop에서 ‘모든 사람에 대해 10분 동안’을 고르세요.</string>
     <string name="air_qr_description">아이폰과 짝을 짓는 QR 코드</string>
 

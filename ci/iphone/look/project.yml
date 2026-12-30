@@ -1,0 +1,18 @@
+name: Look
+options: { bundleIdPrefix: app.hiddenlink }
+targets:
+  Look:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Look.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.hiddenlink.look
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "5.0"
+schemes:
+  Look:
+    build: { targets: { Look: [test] } }
+    test: { targets: [Look] }
