@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 켜져 있는 에뮬레이터에서 탭 앱을 화면대로 눌러 가며 시험한다. 아이폰 자리는 이 컴퓨터에서 도는 hiddenlink.py가 맡는다.
-# 사용법: run.sh <apk> <화면 저장 폴더>
+# 사용법: run.sh <apk> <화면 저장 폴더> <시험에만 쓰는 다른 VPN 앱의 apk>
 set -uo pipefail
-APK=$1 SHOTS=$2; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
-PKG=app.hiddenlink.tab; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"
+APK=$1 SHOTS=$2 OTHER_VPN_APK=$3; mkdir -p "$SHOTS"; cd "$(dirname "$0")" || exit 1
+PKG=app.hiddenlink.tab; OTHER_VPN=app.hiddenlink.othervpn; UI="python3 ../ui.py"; PHONE_LOG="$SHOTS/phone.log"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 # 정식 빌드의 에뮬레이터는 언어를 바꿀 수 없어 시스템 화면이 영어로 나온다.
 ALLOW='^(허용|Allow)$' OK='^(확인|OK)$'
@@ -40,9 +40,28 @@ hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 
 hotspot() { hotspots | grep 'Dump of SoftApManager' >/dev/null; }
 hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid[ =:]+(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
 vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
-take_vpn_slot() { # 다른 VPN 앱을 켰을 때처럼 VPN 자리를 넘긴다. 1은 IVpnManager.prepareVpn이다
-  adb shell su 0 service call vpn_management 1 s16 $PKG s16 com.android.shell i32 0 | grep '00000000 00000001' >/dev/null
+other_vpn() { adb shell ip -4 -o addr show up | grep ' 10\.99\.0\.1' >/dev/null; } # 빼앗긴 VPN의 인터페이스는 꺼진 채로 남는다
+turn_on_other_vpn() { # [값…]
+  adb shell am start -n $OTHER_VPN/.Screen --ez on true "$@" | grep Error; wait_for 10 other_vpn
 }
+slots_taken() { adb logcat -d -s OtherVpn | grep -c '자리를 가져옴'; }
+take_vpn_slot() { # 다른 VPN 앱이 자리만 가져가고 VPN은 켜지 않는다. 켰다가 끈 것과 같다
+  local before; before=$(slots_taken); adb shell am start -n $OTHER_VPN/.Screen | grep Error
+  wait_for 10 eval '[ "$(slots_taken)" -gt "$before" ]'
+}
+take_empty_vpn() { # 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN을 빼앗는다. 빼앗았으면 그 인터페이스가 앱이 닫을 때까지 꺼진 채로 남는다
+  adb shell "up() { ip -4 -o addr show up | grep ' 192\.0\.2\.1' >/dev/null; }
+    for _ in \$(seq 1000); do up && break; sleep 0.01; done; am start -n $OTHER_VPN/.Screen >/dev/null
+    for _ in \$(seq 1000); do up || break; sleep 0.01; done; ip -4 -o addr | grep ' 192\.0\.2\.1' >/dev/null"
+}
+start_and_lose_empty_vpn() { # 빼앗기 전에 숨김 Wi-Fi가 켜져 앱이 스스로 닫았으면 끊고 다시 한다
+  for _ in 1 2 3 4 5; do
+    take_empty_vpn & start_without_phone; wait $! && return
+    echo '빈 VPN이 먼저 닫혀 다시 시작'; tap '^연결 끊기$' 10; see '^꺼져 있습니다$' 15
+  done; return 1
+}
+start_without_phone() { adb reverse --remove tcp:7890; tap '^연결 시작$' 10; } # 아이폰이 아직 오지 않은 것
+waiting() { see '^아이폰을 기다리는 중입니다$' "$1"; }
 save_wifi_mode() { # 저장된 연결 방식을 바꿔 적는다. 파일을 새로 만들면 앱이 읽을 수 없으므로 내용만 바꾼다
   local file=/data/data/$PKG/shared_prefs/settings.xml
   adb shell "su 0 sh -c 'x=\$(sed \"s/BUILT_IN/$1/\" $file); echo \"\$x\" >$file; grep $1 $file'"
@@ -164,7 +183,6 @@ check '숨김 Wi-Fi가 켜짐' wait_for 20 hotspot
 check '시스템이 이름을 숨긴 것으로 기록함' hidden
 
 step '연결 코드'
-[ -z "$ROOT" ] || check '기다리는 동안 다른 앱이 VPN 자리를 가져감' take_vpn_slot
 check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456; shot link-code
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
@@ -237,6 +255,27 @@ open_app; check '앱을 열면 화면에 나옴' see "$LEFT_ON" 5; check '알림
 adb shell input keyevent HOME; wait_for 20 not in_front; adb shell svc wifi disable; sleep 1; open_app
 check 'Wi-Fi를 끄고 다시 열면 안내가 없음' eval 'see "^꺼져 있습니다$" 5 && not see "$LEFT_ON" 0'
 adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
+
+step '다른 VPN 앱과 번갈아 쓰기'
+adb install "$OTHER_VPN_APK" >/dev/null; adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell svc wifi disable
+GAVE_WAY='^다른 VPN이 켜져 연결을 멈췄습니다$'
+take_vpn_slot # 미리 한 번 열어 두면 다음부터 빨리 뜬다
+check '숨김 Wi-Fi를 켜는 동안 다른 앱이 VPN 자리를 가져감' start_and_lose_empty_vpn; check '아이폰을 기다림' waiting 40
+link_phone; check '자리를 되찾아 연결됨' see '^연결되었습니다$' 40
+check '연결된 동안 다른 VPN이 켜짐' turn_on_other_vpn
+check '까닭을 알리며 끝남' see '^VPN이 꺼져 연결을 끊었습니다$' 10; check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
+start_without_phone; check '다시 시작하면 아이폰을 기다림' waiting 40; check '다른 VPN은 꺼짐' not other_vpn
+check '기다리는 동안 다른 앱이 VPN 자리를 가져감' take_vpn_slot; sleep 8; check '계속 기다림' waiting 0
+check '기다리는 동안 다른 VPN이 켜짐' turn_on_other_vpn
+check '빼앗지 않고 물러남' see "$GAVE_WAY" 20; check '다른 VPN은 켜져 있음' other_vpn; shot gave-way
+check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
+start_without_phone; check '다시 시작하면 아이폰을 기다림' waiting 40; check '다른 VPN은 꺼짐' not other_vpn
+check '이 앱의 통신은 가져가지 않는 다른 VPN이 켜짐' turn_on_other_vpn --es except $PKG
+sleep 8; check '계속 기다림' waiting 0
+link_phone; check '아이폰을 찾아도 빼앗지 않고 물러남' see "$GAVE_WAY" 20; check '다른 VPN은 켜져 있음' other_vpn
+tap '^연결 시작$' 10; check '다시 시작하면 연결됨' see '^연결되었습니다$' 40; check '다른 VPN은 꺼짐' not other_vpn
+tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+adb uninstall $OTHER_VPN >/dev/null; adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 
 if [ "$ROOT" ]; then
   step '다른 핫스팟을 쓰고, 탭이 일반 Wi-Fi에도 붙어 있을 때'
