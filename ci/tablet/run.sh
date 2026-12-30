@@ -158,7 +158,8 @@ wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저
 check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
 python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
-link_phone() { adb reverse tcp:7890 tcp:7890 >/dev/null; } # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있다
+# 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있지만, 무선 디버깅을 켜고 끈 뒤에는 사라진 때가 있어 다시 잇는다
+link_phone() { adb reverse tcp:7890 tcp:7890 >/dev/null; }
 link_phone
 
 step '아이폰 주소를 이 컴퓨터로 정하기'
@@ -178,7 +179,7 @@ tap '^연결 시작$' 10; sleep 2; shot runtime-permission
 tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2
 step 'VPN 허락'
 shot vpn; check '시스템이 VPN을 허락받음' tap "$OK" 8; sleep 2
-[ "$SDK" -lt 36 ] || get_permission
+[ "$SDK" -lt 36 ] || get_permission; link_phone
 check '숨김 Wi-Fi가 켜짐' wait_for 20 hotspot
 check '시스템이 이름을 숨긴 것으로 기록함' hidden
 
@@ -348,7 +349,7 @@ if [ "$SDK" -ge 36 ]; then
   adb shell am force-stop $PKG; adb shell settings put global adb_wifi_enabled 1; sleep 3 # 사용자가 켠 것
   open_app; check '권한을 혼자 다시 빌림' wait_for 60 borrowed; sleep 3
   check '사용자가 켠 무선 디버깅은 그대로 둠' not debugging_off; adb shell settings put global adb_wifi_enabled 0
-  tap '^연결 시작$' 10; check '다시 연결됨' see '^연결되었습니다$' 40
+  link_phone; tap '^연결 시작$' 10; check '다시 연결됨' see '^연결되었습니다$' 40
 
   if [ "$ROOT" ]; then
     step '아이폰 핫스팟에 붙어서 권한 받기'
@@ -360,7 +361,7 @@ if [ "$SDK" -ge 36 ]; then
     check '바로 그 Wi-Fi에서 끊김' wait_for 3 not on_wifi; shot left-iphone
     check '저장된 네트워크에서도 지워짐' not saved_wifi
     sleep 20; check '다시 붙지 않음' not on_wifi
-    tap '^연결 시작$' 10; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+    link_phone; tap '^연결 시작$' 10; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
     adb shell cmd wifi list-networks
   fi
 
@@ -369,7 +370,7 @@ if [ "$SDK" -ge 36 ]; then
   adb shell am instrument -w $PKG/.SystemPermission >/dev/null 2>&1 &
   check '권한을 빌림' wait_for 25 borrowed; check '앱이 다시 열림' see '^연결 시작$' 15
   sleep 3; check '권한이 필요하다는 알림이 남지 않음' eval '! adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep "id=[23] "'
-  tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+  link_phone; tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 
   step 'Wi-Fi 없이 PC로 권한 받기: 새로 설치하고 처음부터'
   adb uninstall $PKG >/dev/null; adb shell svc wifi disable; adb install "$APK" >/dev/null
