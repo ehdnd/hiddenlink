@@ -12,7 +12,7 @@ build/hiddenlink-cli --port 7893 --code 123456 --egress cellular --cellular lo0 
 # USB나 블루투스로도 받는 iPhone. 개인용 핫스팟을 나눠 주는 bridge100은 아직 없다.
 build/hiddenlink-cli --port 7894 --code 123456 --egress any --tethering --link bridge100 >"$LOGS/tethering.log" 2>&1 &
 # 앱의 기본값. 케이블은 받고, 개인용 핫스팟을 나눠 쓰는 기기는 받지 않는다.
-build/hiddenlink-cli --port 7896 --code 123456 --egress any --wifi --link bridge100 >"$LOGS/closed.log" 2>&1 &
+build/hiddenlink-cli --port 7896 --code 123456 --egress any --wifi --link bridge100 >"$LOGS/closed.log" 2>&1 & SWITCHED=$!
 sleep 4
 python3 Tests/test-server.py --server 127.0.0.1:7891 --code 123456 --no-cellular; CELLULAR=$?
 python3 Tests/test-server.py --server 127.0.0.1:7891 --code 123456 --guessing; GUESSING=$?
@@ -20,11 +20,19 @@ python3 Tests/test-server.py --server 127.0.0.1:7890 --code 123456 --slow; ANY=$
 grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|available\)' "$LOGS/cellular.log" "$LOGS/dead.log" &&
   curl -sS -m 20 -o /dev/null -w '직접 찾은 길로 인터넷에: %{http_code}\n' --socks5-hostname tab:123456@127.0.0.1:7892 \
     https://www.apple.com/library/test/success.html; DETOUR=$?
-# 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다.
-python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable &&
-  grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log"; TETHERING=$?
+# 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다. 코드를 묻고 간 것도 잊지 않는다.
+# 핫스팟의 주소가 없는 동안에는 핫스팟으로 온 탭이 있거나 다녀갔다고 하지 않는다. 주소가 돌아오면 바로 있다고 하고,
+# 20초 동안 아무것도 오가지 않으면 없다고 한다.
+python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 &&
+  grep -q 'address=172.20.10.1 .*tablet=withoutCode cable=true' "$LOGS/tethering.log" &&
+  grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log" &&
+  ! grep 'address=none .*tablet=\(connected\|withoutCode\) cable=false' "$LOGS/tethering.log" &&
+  sed -n 's/.*address=\([^ ]*\) .*tablet=\([^ ]*\) .*connections=\([0-9]*\).*/\1:\2:\3/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
+    grep -E '172.20.10.1:withoutCode:0 none:withoutCode:0 .*none:absent:0 172.20.10.1:connected:1 172.20.10.1:connected:0 (172.20.10.1:absent:0 )?172.20.10.1:connected:1 none:absent:0'; TETHERING=$?
+((TETHERING)) && cat "$LOGS/tethering.log"
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
-  grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log"; CLOSED=$?
+  grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log" &&
+  python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --switch $SWITCHED; CLOSED=$?
 # 다른 프로그램이 쓰고 있으면 못 연다고 알리고, 비면 저절로 연다.
 python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); print("ready", flush=True); time.sleep(60)' >"$LOGS/port.log" & HOLDER=$!
 for _ in {1..100}; do [ -s "$LOGS/port.log" ] && break; sleep 0.1; done
