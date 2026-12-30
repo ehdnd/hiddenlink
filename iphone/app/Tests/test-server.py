@@ -39,7 +39,7 @@ class TcpTarget:
     def accept(self):
         while True:
             connection, _ = self.listener.accept()
-            connection.settimeout(60)
+            connection.settimeout(120)  # Some connections are left alone for more than a minute.
             threading.Thread(target=self.serve, args=(connection,), daemon=True).start()
 
     def serve(self, connection):
@@ -782,6 +782,7 @@ def entering_by_cable():
         entering.start()
         try:
             yield connection
+            assert is_alive(connection), "the connection that stayed was dropped"
         finally:
             finished.set()
             entering.join()
@@ -794,6 +795,13 @@ def is_alive(connection):
         return receive(connection, 4) == b"ping"
     except (EOFError, OSError):
         return False
+
+
+def ask_for_the_code(server=None):
+    """Like a tablet that does not know the code yet. It asks and leaves."""
+    with connect(server) as visitor:
+        visitor.sendall(b"\5\1\2")
+        assert receive(visitor, 2) == b"\5\2"
 
 
 def is_turned_away(server):
@@ -816,13 +824,12 @@ def enter(server, port):
 
 
 def test_connections_and_changing_addresses():
-    """The tablet on the cable does not care about addresses. A connection from the hotspot lives as long as
-    the address of the hotspot, and that may be gone for a moment."""
+    """The tablet on the cable does not care about addresses. A connection from the hotspot belongs to the address
+    that it came to. This may be gone for up to 60 s, and the other addresses do not matter."""
     endings = queue.Queue()
 
     def echo_until_dropped(connection):
         """This device cannot see that a connection was dropped after its address is gone, but the target can."""
-        connection.settimeout(120)  # The server waits 60 seconds for the address.
         try:
             echo(connection)
         except ConnectionResetError:
@@ -843,6 +850,7 @@ def test_connections_and_changing_addresses():
     # Without anybody on the cable there is nobody left as soon as the address is gone. When it is back, so is the
     # tablet, unless nothing comes through for 20 s. All of that is in the log of the server.
     with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(echo).port) as quiet:
+        ask_for_the_code("172.20.10.1")
         time.sleep(1.5)  # The server looks at its addresses and tells its state once a second.
         bridge("inet", "172.20.10.1", "delete")
         time.sleep(2.5)
@@ -871,29 +879,29 @@ def test_connections_and_changing_addresses():
             assert digests.get(timeout=TIMEOUT) == hashlib.sha256(block * size).hexdigest(), "the download was cut"
             assert endings.empty(), "dropped without a reason"
 
+            # This device is somewhere else for a while. Then it has both addresses, and in the end the first one again.
             bridge("inet", "172.20.10.1", "delete")
-            bridge("inet", "172.20.10.3", "netmask", NETMASK)
-            assert endings.get(timeout=TIMEOUT) == "reset"
-            assert is_alive(cable), "dropped with the address of the hotspot"
-            another_hotspot = enter("172.20.10.3", port)
-            assert is_alive(cable) and is_alive(another_hotspot)
-            visitor = connect("172.20.10.3")  # It has not said its code yet when the hotspot goes away.
-            visitor.sendall(b"\5\1\2")
-            assert receive(visitor, 2) == b"\5\2"
+            bridge("inet", "172.20.10.17", "netmask", NETMASK)
+            elsewhere = enter("172.20.10.17", port)
+            assert is_alive(cable) and is_alive(elsewhere)
+            bridge("inet", "172.20.10.1", "netmask", NETMASK, "alias")
+            assert is_alive(hotspot), "dropped because of another address"
+            bridge("inet", "172.20.10.17", "delete")
+            assert endings.get(timeout=75) == "reset", "kept although its address is gone for good"
+            assert is_alive(cable) and is_alive(hotspot), "dropped with another address"
         time.sleep(1.5)
         assert is_alive(cable), "dropped with the hotspot"
-    assert endings.get(timeout=75) == "reset", "kept although the hotspot is gone for good"
-    for connection in (hotspot, download, another_hotspot, visitor):
+    for connection in (hotspot, download, elsewhere):
         connection.close()
 
 
 def test_a_visitor_on_the_cable_is_not_forgotten():
-    """It asks for the code and leaves. Nobody else was here yet. What the server says about it is in its log."""
-    with connect() as visitor:
-        visitor.sendall(b"\5\1\2")
-        assert receive(visitor, 2) == b"\5\2"
+    """Nobody else was here yet. What the server says about it is in its log."""
+    ask_for_the_code()
     with hotspot_at("172.20.10.1"):
         time.sleep(2.5)
+        ask_for_the_code()
+    time.sleep(2.5)
 
 
 def test_the_hotspot_is_closed_unless_asked():

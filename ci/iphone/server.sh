@@ -27,8 +27,8 @@ python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && py
   grep -q 'address=172.20.10.1 .*tablet=withoutCode cable=true' "$LOGS/tethering.log" &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log" &&
   ! grep 'address=none .*tablet=\(connected\|withoutCode\) cable=false' "$LOGS/tethering.log" &&
-  sed -n 's/.*address=\([^ ]*\) .*connections=\([0-9]*\).*/\1:\2/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
-    grep 'none:0 172.20.10.1:1 172.20.10.1:0 172.20.10.1:1 none:0'; TETHERING=$?
+  sed -n 's/.*address=\([^ ]*\) .*tablet=\([^ ]*\) .*connections=\([0-9]*\).*/\1:\2:\3/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
+    grep -E '172.20.10.1:withoutCode:0 none:withoutCode:0 .*none:absent:0 172.20.10.1:connected:1 172.20.10.1:connected:0 (172.20.10.1:absent:0 )?172.20.10.1:connected:1 none:absent:0'; TETHERING=$?
 ((TETHERING)) && cat "$LOGS/tethering.log"
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log" &&
