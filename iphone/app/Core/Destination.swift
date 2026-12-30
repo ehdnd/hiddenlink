@@ -24,6 +24,13 @@ struct Subnet: Hashable {
     }
 }
 
+extension [Subnet] {
+    /// 이 iPhone의 주소와 대역 가운데 peer가 있는 대역에서 쓰는 이 iPhone의 주소.
+    func ownAddress(facing peer: [UInt8]) -> [UInt8]? {
+        first { $0.contains(peer) }?.address
+    }
+}
+
 extension Destination.Host {
     /// 도메인 자리에 적힌 IP 주소와 IPv4 매핑 IPv6 주소(::ffff:1.2.3.4)를 실제 주소로 바꾼 값.
     var normalized: Destination.Host {
