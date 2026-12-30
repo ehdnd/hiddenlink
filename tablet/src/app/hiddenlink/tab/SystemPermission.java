@@ -25,6 +25,7 @@ public final class SystemPermission extends Instrumentation {
     private static final String TAG = "HiddenLink";
     private static final String NAME = "android.permission.NETWORK_SETTINGS";
     private static final String BY_APP = "by_app";
+    private static boolean startedByPc;
     private boolean byApp;
 
     static boolean isMissing(Context context) {
@@ -42,21 +43,30 @@ public final class SystemPermission extends Instrumentation {
                 + new ComponentName(context, SystemPermission.class).flattenToShortString();
     }
 
+    /** PC에서 실행한 명령이 이 앱을 띄웠는가. 권한은 그 명령이 받아 온다. */
+    static boolean startedByPc() {
+        return startedByPc;
+    }
+
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         byApp = arguments != null && arguments.containsKey(BY_APP);
+        startedByPc |= !byApp;
         start();
     }
 
     @Override
     public void onStart() {
         super.onStart();
-        UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY);
-        allowVpnFor(shell);
         try {
+            // 둘째 플래그가 없으면 시스템이 TalkBack 같은 접근성 서비스를 모두 끈다.
+            UiAutomation shell = getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY
+                    | UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            allowVpnFor(shell);
             shell.adoptShellPermissionIdentity(NAME);
-        } catch (SecurityException e) { // 셸은 권한을 한 번에 한 앱에만 빌려준다.
+        } catch (SecurityException | IllegalStateException e) {
+            // 셸은 권한을 한 번에 한 앱에만 빌려준다. 화면을 대신 조작하는 도구가 셸에 붙어 있어도 빌릴 수 없다.
             Log.w(TAG, "셸의 권한을 다른 앱이 빌리고 있음", e);
             PermissionService.onTaken(getTargetContext(), byApp);
             return;
