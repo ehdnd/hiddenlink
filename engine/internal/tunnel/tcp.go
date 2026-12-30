@@ -33,9 +33,11 @@ const (
 // come.
 var ProxyKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4}
 
-// probing makes the system send a probe at once on a connection that has been
-// idle for a second.
-var probing = net.KeepAliveConfig{Enable: true, Idle: time.Second, Interval: 15 * time.Second, Count: 4}
+// probing makes the system ask at once on an idle connection, and every second
+// until there is an answer: the link may still be poor, and the phone limits how
+// many resets it sends. The count leaves room for what ProxyKeepAlive has asked
+// in vain while the phone was away.
+var probing = net.KeepAliveConfig{Enable: true, Idle: probeTime, Interval: time.Second, Count: 10}
 
 // halfClosedAlive is how often we check whether an app that has ended its side
 // still wants the rest. The system drops such connections of apps that are gone
@@ -97,14 +99,15 @@ func (t *Tunnel) forwardTCP(r *tcp.ForwarderRequest, target netip.AddrPort) {
 
 	t.Stats.TCP.Add(1)
 	defer t.Stats.TCP.Add(-1)
-	stopReset := context.AfterFunc(ctx, func() {
+	reset := func() {
 		app.endpoint.Abort()
 		proxy.SetLinger(0)
 		proxy.Close()
-	})
+	}
+	stopReset := context.AfterFunc(ctx, reset)
 	defer stopReset()
 	defer t.probeLater(proxy)()
-	t.relay(app, proxy, cancel)
+	t.relay(app, proxy, reset)
 }
 
 // probeLater includes a connection in what Probe checks, until the returned
@@ -209,7 +212,8 @@ func (c *appConn) lostBefore(done <-chan struct{}) bool {
 }
 
 // relay copies in both directions until both have ended. The end of one is
-// passed on and leaves the other open; an error resets both connections.
+// passed on and leaves the other open; an error resets both connections before
+// relay returns, because the app would take an orderly close for the end.
 func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 	upDone, downDone := make(chan struct{}), make(chan struct{})
 	go func() {
