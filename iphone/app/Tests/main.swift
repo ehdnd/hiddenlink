@@ -264,6 +264,15 @@ func testWelcome() {
         expect(welcomed(entrance, in: []), [false, false, true, true, false, false])
     }
     expect(welcomed(.anywhere, in: []), [true, true, true, true, true, true])
+
+    // 탭의 주소가 아니라, 탭이 들어온 이 iPhone의 주소를 기억해야 한다.
+    let wifi = Subnet(address: [192, 168, 49, 50], mask: [255, 255, 255, 0])
+    expect([tablet, stranger, cable, [192, 168, 49, 1]].map((link + [wifi]).ownAddress), [[172, 20, 10, 1], nil, nil, [192, 168, 49, 50]])
+    // 공유기의 넓은 대역이 핫스팟의 좁은 대역을 품을 수 있다.
+    let router = Subnet(address: [172, 20, 5, 5], mask: [255, 255, 0, 0])
+    for both in [[router] + link, link + [router]] {
+        expect([tablet, stranger].map(both.ownAddress), [[172, 20, 10, 1], [172, 20, 5, 5]])
+    }
 }
 
 // MARK: 나머지
@@ -468,6 +477,70 @@ func testTabletWatch() {
            [false, false, false, true])
 }
 
+func testLinkWatch() {
+    let tab: [UInt8] = [192, 168, 49, 50], home: [UInt8] = [192, 168, 0, 5], own: [UInt8] = [169, 254, 7, 7]
+    let start = ContinuousClock.now
+    /// 이렇게 주소를 보았을 때 address로 온 연결의 처지.
+    func fates(at address: [UInt8]?, _ seen: [(second: Int, addresses: [[UInt8]])]) -> [String] {
+        var watch = LinkWatch()
+        return seen.map { second, addresses in
+            watch.see(addresses, at: start + .seconds(second))
+            return watch.isHere(address) ? "있음" : watch.keeps(address) ? "지킴" : "끊음"
+        }
+    }
+    // 60초 안에 같은 주소로 돌아오면 끊지 않는다. 그사이 다른 Wi-Fi에 다녀왔어도 같다.
+    expect(fates(at: tab, [(0, [tab]), (9, [tab]), (10, []), (40, []), (41, [tab]), (42, []), (101, []), (102, [tab])]),
+           ["있음", "있음", "지킴", "지킴", "있음", "지킴", "지킴", "있음"])
+    expect(fates(at: tab, [(0, [tab]), (1, [own]), (3, [home]), (30, [tab])]), ["있음", "지킴", "지킴", "있음"])
+    // 마지막으로 본 지 60초가 지나면 그만 기다린다. 앱이 멈춰 있어서 오래 보지 못했을 때도 같다.
+    expect(fates(at: tab, [(0, [tab]), (60, [home]), (61, [home]), (62, [home])]), ["있음", "지킴", "끊음", "끊음"])
+    expect(fates(at: tab, [(0, [tab]), (500, [])]), ["있음", "끊음"])
+    expect(fates(at: tab, [(0, [tab]), (500, [tab])]), ["있음", "있음"])
+    // 다른 주소가 생기거나 사라지는 것은 상관이 없고, 다른 주소가 남아 있어도 제 주소가 없으면 끝난다.
+    expect(fates(at: tab, [(0, [home, tab]), (1, [tab]), (90, [tab]), (91, [home, tab])]), ["있음", "있음", "있음", "있음"])
+    expect(fates(at: tab, [(0, [home, tab]), (1, [home]), (61, [home])]), ["있음", "지킴", "끊음"])
+    // 케이블에는 주소가 없다.
+    expect(fates(at: nil, [(0, []), (1, [tab]), (500, [])]), ["있음", "있음", "있음"])
+    expect(LinkWatch().keeps(nil), true)
+
+    /// 10초부터 14초까지 tab만 없다가 돌아왔고, 탭이 lastHeard에, 어느 쪽으로든 무엇이 lastActivity에 마지막으로 지나갔을 때.
+    func shows(at address: [UInt8]?, _ seconds: [Int], lastHeard: Int = 0, lastActivity: Int) -> [Bool] {
+        var watch = LinkWatch()
+        for (second, addresses) in [(0, [tab, home]), (9, [tab, home]), (10, [home]), (13, [home]), (14, [tab, home]), (15, [tab, home])] {
+            watch.see(addresses, at: start + .seconds(second))
+        }
+        return seconds.map {
+            watch.hasTablet(at: address, lastHeard: start + .seconds(lastHeard), lastActivity: start + .seconds(lastActivity),
+                            now: start + .seconds($0))
+        }
+    }
+    // 돌아오면 바로 있다고 하고, 그 뒤로 20초 동안 조용하면 없다고 한다. 연결이 오래 남아 있다고 다시 믿지는 않는다.
+    for lastActivity in [0, 13] {
+        expect(shows(at: tab, [15, 33, 34, 500], lastActivity: lastActivity), [true, true, false, false])
+    }
+    // 인터넷이 보낸 것이 지나가면 다시 20초 동안 있다고 한다.
+    expect(shows(at: tab, [50, 69, 70, 500], lastActivity: 50), [true, true, false, false])
+    // 돌아온 뒤에 탭이 보냈거나 새로 들어왔으면 그 뒤로 조용해도 있는 것이다. 사라진 적이 없는 주소와 케이블도 같다.
+    expect(shows(at: tab, [15, 500], lastHeard: 14, lastActivity: 14), [true, true])
+    for address in [home, nil] { expect(shows(at: address, [15, 500], lastActivity: 0), [true, true]) }
+    // 없는 동안에는 방금 지나간 것이 있고 다른 주소가 있어도 없다고 하고, 또 사라졌다가 돌아오면 다시 확인한다.
+    var watch = LinkWatch()
+    for (second, addresses) in [(0, [tab]), (10, []), (14, [tab]), (30, [home])] { watch.see(addresses, at: start + .seconds(second)) }
+    let heard = start + .seconds(29)
+    expect(watch.hasTablet(at: tab, lastHeard: heard, lastActivity: heard, now: start + .seconds(30)), false)
+    watch.see([tab], at: start + .seconds(31))
+    expect(watch.hasTablet(at: tab, lastHeard: heard, lastActivity: heard, now: start + .seconds(50)), true)
+    expect(watch.hasTablet(at: tab, lastHeard: heard, lastActivity: heard, now: start + .seconds(51)), false)
+}
+
+#if canImport(Darwin)
+/// 여기서 빠진 종류로 들어온 접속은 모두 거절된다.
+func testEntranceKinds() {
+    expect(Entrance.wifiAndCable.kinds, [.wifi])
+    expect(Entrance.tethering.kinds, [.wifi, .wired, .other])
+}
+#endif
+
 func testSilence() {
     let wav = Silence.wav
     let header = join(text("RIFF"), bytes(0xa4, 0x3e, 0, 0), text("WAVE"),
@@ -490,6 +563,10 @@ testLaunchOptions()
 testGlance()
 testCord()
 testTabletWatch()
+testLinkWatch()
+#if canImport(Darwin)
+testEntranceKinds()
+#endif
 testSilence()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

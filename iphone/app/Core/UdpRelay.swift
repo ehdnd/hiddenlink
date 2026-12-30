@@ -24,7 +24,7 @@ final class UdpRelay: @unchecked Sendable {
 
     private let client: NWConnection
     private let egress: Egress
-    private let traffic: Traffic
+    private let count: (Int, Traffic.Direction) -> Void
     private let queue: DispatchQueue
     private let onEnd: () -> Void
 
@@ -35,11 +35,12 @@ final class UdpRelay: @unchecked Sendable {
     private var unsentToClient = 0
     private var isStopped = false
 
-    init(client: NWConnection, egress: Egress, traffic: Traffic, queue: DispatchQueue, onEnd: @escaping () -> Void) {
+    init(client: NWConnection, egress: Egress, queue: DispatchQueue,
+         count: @escaping (Int, Traffic.Direction) -> Void, onEnd: @escaping () -> Void) {
         self.client = client
         self.egress = egress
-        self.traffic = traffic
         self.queue = queue
+        self.count = count
         self.onEnd = onEnd
     }
 
@@ -90,12 +91,12 @@ final class UdpRelay: @unchecked Sendable {
         if flows[datagram.remote] == nil && sendFromSocket(datagram) { return }
         guard let flow = flows[datagram.remote] ?? openFlow(to: datagram.remote),
               flow.unsentBytes < Self.bufferLimit else { return }
-        let count = datagram.payload.count
+        let size = datagram.payload.count
         flow.lastUsed = lastDatagram
-        flow.unsentBytes += count
+        flow.unsentBytes += size
         flow.connection.send(content: datagram.payload, completion: .contentProcessed { [weak self, weak flow] error in
-            flow?.unsentBytes -= count
-            if error == nil { self?.traffic.count(count, .up) }
+            flow?.unsentBytes -= size
+            if error == nil { self?.count(size, .up) }
         })
     }
 
@@ -105,7 +106,7 @@ final class UdpRelay: @unchecked Sendable {
               let socket = socket ?? openSocket()
         else { return false }
         switch socket.send(datagram.payload, to: address, port: datagram.remote.port) {
-        case .sent: traffic.count(datagram.payload.count, .up)
+        case .sent: count(datagram.payload.count, .up)
         case .lost: break
         case .unreachable: return false
         }
@@ -181,7 +182,7 @@ final class UdpRelay: @unchecked Sendable {
             guard let self, !self.isStopped else { return }
             guard error == nil else { return self.onEnd() }
             self.unsentToClient -= frame.count
-            self.traffic.count(datagram.payload.count, .down)
+            self.count(datagram.payload.count, .down)
             guard self.unsentToClient < Self.bufferLimit else { return }
             self.socket?.resume()
             for (remote, flow) in self.flows where flow.isPaused {
