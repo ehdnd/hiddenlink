@@ -824,10 +824,29 @@ def test_cable_connections_do_not_depend_on_the_address():
         connection.close()
 
 
+def test_the_hotspot_is_closed_unless_asked():
+    """The cable needs no switch, but whoever shares the hotspot, which is bridge100 here, gets no answer."""
+    port = TcpTarget(echo).port
+    subprocess.run(["sudo", "ifconfig", "bridge100", "create"], check=True)
+    try:
+        subprocess.run(["sudo", "ifconfig", "bridge100", "inet", "172.20.10.1", "netmask", "255.255.255.240", "up"], check=True)
+        for _ in range(8):  # The server looks at its addresses once a second.
+            time.sleep(0.5)
+            with connect("172.20.10.1") as stranger:
+                try:
+                    expect_closed(stranger)
+                except ConnectionResetError:
+                    pass
+            open_tunnel(options.target_ip, port).close()
+    finally:
+        subprocess.run(["sudo", "ifconfig", "bridge100", "destroy"], check=True)
+
+
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 CABLE = [test_cable_connections_do_not_depend_on_the_address]
+CLOSED = [test_the_hotspot_is_closed_unless_asked]
 
 
 def own_address():
@@ -852,6 +871,8 @@ def main():
                         help="the server runs with --egress cellular on a machine without cellular")
     parser.add_argument("--cable", action="store_true",
                         help="only change the address: the server runs with --tethering --link bridge100. Uses sudo ifconfig")
+    parser.add_argument("--closed-hotspot", action="store_true",
+                        help="only enter from the hotspot: the server runs with --wifi --link bridge100. Uses sudo ifconfig")
     parser.add_argument("--guessing", action="store_true",
                         help="only try many codes: the server answers nobody new for ten minutes after that")
     options = parser.parse_args()
@@ -863,9 +884,11 @@ def main():
         tests = GUESSING
     elif options.cable:
         tests = CABLE
+    elif options.closed_hotspot:
+        tests = CLOSED
     else:
         tests = [test for name, test in globals().items()
-                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE and (options.slow or test not in SLOW)]
+                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE + CLOSED and (options.slow or test not in SLOW)]
     failures = 0
     for test in tests:
         try:
