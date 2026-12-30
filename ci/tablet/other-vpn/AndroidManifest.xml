@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 시험에만 쓰는 다른 VPN 앱. 숨김 Wi-Fi 권한을 먼저 빌려 가는 앱 노릇도 한다. -->
+<!-- 시험에만 쓰는 다른 VPN 앱. 숨김 Wi-Fi 권한을 먼저 빌려 가는 앱과 TalkBack 노릇도 한다. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.hiddenlink.othervpn">
 
@@ -23,6 +23,15 @@
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".ScreenReader"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
         </service>
     </application>
