@@ -81,6 +81,8 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
                     R.string.vpn_needs_consent, R.string.vpn_needs_consent_guide);
             case VPN_FAILED -> first(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_failed, R.string.vpn_failed_guide);
+            case VPN_OTHER_ON -> retryOr(Action.OPEN_VPN_SETTINGS,
+                    R.string.vpn_other_on, R.string.vpn_taken_over_guide);
             case VPN_TAKEN_OVER -> retryOr(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_taken_over, R.string.vpn_taken_over_guide);
         };
