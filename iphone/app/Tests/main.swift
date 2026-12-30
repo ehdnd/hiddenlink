@@ -468,6 +468,37 @@ func testTabletWatch() {
            [false, false, false, true])
 }
 
+func testLinkWatch() {
+    let tab: [UInt8] = [192, 168, 49, 50], home: [UInt8] = [192, 168, 0, 5]
+    let start = ContinuousClock.now
+    func watch(_ seen: [(second: Int, address: [UInt8]?)]) -> [String] {
+        var watch = LinkWatch()
+        return seen.map { second, address in
+            watch.see(address, at: start + .seconds(second)) ? "끊음" : watch.isAway ? "기다림" : "그대로"
+        }
+    }
+    // 같은 주소로 돌아오면 끊지 않는다.
+    expect(watch([(0, tab), (9, tab), (10, nil), (40, nil), (41, tab), (42, nil), (101, nil), (102, tab)]),
+           ["그대로", "그대로", "기다림", "기다림", "그대로", "기다림", "기다림", "그대로"])
+    // 다른 주소를 받으면 옛 연결은 더는 쓸 수 없다.
+    expect(watch([(0, tab), (1, home), (2, home)]), ["그대로", "끊음", "그대로"])
+    expect(watch([(0, tab), (1, nil), (2, home), (3, tab)]), ["그대로", "기다림", "끊음", "끊음"])
+    // 마지막으로 본 지 60초가 지나면 그만 기다린다. 앱이 멈춰 있어서 오래 보지 못했을 때도 같다.
+    expect(watch([(0, tab), (60, nil), (61, nil), (62, nil), (63, home)]), ["그대로", "기다림", "끊음", "그대로", "그대로"])
+    expect(watch([(0, tab), (500, nil)]), ["그대로", "끊음"])
+    expect(watch([(0, tab), (500, tab)]), ["그대로", "그대로"])
+    // 처음부터 주소가 없으면 기다릴 것도 없다.
+    expect(watch([(0, nil), (1, tab)]), ["그대로", "그대로"])
+}
+
+#if canImport(Darwin)
+/// 여기서 빠진 종류로 들어온 접속은 모두 거절된다.
+func testEntranceKinds() {
+    expect(Entrance.wifiAndCable.kinds, [.wifi])
+    expect(Entrance.tethering.kinds, [.wifi, .wired, .other])
+}
+#endif
+
 func testSilence() {
     let wav = Silence.wav
     let header = join(text("RIFF"), bytes(0xa4, 0x3e, 0, 0), text("WAVE"),
@@ -490,6 +521,10 @@ testLaunchOptions()
 testGlance()
 testCord()
 testTabletWatch()
+testLinkWatch()
+#if canImport(Darwin)
+testEntranceKinds()
+#endif
 testSilence()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)
