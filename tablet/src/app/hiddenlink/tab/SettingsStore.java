@@ -23,9 +23,7 @@ final class SettingsStore {
     SettingsStore(Context context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
         if (!prefs.contains(SSID)) {
-            save(LinkSettings.defaults(canCreateHiddenWifi()
-                    ? LinkSettings.WifiMode.BUILT_IN : LinkSettings.WifiMode.EXTERNAL,
-                    new SecureRandom()));
+            save(LinkSettings.defaults(defaultMode(), new SecureRandom()));
         }
     }
 
@@ -34,11 +32,15 @@ final class SettingsStore {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
     }
 
+    private static LinkSettings.WifiMode defaultMode() {
+        return canCreateHiddenWifi() ? LinkSettings.WifiMode.BUILT_IN : LinkSettings.WifiMode.EXTERNAL;
+    }
+
     LinkSettings load() {
         return new LinkSettings(
                 prefs.getString(SSID, ""),
                 prefs.getString(PASSWORD, ""),
-                LinkSettings.WifiMode.valueOf(prefs.getString(WIFI_MODE, "")),
+                LinkSettings.WifiMode.named(prefs.getString(WIFI_MODE, ""), defaultMode()),
                 LinkSettings.Band.valueOf(prefs.getString(BAND, "")),
                 prefs.getInt(PORT, 0),
                 prefs.getString(PHONE_ADDRESS, ""),

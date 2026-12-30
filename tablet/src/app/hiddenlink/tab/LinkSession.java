@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.VpnService;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -310,6 +311,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     private void openVpn() {
         try {
+            // 시작을 누른 지 오래되었으면 그사이 다른 앱이 VPN 자리를 가져갔을 수 있다. 허락은 남아 있으니 되찾는다.
+            if (VpnService.prepare(service) != null) {
+                service.stopBecause(Problem.VPN_NEEDS_CONSENT);
+                return;
+            }
             tun = service.new Builder()
                     .setSession(service.getString(R.string.app_name))
                     .addAddress(VPN_ADDRESS, 30)
