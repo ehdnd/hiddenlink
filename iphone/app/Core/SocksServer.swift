@@ -92,11 +92,13 @@ final class SocksServer: @unchecked Sendable {
         }
     }
 
-    /// 옛 코드로 들어온 연결은 모두 끊는다.
+    /// 옛 코드로 들어온 연결은 모두 끊는다. 와 있던 탭은 몇 초 뒤에야 다시 오지만, 새 코드를 모르는 것은 벌써 분명하다.
     func changeCode(to code: String) {
         queue.async { [self] in
+            let hadTablet = published.tablet != .absent
             codeGuard = CodeGuard(code: code)
             endSessions()
+            if hadTablet { lastAttempt = (.withoutCode, .now) }
             publish(.now)
         }
     }
@@ -425,8 +427,8 @@ extension SocksServer: SocksSessionDelegate {
     func sessionDidEnd(_ session: SocksSession) {
         sessions[ObjectIdentifier(session)] = nil
         guard session.isWaitingForCode else { return }
-        // 코드를 틀린 탭도 새 코드를 기다리는 동안 이렇게 다녀간다. 그때는 틀렸다는 안내를 지우지 않는다.
-        if let lastAttempt, lastAttempt.tablet != .withoutCode, .now - lastAttempt.time < .seconds(30) { return }
+        // 코드를 새로 만들어야 한다는 안내는 코드 없이 다녀가는 탭 때문에 지우지 않는다.
+        if let lastAttempt, lastAttempt.tablet == .tooManyWrongCodes, .now - lastAttempt.time < .seconds(30) { return }
         lastAttempt = (.withoutCode, .now)
     }
 }

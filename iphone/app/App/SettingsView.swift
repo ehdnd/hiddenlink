@@ -4,27 +4,9 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: AppModel
 
-    @Environment(\.dismiss) private var dismiss
     @State private var isConfirmingNewCode = false
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { list in form(list) }
-            .navigationTitle("설정")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("닫기")
-                }
-            }
-        }
-        .presentationDetents([.large])
-    }
-
-    private static let end = "end"
-
-    private func form(_ list: ScrollViewProxy) -> some View {
         Form {
             Section {
                 LabeledContent("코드") { Text(verbatim: "\(model.code.prefix(3)) \(model.code.suffix(3))").monospacedDigit() }
@@ -54,20 +36,9 @@ struct SettingsView: View {
                 .monospacedDigit()
             }
             Section {
-                Button(model.isChecking ? "검사하는 중" : "셀룰러 검사하기") { model.check() }
-                    .disabled(model.isChecking)
-                if let report = model.report {
-                    Text(verbatim: report)
-                        .font(.footnote.monospaced())
-                        .textSelection(.enabled)
-                    Button("결과 복사하기") { UIPasteboard.general.string = report }
-                        .id(Self.end)
-                }
-            } footer: {
-                Text("Wi-Fi 끄고 한 번, 태블릿 Wi-Fi에 연결하고 한 번")
+                NavigationLink("셀룰러 검사") { CheckView(model: model) }
             }
         }
-        // 첫 화면에서 검사를 눌러 들어오면 결과가 화면 아래에 생긴다.
-        .onChange(of: model.report) { _ in withAnimation { list.scrollTo(Self.end, anchor: .bottom) } }
+        .navigationTitle("설정")
     }
 }

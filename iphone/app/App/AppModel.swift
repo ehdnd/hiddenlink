@@ -27,8 +27,8 @@ final class AppModel: ObservableObject {
 
     var glance: Glance { status.glance(in: surroundings) }
 
-    /// 화면을 찍어 볼 때 설정부터 연다.
-    var showsSettingsFirst: Bool { options.settings }
+    /// 앱을 켜자마자 열 화면. 화면을 찍어 볼 때만 있다.
+    var firstPage: Page? { isChecking ? .check : options.settings ? .settings : nil }
 
     /// 화면의 스위치.
     var isSwitchedOn: Bool {
@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
             status = sample.status
             surroundings = sample.surroundings
             isOn = status.listener != .stopped
+            isChecking = options.check
             return
         }
         server.onStatus = { [weak self] status in
@@ -103,6 +104,7 @@ final class AppModel: ObservableObject {
     func check() {
         guard !isChecking else { return }
         isChecking = true
+        report = nil
         CellularCheck.run(alias: options.cellularAlias) { report in
             DispatchQueue.main.async { [weak self] in
                 let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -114,7 +116,6 @@ final class AppModel: ObservableObject {
 
     func makeNewCode() {
         code = PairingCode.generate()
-        surroundings.hasFreshCode = isOn
         defaults.set(code, forKey: Key.code)
         server.changeCode(to: code)
     }
@@ -151,9 +152,6 @@ final class AppModel: ObservableObject {
     private func statusDidChange(to status: ServerStatus) {
         self.status = status
         guard isOn else { return }
-        if status.tablet == .connected {
-            surroundings.hasFreshCode = false
-        }
         let wasLost = tabletWatch.isLost
         tabletWatch.see(status)
         guard tabletWatch.isLost != wasLost else { return }

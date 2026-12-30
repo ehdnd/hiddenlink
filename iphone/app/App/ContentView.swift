@@ -8,7 +8,7 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 34
-    @State private var showsSettings = false
+    @State private var page: Page?
 
     private static let margin: CGFloat = 28
 
@@ -37,10 +37,10 @@ struct ContentView: View {
         .foregroundStyle(ink)
         .overlay(alignment: .topTrailing) { settingsButton }
         .background(Tone.ground(colorScheme).color.ignoresSafeArea())
-        .sheet(isPresented: $showsSettings) { SettingsView(model: model) }
+        .sheet(item: $page) { PageView(page: $0, model: model) }
         .onAppear {
             model.restore()
-            showsSettings = model.isChecking || model.showsSettingsFirst
+            page = model.firstPage
         }
     }
 
@@ -88,7 +88,7 @@ struct ContentView: View {
     }
 
     private var settingsButton: some View {
-        Button { showsSettings = true } label: {
+        Button { page = .settings } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 19))
                 .frame(width: 44, height: 44)
@@ -107,8 +107,8 @@ struct ContentView: View {
             if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
         case .makeNewCode: model.makeNewCode()
         case .check:
-            showsSettings = true
             model.check()
+            page = .check
         }
     }
 
