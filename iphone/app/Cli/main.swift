@@ -48,4 +48,13 @@ Thread.detachNewThread {
         if PairingCode.isValid(line) { server.changeCode(to: line) }
     }
 }
+
+// 앱의 스위치처럼, 켜 둔 채로 개인용 핫스팟으로 받기를 켜고 끈다.
+signal(SIGUSR1, SIG_IGN)
+let entranceSwitch = DispatchSource.makeSignalSource(signal: SIGUSR1)
+entranceSwitch.setEventHandler {
+    configuration.entrance = configuration.entrance == .tethering ? .wifiAndCable : .tethering
+    server.changeEntrance(to: configuration.entrance)
+}
+entranceSwitch.activate()
 dispatchMain()
