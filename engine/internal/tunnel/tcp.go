@@ -24,7 +24,20 @@ const (
 	largeBuffer = 32 << 10
 
 	idleKeepAlive = 5 * time.Minute
+
+	probeTime = 5 * time.Second
 )
+
+// ProxyKeepAlive checks idle connections to the phone, because a phone that was
+// restarted knows nothing of them, and the apps wait for messages that never
+// come.
+var ProxyKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4}
+
+// probing makes the system ask at once on an idle connection, and up to three
+// times until there is an answer: the link may still be poor, and the phone
+// limits how many resets it sends. The count leaves room for what ProxyKeepAlive
+// has asked in vain while the phone was away.
+var probing = net.KeepAliveConfig{Enable: true, Idle: probeTime, Interval: 2 * time.Second, Count: 8}
 
 // halfClosedAlive is how often we check whether an app that has ended its side
 // still wants the rest. The system drops such connections of apps that are gone
@@ -93,7 +106,40 @@ func (t *Tunnel) forwardTCP(r *tcp.ForwarderRequest, target netip.AddrPort) {
 	}
 	stopReset := context.AfterFunc(ctx, reset)
 	defer stopReset()
+	defer t.probeLater(proxy)()
 	t.relay(app, proxy, reset)
+}
+
+// probeLater includes a connection in what Probe checks, until the returned
+// function is called.
+func (t *Tunnel) probeLater(proxy *net.TCPConn) (forget func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.proxies[proxy] = struct{}{}
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		delete(t.proxies, proxy)
+	}
+}
+
+// Probe asks the phone about the TCP connections that have been quiet, after it
+// has been away. It may have given up some of them, and could not tell us. An
+// app that is waiting for data would not learn that for minutes. When there is
+// data on the way, the system asks nothing, but sends that again.
+func (t *Tunnel) Probe() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for proxy := range t.proxies {
+		proxy.SetKeepAliveConfig(probing)
+	}
+	time.AfterFunc(probeTime, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		for proxy := range t.proxies {
+			proxy.SetKeepAliveConfig(ProxyKeepAlive)
+		}
+	})
 }
 
 func (t *Tunnel) waitForLink(ctx context.Context) (*link.Path, error) {
