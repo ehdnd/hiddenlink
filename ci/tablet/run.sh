@@ -65,7 +65,7 @@ take_permission() { # [값…]: 다른 VPN 앱이 셸의 권한을 빌린다. �
   run_until_log 20 OtherVpn '권한을 빌림' run_borrower "$@"
 }
 TAKEN='^다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다$'
-taken_notice() { adb shell dumpsys notification --noredact | grep 'android.title=.*다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다' >/dev/null; }
+noticed() { adb shell dumpsys notification --noredact | grep "android.title=.*($1)" >/dev/null; } # <제목>: 그런 알림이 떠 있는가
 take_empty_vpn() { # 숨김 Wi-Fi를 켜는 동안에만 여는 빈 VPN을 빼앗는다. 빼앗았으면 그 인터페이스가 앱이 닫을 때까지 꺼진 채로 남는다
   adb shell "up() { ip -4 -o addr show up | grep ' 192\.0\.2\.1' >/dev/null; }
     for _ in \$(seq 1000); do up && break; sleep 0.01; done; am start -n $OTHER_VPN/.Screen >/dev/null
@@ -84,7 +84,16 @@ save_wifi_mode() { # 저장된 연결 방식을 바꿔 적는다. 파일을 새�
   adb shell "su 0 sh -c 'x=\$(sed \"s/BUILT_IN/$1/\" $file); echo \"\$x\" >$file; grep $1 $file'"
 }
 no_other_internet() { adb shell dumpsys connectivity | grep 'Active default network: none' >/dev/null; }
+restart_tablet() {
+  adb reboot; sleep 5
+  timeout 180 adb wait-for-device || { echo '실패: 에뮬레이터가 다시 켜지지 않음'; exit 1; }
+  check '부팅' wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
+}
+locked() { adb shell am get-started-user-state 0 | grep RUNNING_LOCKED >/dev/null; } # 켠 뒤로 잠금을 한 번도 풀지 않았는가
 debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ]; }
+debugging_set_by() { # 무선 디버깅을 마지막으로 켜거나 끈 앱. 시스템은 설정마다 누가 바꿨는지 적어 둔다
+  adb shell dumpsys settings | sed -n 's/.* name:adb_wifi_enabled pkg:\([^ ]*\) .*/\1/p' | head -1
+}
 type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 빠뜨리거나 한글 키보드가 순서를 바꿀 때가 있다
   local i
   for _ in 1 2 3; do
@@ -160,7 +169,9 @@ get_permission() {
   check '코드를 다시 입력할 수 있음' tap '^코드 입력$' 0; sleep 1
   type_text "${code:-0}"; shot typed; adb shell input keyevent 66
   check '권한을 빌림' wait_for 25 borrowed
-  check '무선 디버깅은 사용자가 켠 그대로 둠' not debugging_off
+  # 앱은 권한을 빌리면 바로 숨김 Wi-Fi를 켠다. 그래서 일반 Wi-Fi가 꺼지면 시스템도 무선 디버깅을 끈다(16)
+  check '무선 디버깅은 사용자가 켠 그대로 둠' eval '! debugging_off || [ "$(debugging_set_by)" = android ]'
+  adb shell dumpsys settings | grep 'name:adb_wifi_enabled' | head -3 # 임시
   check '페어링이 7일 뒤에 지워지지 않게 함' wait_for 10 pairing_kept
   adb shell cmd statusbar collapse; sleep 1; shot borrowed
 }
@@ -337,16 +348,15 @@ if [ "$ROOT" ]; then
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
   adb shell su 0 ip -4 addr flush dev "$(ap_name)"
-  check '연결되지 않았다고 나옴' see '^숨김 Wi-Fi를 켜는 중입니다$' 8
+  # 앱이 5초 만에 다시 켜므로 화면을 읽는 사이에 지나가 버릴 수 있다. 알림에도 같은 말이 나온다
+  check '연결되지 않았다고 알림' wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
 fi
 
 if [ "$SDK" -ge 36 ]; then
   step '탭을 다시 켬'
-  adb shell settings put global adb_wifi_enabled 0; adb reboot; sleep 5
-  timeout 180 adb wait-for-device || { echo '실패: 에뮬레이터가 다시 켜지지 않음'; exit 1; }
-  check '부팅' wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
+  adb shell settings put global adb_wifi_enabled 0; restart_tablet
   check '권한을 혼자 다시 빌림' wait_for 150 borrowed; shot rebooted
   check '켰던 무선 디버깅을 도로 끔' wait_for 10 debugging_off
   link_phone; adb shell input keyevent 82; open_app; sleep 2
@@ -362,7 +372,8 @@ if [ "$SDK" -ge 36 ]; then
   open_app; adb shell "for _ in \$(seq 200); do [ \$(settings get global adb_wifi_enabled) = 1 ] && break; done; am force-stop $PKG"
   check '앱이 켠 무선 디버깅이 켜진 채 남음' eval 'not borrowed && not debugging_off'
   open_app; check '앱을 다시 열면 권한을 혼자 빌림' wait_for 60 borrowed
-  check '남아 있던 무선 디버깅까지 끔' wait_for 10 debugging_off
+  check '남아 있던 무선 디버깅까지 끔' wait_for 10 debugging_off; check '이 앱이 끔' [ "$(debugging_set_by)" = $PKG ]
+  adb shell dumpsys settings | grep 'name:adb_wifi_enabled' | head -3 # 임시
   adb shell am force-stop $PKG; adb shell settings put global adb_wifi_enabled 1; sleep 3 # 사용자가 켠 것
   open_app; check '권한을 혼자 다시 빌림' wait_for 60 borrowed; sleep 3
   check '사용자가 켠 무선 디버깅은 그대로 둠' not debugging_off; adb shell settings put global adb_wifi_enabled 0
@@ -372,9 +383,9 @@ if [ "$SDK" -ge 36 ]; then
   adb install "$OTHER_VPN_APK" >/dev/null
   adb shell am force-stop $PKG; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
   check '다른 앱이 권한을 빌림' take_permission
-  open_app; check '혼자 받으려다 까닭을 알림으로 알림' wait_for 60 taken_notice
+  open_app; check '혼자 받으려다 까닭을 알림으로 알림' wait_for 60 noticed '다른 앱이 숨김 Wi-Fi 권한을 쓰고 있습니다'
   tap '^연결 시작$' 10; check '화면에도 까닭이 나옴' see "$TAKEN" 10; shot permission-taken
-  adb shell am force-stop $OTHER_VPN; check '그 앱을 끝내면 다시 받음' attach 60 tap '^다시 받기$' 10
+  adb shell am force-stop $OTHER_VPN; attach 60 tap '^다시 받기$' 10; check '그 앱을 끝내면 다시 받음' borrowed
   wait_for 10 debugging_off; link_phone; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   # 시스템은 거절당한 앞의 명령을 잊지 않고, 앱이 새로 뜨면 다시 붙인다. 그 명령은 이미 끝나 있다
   adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
@@ -399,7 +410,7 @@ if [ "$SDK" -ge 36 ]; then
   adb shell svc wifi disable; adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
   adb shell settings put secure enabled_accessibility_services $OTHER_VPN/.ScreenReader # 사용자가 켜 둔 TalkBack 노릇
   check '접근성 서비스가 켜짐' wait_for 15 screen_reader_on
-  check '권한을 빌림' attach 25 run_on_pc; check '접근성 서비스가 꺼지지 않음' screen_reader_on
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '접근성 서비스가 꺼지지 않음' screen_reader_on
   adb shell settings delete secure enabled_accessibility_services >/dev/null; check '앱이 다시 열림' see '^연결 시작$' 15
   sleep 3; check '권한이 필요하다는 알림이 남지 않음' eval '! adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep "id=[23] "'
   link_phone; tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
@@ -420,7 +431,7 @@ if [ "$SDK" -ge 36 ]; then
   check '화면을 대신 조작하는 도구가 권한을 빌림' take_permission -e tool true; attach 25 run_on_pc
   adb shell am force-stop $OTHER_VPN; check '까닭을 알림' see "$TAKEN" 15; tap '^다시 받기$' 10
   check '받는 방법이 다시 나옴' see '^PC로 받기 \(권장\)$' 5
-  check '권한을 빌림' attach 25 run_on_pc
+  attach 25 run_on_pc; check '권한을 빌림' borrowed
   check '앱이 다시 열림' see '^연결 시작$' 15; shot permission-pc-done
   kill $PC; sleep 1 # 케이블을 뽑은 것
   link_phone; tap '^연결 시작$' 10
@@ -428,9 +439,16 @@ if [ "$SDK" -ge 36 ]; then
   check '연결됨' see '^연결되었습니다$' 25; shot connected-pc; check '이름을 숨김' hidden
   step '앱을 강제 종료한 뒤 PC로 다시 받기'
   adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
-  check '권한을 빌림' attach 25 run_on_pc; check '앱이 다시 열림' see '^연결 시작$' 15; tap '^연결 시작$' 10
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '앱이 다시 열림' see '^연결 시작$' 15; tap '^연결 시작$' 10
   check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
+  step '탭을 켜고 잠금을 풀기 전에 PC로 권한 받기'
+  adb shell locksettings set-pin 1234; sleep 2; restart_tablet; check '잠금을 아직 풀지 않음' locked
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; sleep 3
+  adb shell wm dismiss-keyguard; sleep 2; adb shell input text 1234; adb shell input keyevent 66
+  check '잠금을 풂' wait_for 20 not locked; check '권한이 남아 있음' borrowed
+  link_phone; open_app; tap '^연결 시작$' 15
+  check '아무것도 묻지 않고 다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 fi
 
 step '앱의 기록'
