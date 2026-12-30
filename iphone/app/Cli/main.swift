@@ -1,6 +1,7 @@
 import Foundation
 
 // 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. 따로 정하지 않으면 어디서 온 연결이든 받는다.
+// 표준 입력에 여섯 자리 숫자를 한 줄 쓰면 그것을 새 코드로 삼는다.
 
 let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
@@ -42,4 +43,9 @@ server.onStatus = { status in
           "connections=\(status.connections) up=\(status.up) down=\(status.down)")
 }
 server.start()
+Thread.detachNewThread {
+    while let line = readLine() {
+        if PairingCode.isValid(line) { server.changeCode(to: line) }
+    }
+}
 dispatchMain()

@@ -371,14 +371,9 @@ func testGlance() {
     status.cellular = .available
     status.tablet = .tooManyWrongCodes
     see("여러 번 틀림", nil, .ready, [.turnOff, .makeNewCode])
+    // 코드를 새로 만들면 태블릿은 옛 코드로 다시 와 본다. 사용자가 틀린 것이 아니므로 틀렸다고 하지 않는다.
     status.tablet = .wrongCode
-    see("", "틀림, 다시 입력", .most, [.turnOff], code: true)
-    // 코드를 새로 만들면 태블릿은 옛 코드로 다시 와 본다. 사용자가 틀린 것이 아니다.
-    around.hasFreshCode = true
     see("", "태블릿에 입력", .most, [.turnOff], code: true)
-    status.tablet = .absent
-    see("", "태블릿에 입력", .most, [.turnOff], code: true)
-    around.hasFreshCode = false
 
     status.tablet = .connected
     status.cellular = .detour
@@ -393,7 +388,7 @@ func testGlance() {
     expect(status.upText, "1.2KB/초")
 
     // ci/iphone/simulator.sh가 이 이름으로 화면을 찍는다.
-    let samples = ["off": "꺼짐", "waiting": "태블릿 기다리는 중", "noaddress": "태블릿 기다리는 중", "code": "", "wrong": "",
+    let samples = ["off": "꺼짐", "waiting": "태블릿 기다리는 중", "noaddress": "태블릿 기다리는 중", "code": "",
                    "blocked": "여러 번 틀림", "denied": "이 앱의 셀룰러 꺼짐", "vpn": "셀룰러 없음", "silent": "셀룰러 응답 없음",
                    "connected": "연결됨", "call": "연결됨"]
     for (name, title) in samples {

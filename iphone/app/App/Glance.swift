@@ -29,8 +29,6 @@ struct Glance: Equatable {
 struct Surroundings: Equatable {
     /// 막 켜서 셀룰러를 아직 다 보지 못했다.
     var isSettling = false
-    /// 방금 코드를 새로 만들었고 태블릿은 아직 모른다.
-    var hasFreshCode = false
     /// false면 화면을 떠나는 순간 iOS가 서버를 멈출 수 있다.
     var worksInBackground = true
 }
@@ -57,7 +55,7 @@ extension ServerStatus {
             return Glance(cord: .loose, title: "태블릿을 받을 수 없음", detail: "껐다 켜기", actions: [.turnOff])
         case .open:
             // 태블릿이 코드를 묻고 있으면 셀룰러에 문제가 있어도 코드부터 보여 준다.
-            return codeGlance(surroundings) ?? cellularGlance(surroundings)
+            return codeGlance ?? cellularGlance(surroundings)
                 ?? (tablet == .connected ? connected(surroundings) : waiting)
         }
     }
@@ -74,16 +72,12 @@ extension ServerStatus {
                detail: surroundings.worksInBackground ? "다른 앱을 써도 됨, 이 앱을 종료하면 끊김" : nil, actions: [.turnOff])
     }
 
-    private func codeGlance(_ surroundings: Surroundings) -> Glance? {
-        let asking = Glance(cord: .most, title: "", detail: "태블릿에 입력", showsCode: true, actions: [.turnOff])
+    private var codeGlance: Glance? {
         switch tablet {
-        case .withoutCode:
-            return asking
-        case .wrongCode where surroundings.hasFreshCode, .absent where surroundings.hasFreshCode:
-            // 태블릿은 끊긴 뒤 옛 코드로 다시 와 본다. 아직 넣지 않은 것을 틀렸다고 하지 않는다.
-            return asking
-        case .wrongCode:
-            return Glance(cord: .most, title: "", detail: "틀림, 다시 입력", showsCode: true, actions: [.turnOff])
+        case .withoutCode, .wrongCode:
+            // 맞지 않는 코드가 방금 잘못 넣은 것인지 저장해 둔 옛 것인지는 여기서 알 수 없고, 할 일은 어느 쪽이든 같다.
+            // 틀렸다는 말은 코드를 넣는 태블릿이 한다.
+            return Glance(cord: .most, title: "", detail: "태블릿에 입력", showsCode: true, actions: [.turnOff])
         case .tooManyWrongCodes:
             return Glance(cord: .ready, title: "여러 번 틀림", actions: [.turnOff, .makeNewCode])
         case .absent, .connected:
@@ -142,7 +136,6 @@ struct Sample {
         case "waiting": break
         case "noaddress": status.isSelfAssigned = true
         case "code": status.tablet = .withoutCode
-        case "wrong": status.tablet = .wrongCode
         case "blocked": status.tablet = .tooManyWrongCodes
         case "denied": status.cellular = .denied
         case "vpn":
