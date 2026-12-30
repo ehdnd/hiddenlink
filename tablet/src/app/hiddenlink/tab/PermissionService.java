@@ -47,8 +47,6 @@ public final class PermissionService extends Service {
         BORROWED(R.string.permission_borrowed, R.string.permission_borrowed_guide),
         /** 무선 디버깅이 이 앱을 잊었다. 코드로 다시 페어링해야 한다. */
         FORGOTTEN(R.string.permission_forgotten, R.string.permission_forgotten_guide),
-        /** 다른 앱이 먼저 빌려 갔다. 그 앱이 끝나야 빌릴 수 있다. */
-        TAKEN(R.string.permission_taken, R.string.permission_taken_guide),
         FAILED(R.string.permission_failed, R.string.permission_failed_guide);
 
         final int title;
@@ -65,7 +63,7 @@ public final class PermissionService extends Service {
 
         boolean isOver() {
             return switch (this) {
-                case IDLE, BORROWED, FORGOTTEN, TAKEN, FAILED -> true;
+                case IDLE, BORROWED, FORGOTTEN, FAILED -> true;
                 case CODE_WINDOW_NEEDED, CODE_NEEDED, CODE_WRONG, WIFI_NEEDED, WORKING -> false;
             };
         }
@@ -143,23 +141,12 @@ public final class PermissionService extends Service {
         context.startForegroundService(command(context, ACTION_ALONE));
     }
 
-    /** 권한을 먼저 빌린 다른 앱을 사용자가 끝냈다. 페어링한 적이 없으면 방법을 고르는 데서 다시 시작한다. */
-    static void tryAgain(Context context) {
-        if (canBorrowAlone(context)) {
-            startAlone(context);
-        } else {
-            publish(Stage.IDLE);
-        }
-    }
-
     /** 사용자가 페어링하고 있는가. */
     static boolean isPairing() {
         return running != null && running.pairing;
     }
 
-    /** 받던 것을 그만두고, 받으라는 알림도 거둔다. */
     static void cancel(Context context) {
-        context.getSystemService(NotificationManager.class).cancel(GAVE_UP_NOTIFICATION_ID);
         if (running != null) {
             context.startService(command(context, ACTION_CANCEL));
         }
@@ -222,28 +209,6 @@ public final class PermissionService extends Service {
                 context.startActivity(MainActivity.opening(context));
             }
         });
-    }
-
-    /** {@link SystemPermission}이 빌리려 했는데 다른 앱이 먼저 빌려 갔을 때 부른다. */
-    static void onTaken(Context context, boolean byApp) {
-        MAIN.post(() -> {
-            boolean userIsInSettings = isPairing();
-            if (running != null) {
-                running.finish(Stage.TAKEN);
-            } else {
-                publish(Stage.TAKEN);
-            }
-            if (!byApp) { // 사용자는 PC 앞에 있고, 새로 뜬 이 앱에는 화면이 없다.
-                context.startActivities(permissionScreen(context));
-            } else if (userIsInSettings) {
-                context.startActivity(MainActivity.opening(context));
-            }
-        });
-    }
-
-    /** 권한을 받으면 권한 화면은 저절로 닫힌다. 그때 첫 화면이 보이게 함께 연다. */
-    private static Intent[] permissionScreen(Context context) {
-        return new Intent[] {MainActivity.opening(context), new Intent(context, PermissionActivity.class)};
     }
 
     /**
@@ -438,9 +403,8 @@ public final class PermissionService extends Service {
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         boolean unnoticed = !pairing && listener == null;
-        if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.TAKEN || last == Stage.FAILED)) {
-            getSystemService(NotificationManager.class)
-                    .notify(GAVE_UP_NOTIFICATION_ID, gaveUpNotification(last == Stage.TAKEN));
+        if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.FAILED)) {
+            getSystemService(NotificationManager.class).notify(GAVE_UP_NOTIFICATION_ID, gaveUpNotification());
         }
     }
 
@@ -496,15 +460,16 @@ public final class PermissionService extends Service {
     }
 
     /** 나중에 PC도 Wi-Fi도 없는 곳에서야 알게 되면 권한을 받을 길이 없다. */
-    private Notification gaveUpNotification(boolean taken) {
-        String guide = getString(taken ? R.string.permission_taken_guide : R.string.permission_gave_up_guide);
+    private Notification gaveUpNotification() {
+        String guide = getString(R.string.permission_gave_up_guide);
         return new Notification.Builder(this, CHANNEL_ALONE)
                 .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(getString(
-                        taken ? R.string.permission_taken : R.string.wifi_needs_system_permission))
+                .setContentTitle(getString(R.string.wifi_needs_system_permission))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
-                .setContentIntent(PendingIntent.getActivities(this, 1, permissionScreen(this),
+                // 권한을 받으면 권한 화면은 저절로 닫힌다. 그때 첫 화면이 보이게 함께 연다.
+                .setContentIntent(PendingIntent.getActivities(this, 1, new Intent[] {
+                        MainActivity.opening(this), new Intent(this, PermissionActivity.class)},
                         PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(true)
                 .build();

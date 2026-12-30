@@ -32,17 +32,6 @@ public class LinkSettingsTest {
     }
 
     @Test
-    public void unknownWifiModeFallsBack() {
-        for (LinkSettings.WifiMode mode : LinkSettings.WifiMode.values()) {
-            for (LinkSettings.WifiMode fallback : LinkSettings.WifiMode.values()) {
-                assertEquals(mode, LinkSettings.WifiMode.named(mode.name(), fallback));
-                assertEquals(fallback, LinkSettings.WifiMode.named("AIRDROP", fallback));
-                assertEquals(fallback, LinkSettings.WifiMode.named("", fallback));
-            }
-        }
-    }
-
-    @Test
     public void onlyWifiSettingsNeedANewAccessPoint() {
         assertTrue(DEFAULTS.usesSameWifi(DEFAULTS.withCode("123456")));
         assertFalse(DEFAULTS.usesSameWifi(new LinkSettings("other", DEFAULTS.password(),

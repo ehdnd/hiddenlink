@@ -13,19 +13,7 @@ record LinkSettings(String ssid, String password, WifiMode wifiMode, Band band, 
                     String phoneAddress, List<String> dns, String code) {
 
     /** 숨김 Wi-Fi를 이 앱이 만드는가, 탭 설정이나 다른 앱에서 켜 둔 것을 쓰는가. */
-    enum WifiMode {
-        BUILT_IN, EXTERNAL;
-
-        /** 저장해 둔 이름을 읽는다. 다른 판의 앱에만 있는 방식이면 fallback이다. */
-        static WifiMode named(String name, WifiMode fallback) {
-            for (WifiMode mode : values()) {
-                if (mode.name().equals(name)) {
-                    return mode;
-                }
-            }
-            return fallback;
-        }
-    }
+    enum WifiMode { BUILT_IN, EXTERNAL }
 
     enum Band { AUTO, GHZ_5, GHZ_2 }
 

@@ -30,48 +30,6 @@
     </LinearLayout>
 
     <ScrollView
-        android:id="@+id/permission_taken"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:accessibilityPaneTitle="@string/permission_taken"
-        android:clipToPadding="false"
-        android:paddingHorizontal="@dimen/form_side"
-        android:paddingBottom="24dp"
-        android:visibility="gone">
-
-        <LinearLayout
-            style="@style/Card"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="24dp">
-
-            <TextView
-                style="@style/Text.Headline"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:accessibilityHeading="true"
-                android:text="@string/permission_taken" />
-
-            <TextView
-                style="@style/Text.Secondary"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/permission_taken_guide" />
-
-            <Button
-                android:id="@+id/permission_again"
-                style="@style/Button.Main"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/permission_again" />
-        </LinearLayout>
-    </ScrollView>
-
-    <ScrollView
-        android:id="@+id/permission_methods"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
