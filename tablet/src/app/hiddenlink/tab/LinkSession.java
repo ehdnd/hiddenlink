@@ -212,6 +212,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private void pollNetworks() {
         try {
             List<Net> nets = TabNetworks.find(connectivity);
+            Log.i(TAG, "@봄 " + status.wifi() + " " + nets + " " + pollsWithoutAddress);
             used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
