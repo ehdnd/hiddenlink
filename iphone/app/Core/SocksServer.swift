@@ -50,7 +50,7 @@ final class SocksServer: @unchecked Sendable {
     /// 마지막으로 맞는 코드를 낸 접속.
     private var lastLogin: (time: ContinuousClock.Instant, isOnCable: Bool)?
     /// 코드가 맞지 않은 탭의 마지막 모습.
-    private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant)?
+    private var lastAttempt: (tablet: ServerStatus.Tablet, time: ContinuousClock.Instant, isOnCable: Bool)?
 
     init(configuration: ServerConfiguration) {
         self.configuration = configuration
@@ -95,10 +95,9 @@ final class SocksServer: @unchecked Sendable {
     /// 옛 코드로 들어온 연결은 모두 끊는다. 와 있던 탭은 몇 초 뒤에야 다시 오지만, 새 코드를 모르는 것은 벌써 분명하다.
     func changeCode(to code: String) {
         queue.async { [self] in
-            let hadTablet = published.tablet != .absent
             codeGuard = CodeGuard(code: code)
             endSessions()
-            if hadTablet { lastAttempt = (.withoutCode, .now) }
+            if published.tablet != .absent { lastAttempt = (.withoutCode, .now, published.isOnCable) }
             publish(.now)
         }
     }
@@ -144,6 +143,7 @@ final class SocksServer: @unchecked Sendable {
             status.isOnCable = relaying.allSatisfy(\.isOnCable) && login?.isOnCable != false
         } else if let lastAttempt, isRecent(lastAttempt.time) {
             status.tablet = lastAttempt.tablet
+            status.isOnCable = lastAttempt.isOnCable
         }
         status.up = traffic.up
         status.down = traffic.down
@@ -409,7 +409,7 @@ final class SocksServer: @unchecked Sendable {
 
     private func forgetWirelessTablet() {
         if lastLogin?.isOnCable == false { lastLogin = nil }
-        lastAttempt = nil
+        if lastAttempt?.isOnCable == false { lastAttempt = nil }
     }
 }
 
@@ -417,9 +417,9 @@ extension SocksServer: SocksSessionDelegate {
     func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict {
         let verdict = codeGuard.judge(code, from: peer.ipv4 ?? [])
         switch verdict {
-        case .right: lastLogin = (.now, isOnCable: peer.isLoopback)
-        case .wrong: lastAttempt = (.wrongCode, .now)
-        case .refused: lastAttempt = (.tooManyWrongCodes, .now)
+        case .right: lastLogin = (.now, peer.isLoopback)
+        case .wrong: lastAttempt = (.wrongCode, .now, peer.isLoopback)
+        case .refused: lastAttempt = (.tooManyWrongCodes, .now, peer.isLoopback)
         }
         return verdict
     }
@@ -429,7 +429,7 @@ extension SocksServer: SocksSessionDelegate {
         guard session.isWaitingForCode else { return }
         // 코드를 새로 만들어야 한다는 안내는 코드 없이 다녀가는 탭 때문에 지우지 않는다.
         if let lastAttempt, lastAttempt.tablet == .tooManyWrongCodes, .now - lastAttempt.time < .seconds(30) { return }
-        lastAttempt = (.withoutCode, .now)
+        lastAttempt = (.withoutCode, .now, session.isOnCable)
     }
 }
 

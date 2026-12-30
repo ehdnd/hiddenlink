@@ -24,7 +24,9 @@ grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|av
 python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/tethering.log" && grep -q 'address=172.20.10.1 .*tablet=connected cable=false' "$LOGS/tethering.log" &&
   ! grep -q 'address=none .*tablet=connected cable=false' "$LOGS/tethering.log"; TETHERING=$?
+# 케이블로 와서 코드를 묻고 간 탭은 핫스팟이 생겨도 잊지 않는다.
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
+  grep -q 'address=172.20.10.1 .*tablet=withoutCode cable=true' "$LOGS/closed.log" &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log" &&
   python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --switch $SWITCHED; CLOSED=$?
 # 다른 프로그램이 쓰고 있으면 못 연다고 알리고, 비면 저절로 연다.

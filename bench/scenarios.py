@@ -617,6 +617,24 @@ def recovery(bench, app, phone):
         sh("ip -n ios addr add %s/24 dev en0" % address)
         sh("ip -n ios route add default via %s.1 dev en0" % address.rpartition(".")[0])
 
+    with check("h  the iPhone leaves the Wi-Fi, forgets its connections and returns") as note:
+        waiting = apps.connect((WEB, ECHO))
+        waiting.sendall(b"before")
+        expect(waiting.recv(6), b"before")
+        phone_address = app.state["addr"].partition(":")[0]
+        sh("ip -n ios addr flush dev en0")
+        sh("ip netns exec ios ss --kill --tcp state established sport = :7890")  # nobody hears of that
+        with contextlib.suppress(OSError):
+            apps.get("/", timeout=6)  # traffic makes the engine look at once
+        app.wait(10, state="searching")
+        move_phone(phone_address)
+        back(note)
+        started = time.monotonic()
+        waiting.settimeout(10)
+        try:
+            raise AssertionError("got %r" % waiting.recv(1))
+        except ConnectionResetError:
+            note("the app that waits for data knows after %.1f s" % (time.monotonic() - started))
     with check("h  the iPhone gets another address") as note:
         move_phone("192.168.49.77")
         back(note)
