@@ -16,7 +16,8 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
-  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40; adb shell cmd wifi status | head -8; fi
+  if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
