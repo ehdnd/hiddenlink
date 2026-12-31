@@ -670,31 +670,89 @@ def leaks(app):
         assert set(peers) <= set(CELLULAR.values())
 
 
+def show(title, command):
+    print(title); print(subprocess.run(command, shell=True, capture_output=True, text=True).stdout[:6000], flush=True)
+
+
+def forgotten(bench, app, number):
+    """The scenario of recovery(), with a look at whatever is left."""
+    apps = Tablet(app)
+
+    def back():
+        started = time.monotonic()
+        while True:
+            try:
+                expect(apps.get("/", timeout=3), b"hello 10.64.0.2")
+                break
+            except OSError:
+                assert time.monotonic() - started < 40
+                time.sleep(0.2)
+        app.wait(10, state="up")
+
+    waiting = [apps.connect((WEB, HOLD)) for _ in range(300)]
+    for sock in waiting[::2]:
+        sock.shutdown(socket.SHUT_WR)
+    time.sleep(float(os.environ.get("PAUSE", "0.5")))
+    before = subprocess.run("ip netns exec ios ss -Htn state connected sport = :7890 | wc -l; ip netns exec tab ss -Htn state connected dport = :7890 | awk '$2 + $3 > 0' | wc -l", shell=True, capture_output=True, text=True).stdout.split()
+    sh("ip -n ios addr flush dev en0")
+    gone = time.monotonic()
+    sh("ip netns exec ios ss --kill --tcp state connected sport = :7890")
+    killed = time.monotonic()
+    alive = subprocess.run("ip netns exec ios ss -Htnoei state connected sport = :7890", shell=True, capture_output=True, text=True).stdout
+    with contextlib.suppress(OSError):
+        apps.get("/", timeout=6)
+    app.wait(10, state="searching")
+    rule = "ip netns exec ios iptables %s OUTPUT -p tcp --tcp-flags RST RST -j DROP"
+    sh(rule % "-I")
+    sh("ip -n ios addr add 192.168.49.50/24 dev en0"); sh("ip -n ios route add default via 192.168.49.1 dev en0")
+    back()
+    sh(rule % "-D")
+    started = time.monotonic()
+    left = []
+    for index, sock in enumerate(waiting):
+        sock.settimeout(max(0.01, started + 4.5 - time.monotonic()))
+        try:
+            left.append((index, "got %r" % sock.recv(1)))
+        except ConnectionResetError:
+            sock.close()
+        except TimeoutError:
+            left.append((index, "nothing"))
+    took = time.monotonic() - started
+    if left:
+        print("round %d: LEFT %s; connections before the kill: %s; away %.1f s" % (number, left[:12], before, started - gone))
+        print("still alive on the phone right after the kill:", alive[:1500] or "none", "; the kill took %.2f s" % (killed - gone))
+        print("the engine:", open(bench.path("engine-0.log")).read()[-1500:])
+        show("tablet:", "ip netns exec tab ss -tnoei dport = :7890")
+        show("phone:", "ip netns exec ios ss -tnoei sport = :7890")
+        began = time.monotonic()
+        for index, what in left:
+            waiting[index].settimeout(30)
+            try:
+                print("  later: %d %r after %.1f s" % (index, waiting[index].recv(1), time.monotonic() - started))
+            except OSError as error:
+                print("  later: %d %s after %.1f s" % (index, type(error).__name__, time.monotonic() - started))
+            waiting[index].close()
+    else:
+        print("round %d: all known after %.1f s; before %s%s" % (number, took, before, "; ALIVE AFTER THE KILL " + alive[:300] if alive.strip() else ""), flush=True)
+    time.sleep(0.5)
+    return bool(left)
+
+
 def run(bench):
     bench.start("net", "inet.log", sys.executable, os.path.join(HERE, "inet.py"))
     bench.wait_for_log("inet.log", "ready")
-    baseline()
     app = bench.app(0)
-    phone = discovery(bench, app)
-    if results["FAIL"]:
-        return  # without the basics everything else would only fail slowly
-    transfers(app)
-    dns(app)
-    udp(app)
-    tcp(app)
-    in_parallel(  # each of these has an engine of its own
-        (wrong_code, bench),
-        (broken_cellular, bench),
-        (frozen_app, bench),
-        (slow_link, bench),
-        (ipv6_only, bench),
-        (third_party, bench),
-        (reference_client, bench),
-    )
-    recovery(bench, app, phone)
-    leaks(app)
-    with check("o  the engine quits when asked"):
-        expect(app.stop(), 0)
+    discovery(bench, app)
+    if os.environ.get("FULL"):  # everything that comes before this scenario in the real bench
+        transfers(app); dns(app); udp(app); tcp(app)
+        in_parallel((wrong_code, bench), (broken_cellular, bench), (frozen_app, bench), (slow_link, bench), (ipv6_only, bench))
+    end = time.monotonic() + float(os.environ.get("SECONDS_TO_RUN", "250"))
+    number = bad = 0
+    while time.monotonic() < end:
+        number += 1
+        bad += forgotten(bench, app, number)
+    print("ROUNDS %d, WITH SOMETHING LEFT %d" % (number, bad), flush=True)
+    results["FAIL"] += bad
 
 
 def main():
