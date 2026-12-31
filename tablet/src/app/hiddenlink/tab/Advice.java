@@ -45,6 +45,17 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
         };
     }
 
+    /** 상태와 함께 알릴, 탭의 일반 Wi-Fi 이야기. 없으면 null이다. */
+    static Advice of(LinkStatus.OtherWifi otherWifi) {
+        return switch (otherWifi) {
+            case NONE -> null;
+            case CONNECTED -> retryOr(Action.OPEN_WIFI_SETTINGS,
+                    R.string.other_wifi, R.string.other_wifi_guide);
+            case LEFT_ON -> retryOr(Action.OPEN_WIFI_SETTINGS,
+                    R.string.wifi_left_on, R.string.wifi_left_on_guide);
+        };
+    }
+
     private static Advice of(Problem problem) {
         return switch (problem) {
             case WIFI_NO_CHANNEL -> retryOr(Action.OPEN_OUR_SETTINGS,
@@ -70,6 +81,8 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
                     R.string.vpn_needs_consent, R.string.vpn_needs_consent_guide);
             case VPN_FAILED -> first(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_failed, R.string.vpn_failed_guide);
+            case VPN_OTHER_ON -> retryOr(Action.OPEN_VPN_SETTINGS,
+                    R.string.vpn_other_on, R.string.vpn_taken_over_guide);
             case VPN_TAKEN_OVER -> retryOr(Action.OPEN_VPN_SETTINGS,
                     R.string.vpn_taken_over, R.string.vpn_taken_over_guide);
         };

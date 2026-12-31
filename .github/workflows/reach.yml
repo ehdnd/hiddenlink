@@ -1,0 +1,25 @@
+name: 내려받는 곳 확인
+on: { push: {} }
+permissions: { contents: read }
+jobs:
+  ask:
+    name: 컴퓨터 ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] }
+    steps:
+      - shell: bash {0}
+        run: |
+          P=/ubuntu/dists/noble/main/binary-amd64/Packages.gz
+          curl -s -m 5 https://ipinfo.io/region; echo
+          for h in archive.ubuntu.com azure.archive.ubuntu.com; do echo "$h: $(getent ahostsv4 $h | awk '{print $1}' | sort -u | tr '\n' ' ')"; done
+          for round in $(seq 6); do
+            for h in archive.ubuntu.com azure.archive.ubuntu.com; do
+              for ip in $(getent ahostsv4 $h | awk '{print $1}' | sort -u); do
+                echo "@ $h $ip $(curl -sS -o /dev/null -m 8 --resolve $h:80:$ip -w '%{http_code} connect=%{time_connect} total=%{time_total} size=%{size_download}' http://$h$P 2>&1 | tr '\n' ' ')" &
+              done
+            done
+            wait; sleep 5
+          done

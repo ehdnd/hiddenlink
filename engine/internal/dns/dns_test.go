@@ -182,9 +182,12 @@ func TestFirst(t *testing.T) {
 				defer cancel()
 				query := Query("example.org")
 				start := time.Now()
-				got, err := First(ctx, server, []netip.AddrPort{resolver1, resolver2}, query)
+				got, from, err := First(ctx, server, []netip.AddrPort{resolver1, resolver2}, query)
 				if test.ok != (err == nil) || test.ok != Answers(got, query) {
 					t.Errorf("got %q, %v", got, err)
+				}
+				if want := map[bool]netip.AddrPort{true: resolver1, false: resolver2}[test.after == 0]; test.ok && from != want {
+					t.Errorf("answered by %v, want %v", from, want)
 				}
 				if d := time.Since(start); d != test.after {
 					t.Errorf("took %v, want %v", d, test.after)
@@ -195,7 +198,7 @@ func TestFirst(t *testing.T) {
 }
 
 func TestFirstWithoutResolvers(t *testing.T) {
-	if _, err := First(t.Context(), nil, nil, Query("example.org")); err != errNoResolver {
+	if _, _, err := First(t.Context(), nil, nil, Query("example.org")); err != errNoResolver {
 		t.Fatalf("got %v", err)
 	}
 }

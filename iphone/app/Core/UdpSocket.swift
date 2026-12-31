@@ -135,3 +135,47 @@ final class UdpSocket {
         return .datagram(Destination(host: .ipv4(address), port: UInt16(bigEndian: sender.sin_port)), Data(payload))
     }
 }
+
+/// 인터페이스에 묶은 UDP 소켓으로 DNS를 물어 답이 오는지 본다. 결과는 큐에서 한 번 알린다.
+final class UdpTrial: @unchecked Sendable {
+    private static let servers: [[UInt8]] = [[8, 8, 8, 8], [1, 1, 1, 1]]
+    /// 데이터그램은 사라질 수 있어서 여러 번 보낸다.
+    private static let rounds = 4
+
+    private let socket: UdpSocket?
+    private let queue: DispatchQueue
+    private var onEnd: ((Bool) -> Void)?
+
+    init(interface: Int, queue: DispatchQueue, onEnd: @escaping (Bool) -> Void) {
+        self.queue = queue
+        self.onEnd = onEnd
+        socket = UdpSocket(interface: interface, queue: queue)
+        socket?.receive({ [weak self] sender, _ in
+            guard case .ipv4(let address) = sender.host, Self.servers.contains(address) else { return }
+            self?.end(true)
+        }, onFailure: { [weak self] in self?.end(false) })
+        ask(Self.rounds)
+    }
+
+    /// 결과를 알리지 않고 그만둔다.
+    func cancel() {
+        onEnd = nil
+        socket?.close()
+    }
+
+    private func ask(_ rounds: Int) {
+        guard onEnd != nil else { return }
+        guard rounds > 0, let socket else {
+            // 부른 쪽이 이 객체를 붙든 다음에 알린다.
+            return queue.async { self.end(false) }
+        }
+        for server in Self.servers { _ = socket.send(CellularCheck.query, to: server, port: 53) }
+        queue.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.ask(rounds - 1) }
+    }
+
+    private func end(_ isWorking: Bool) {
+        guard let onEnd else { return }
+        cancel()
+        onEnd(isWorking)
+    }
+}

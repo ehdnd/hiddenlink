@@ -33,8 +33,11 @@ public final class LinkService extends VpnService {
     private static final Handler LINK = startLinkThread();
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private LinkSession session; // LINK 스레드에서만 쓴다
-    private int lastStartId; // LINK 스레드에서만 쓴다
+    // 아래 넷은 LINK 스레드에서만 쓴다.
+    private LinkSession session;
+    private boolean usedBefore; // 설정이 바뀌어 새로 시작하기 전의 연결을 쓴 적이 있다
+    private TrafficMeter meter = new TrafficMeter(); // 설정이 바뀌어 새로 시작해도 이어서 센다
+    private int lastStartId;
 
     /** 저장된 설정으로 연결을 시작한다. 이미 돌고 있으면 바뀐 설정만 적용한다. */
     static void start(Context context) {
@@ -86,11 +89,15 @@ public final class LinkService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    /** 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다. */
+    /**
+     * 다른 VPN이 켜졌거나 사용자가 시스템 설정에서 VPN을 껐다. 어느 스레드에서든 불릴 수 있다.
+     * 아직 아이폰을 찾기 전이면 잃은 것은 자리뿐이다. 빈 VPN도 빼앗겼으면 사용량이 조금 남을 수 있지만 연결에는 지장이
+     * 없다. 자리를 되찾을지는 세션이 정한다.
+     */
     @Override
     public void onRevoke() {
         LINK.post(() -> {
-            if (session != null) {
+            if (session != null && session.hasVpn()) {
                 stopBecause(Problem.VPN_TAKEN_OVER);
             }
         });
@@ -112,19 +119,27 @@ public final class LinkService extends VpnService {
             return;
         }
         if (session != null) {
+            usedBefore |= session.wasUsed();
             session.close();
+            meter.restart();
         }
-        session = new LinkSession(this, LINK, settings);
+        session = new LinkSession(this, LINK, settings, meter);
         session.start();
     }
 
     /** LINK 스레드에서 부른다. 사용자가 끊었으면 problem은 null이다. */
     void stopBecause(Problem problem) {
-        if (session != null) {
+        if (session != null) { // 끊기 버튼은 두 번 눌릴 수 있다. 이미 끝났으면 그때 알린 것을 그대로 둔다.
+            LinkStatus stopped = LinkStatus.stoppedBy(problem);
+            if ((usedBefore || session.wasUsed()) && TabNetworks.isWifiSwitchOn(this)) {
+                stopped = stopped.withOtherWifi(LinkStatus.OtherWifi.LEFT_ON);
+            }
             session.close();
             session = null;
+            usedBefore = false;
+            meter = new TrafficMeter();
+            publish(stopped);
         }
-        publish(LinkStatus.stoppedBy(problem));
         int startId = lastStartId;
         main.post(() -> {
             // 그사이 새 시작 명령이 들어왔으면 서비스를 끝내지 않는다.
@@ -143,23 +158,37 @@ public final class LinkService extends VpnService {
             if (status.headline() != before.headline() && status.running()) {
                 notifications.notify(NOTIFICATION_ID, notification(status));
             }
-            if (status.otherWifi() && !before.otherWifi()) {
-                notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification());
-            } else if (!status.otherWifi() && before.otherWifi()) {
-                notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
+            if (status.otherWifi() != before.otherWifi()) {
+                showOtherWifi(notifications, status);
             }
         });
     }
 
-    private Notification otherWifiNotification() {
-        String guide = getString(R.string.other_wifi_guide);
-        return new Notification.Builder(this, CHANNEL_OTHER_WIFI)
+    private void showOtherWifi(NotificationManager notifications, LinkStatus status) {
+        // 연결이 끝난 뒤의 안내는 앱의 화면이 열려 있으면 거기 나온 것으로 됐다.
+        if (status.otherWifi() == LinkStatus.OtherWifi.NONE
+                || !status.running() && StatusHub.isWatched()) {
+            notifications.cancel(OTHER_WIFI_NOTIFICATION_ID);
+        } else {
+            notifications.notify(OTHER_WIFI_NOTIFICATION_ID, otherWifiNotification(status));
+        }
+    }
+
+    /** 연결 중에는 소리를 내며 알리고, 끝난 뒤에는 끝났다는 말과 함께 조용히 띄운다. */
+    private Notification otherWifiNotification(LinkStatus status) {
+        boolean running = status.running();
+        Advice advice = Advice.of(status.otherWifi());
+        int title = running ? advice.title()
+                : status.problem() == null ? R.string.link_ended : Advice.of(status).title();
+        String guide = getString(advice.guide());
+        return new Notification.Builder(this, running ? CHANNEL_OTHER_WIFI : CHANNEL)
                 .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(getString(R.string.other_wifi))
+                .setContentTitle(getString(title))
                 .setContentText(guide)
                 .setStyle(new Notification.BigTextStyle().bigText(guide))
                 .setContentIntent(PendingIntent.getActivity(this, 1,
                         new Intent(Settings.ACTION_WIFI_SETTINGS), PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(!running)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .build();
     }

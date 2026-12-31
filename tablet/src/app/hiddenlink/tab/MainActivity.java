@@ -7,18 +7,23 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** 하나뿐인 화면. 첫 화면과 설정 화면을 번갈아 보여 주고, 시작하기 전에 필요한 허락을 받는다. */
@@ -32,6 +37,14 @@ public final class MainActivity extends Activity {
     private static final String STATE_CODE_POSTPONED = "code_postponed";
     private static final String STATE_TYPED_CODE = "typed_code";
 
+    /** 화면이 열려 있는 동안 탭의 Wi-Fi 스위치가 바뀌면 불린다. */
+    private final ContentObserver wifiSwitch =
+            new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override
+        public void onChange(boolean selfChange) {
+            withdrawNoticeIfWifiOff();
+        }
+    };
     private SettingsStore store;
     private MainPage mainPage;
     private SettingsPage settingsPage;
@@ -68,9 +81,11 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         PermissionService.keepPairing(this);
-        if (!StatusHub.current().running()) { // 연결 중에 앱이 갑자기 죽었으면 경고가 남아 있다.
-            getSystemService(NotificationManager.class).cancel(LinkService.OTHER_WIFI_NOTIFICATION_ID);
-        }
+        PermissionService.turnOffLeftDebugging(this);
+        takeOverNotice();
+        getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.WIFI_ON), false, wifiSwitch);
+        withdrawNoticeIfWifiOff();
         StatusHub.setListener(this::render);
         render(StatusHub.current());
     }
@@ -78,7 +93,31 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         StatusHub.setListener(null);
+        getContentResolver().unregisterContentObserver(wifiSwitch);
         super.onStop();
+    }
+
+    /** 연결이 끝나고 남아 있는 알림을 거두고 화면에서 이어 보여 준다. 그사이 앱이 종료되었어도 알림은 남아 있다. */
+    private void takeOverNotice() {
+        LinkStatus status = StatusHub.current();
+        if (status.running()) {
+            return;
+        }
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        boolean left = Arrays.stream(notifications.getActiveNotifications())
+                .anyMatch(shown -> shown.getId() == LinkService.OTHER_WIFI_NOTIFICATION_ID);
+        notifications.cancel(LinkService.OTHER_WIFI_NOTIFICATION_ID);
+        if (left) {
+            StatusHub.publish(status.withOtherWifi(LinkStatus.OtherWifi.LEFT_ON));
+        }
+    }
+
+    private void withdrawNoticeIfWifiOff() {
+        LinkStatus status = StatusHub.current();
+        if (status.otherWifi() == LinkStatus.OtherWifi.LEFT_ON
+                && !TabNetworks.isWifiSwitchOn(this)) {
+            StatusHub.publish(status.withOtherWifi(LinkStatus.OtherWifi.NONE));
+        }
     }
 
     @Override
@@ -147,7 +186,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (needsNearbyPermission()) {
-            StatusHub.publish(LinkStatus.stoppedBy(Problem.WIFI_NEEDS_PERMISSION));
+            showProblem(Problem.WIFI_NEEDS_PERMISSION);
         } else {
             askVpnConsent(); // 알림 권한은 없어도 연결된다.
         }
@@ -163,7 +202,7 @@ public final class MainActivity extends Activity {
             }
         } catch (IllegalStateException | ActivityNotFoundException e) {
             Log.w(TAG, "VPN을 쓸 수 없음", e);
-            StatusHub.publish(LinkStatus.stoppedBy(Problem.VPN_FAILED));
+            showProblem(Problem.VPN_FAILED);
         }
     }
 
@@ -183,15 +222,20 @@ public final class MainActivity extends Activity {
             if (result == RESULT_OK) {
                 askSystemPermission();
             } else {
-                StatusHub.publish(LinkStatus.stoppedBy(Problem.VPN_NEEDS_CONSENT));
+                showProblem(Problem.VPN_NEEDS_CONSENT);
             }
         } else if (request == REQUEST_SYSTEM_PERMISSION) {
             if (result == RESULT_OK) {
                 askVpnConsent(); // 설정에 다녀오는 사이 다른 VPN 앱이 켜졌을 수 있다.
             } else {
-                StatusHub.publish(LinkStatus.stoppedBy(Problem.WIFI_NEEDS_SYSTEM_PERMISSION));
+                showProblem(Problem.WIFI_NEEDS_SYSTEM_PERMISSION);
             }
         }
+    }
+
+    /** 시작하지 못한 이유를 보여 준다. 켜져 있는 Wi-Fi 안내는 그대로 둔다. */
+    private static void showProblem(Problem problem) {
+        StatusHub.publish(StatusHub.current().withProblem(problem));
     }
 
     private boolean needsNearbyPermission() {
@@ -270,10 +314,13 @@ public final class MainActivity extends Activity {
             return;
         }
         store.save(changed);
+        if (changed.wifiMode() == LinkSettings.WifiMode.EXTERNAL) {
+            PermissionService.cancel(this); // 숨김 Wi-Fi를 만들 때만 필요한 권한이다.
+        }
         if (StatusHub.current().running()) {
             LinkService.start(this);
         } else {
-            StatusHub.publish(LinkStatus.STOPPED); // 앞서 멈춘 이유는 바꾸기 전 설정의 것이다.
+            showProblem(null); // 앞서 멈춘 이유는 바꾸기 전 설정의 것이다.
         }
         showSettings(false);
     }
@@ -283,8 +330,12 @@ public final class MainActivity extends Activity {
             return;
         }
         settingsOpen = show;
+        View focused = getCurrentFocus();
+        if (focused != null) { // 글을 적던 칸이 사라져도 키보드는 저절로 닫히지 않는다.
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(focused.getWindowToken(), 0);
+        }
         findViewById(R.id.page_main).setVisibility(show ? View.GONE : View.VISIBLE);
-        findViewById(R.id.page_settings).setVisibility(show ? View.VISIBLE : View.GONE);
+        settingsPage.show(show);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (show) {
                 closeSettingsOnBack = () -> showSettings(false);
