@@ -315,16 +315,23 @@ func TestNewCodeOnThePhone(t *testing.T) {
 func TestIgnoresOthers(t *testing.T) {
 	for name, test := range map[string]struct {
 		serve func(net.Conn)
+		why   Why
 		hint  string
 	}{
-		"closed port": {nil, "192.168.49.7 is there, but nothing listens on port 7890"},
+		"closed port": {nil, Refused, "192.168.49.7 is there, but nothing listens on port 7890"},
 		"silent": {func(conn net.Conn) { io.Copy(io.Discard, conn) },
-			"192.168.49.7:7890: the server accepts connections but does not answer"},
+			Silent, "192.168.49.7:7890: the server accepts connections but does not answer"},
 		"web server": {func(conn net.Conn) {
 			conn.Read(make([]byte, 100))
 			io.WriteString(conn, "HTTP/1.1 400 Bad Request\r\n\r\n")
 			conn.Close()
-		}, "192.168.49.7:7890: the server does not speak SOCKS5"},
+		}, Silent, "192.168.49.7:7890: the server does not speak SOCKS5"},
+		"closes at once": {func(conn net.Conn) {
+			conn.Read(make([]byte, 100))
+			conn.Close()
+		}, Closed, "192.168.49.7:7890: the server closes the connection without an answer"},
+		"blocks codes": {refuseCodes,
+			Blocked, "192.168.49.7:7890: the server closes the connection instead of checking the code"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run(t, func(b *bench) {
@@ -333,8 +340,8 @@ func TestIgnoresOthers(t *testing.T) {
 				b.Configure(config("123456"))
 				b.SetNets(ap)
 				b.expect(Searching)
-				if s := b.expect(Searching); s.Msg != test.hint {
-					b.Errorf("hint %q, want %q", s.Msg, test.hint)
+				if s := b.expect(Searching); s.Why != test.why || s.Msg != test.hint {
+					b.Errorf("%q, %q, want %q, %q", s.Why, s.Msg, test.why, test.hint)
 				}
 				b.expectNothing(30 * time.Second)
 				b.net.Listen(phoneAddr, newPhone("123456").ServeConn)
@@ -342,6 +349,42 @@ func TestIgnoresOthers(t *testing.T) {
 			})
 		})
 	}
+}
+
+// refuseCodes serves like a phone that got too many wrong codes.
+func refuseCodes(conn net.Conn) {
+	conn.Read(make([]byte, 100))
+	conn.Write([]byte{5, 2})
+	conn.Read(make([]byte, 100))
+	conn.Close()
+}
+
+// The app that the user opens, and the code that they renew, make the reason go away.
+func TestReasonGoesAway(t *testing.T) {
+	run(t, func(b *bench) {
+		why := func(want Why) {
+			b.Helper()
+			if s := b.expect(Searching); s.Why != want {
+				b.Fatalf("%q, want %q", s.Why, want)
+			}
+		}
+		b.Configure(config("654321"))
+		b.SetNets(ap)
+		why("")
+		b.expectNothing(30 * time.Second)
+		b.net.Listen(phoneAddr, nil) // the phone joins the Wi-Fi
+		why(Refused)
+		b.net.Listen(phoneAddr, refuseCodes)
+		why(Blocked)
+		b.net.Listen(phoneAddr, newPhone("123456").ServeConn)
+		if s := b.expect(AuthFailed); s.Why != "" {
+			b.Errorf("still says %q", s.Why)
+		}
+		b.net.Listen(phoneAddr, refuseCodes)
+		why(Blocked)
+		b.net.Remove(phoneAddr) // the phone leaves
+		why("")
+	})
 }
 
 type deniedDialer struct{}

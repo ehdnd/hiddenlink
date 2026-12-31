@@ -33,10 +33,9 @@ public final class LinkService extends VpnService {
     private static final Handler LINK = startLinkThread();
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    // 아래 넷은 LINK 스레드에서만 쓴다.
+    // 아래 셋은 LINK 스레드에서만 쓴다.
     private LinkSession session;
     private boolean usedBefore; // 설정이 바뀌어 새로 시작하기 전의 연결을 쓴 적이 있다
-    private TrafficMeter meter = new TrafficMeter(); // 설정이 바뀌어 새로 시작해도 이어서 센다
     private int lastStartId;
 
     /** 저장된 설정으로 연결을 시작한다. 이미 돌고 있으면 바뀐 설정만 적용한다. */
@@ -113,22 +112,6 @@ public final class LinkService extends VpnService {
         super.onDestroy();
     }
 
-    private int loops;
-    private boolean looping;
-
-    /** 임시: 화면에서 대역을 번갈아 바꾸고 저장한 것과 같은 일을 되풀이한다. */
-    private void loop() {
-        if (++loops > 80) {
-            HiddenAp.note("@@@ 끝");
-            return;
-        }
-        LinkSettings saved = new SettingsStore(this).load();
-        HiddenAp.note("@@ " + loops);
-        run(new LinkSettings(saved.ssid(), saved.password(), saved.wifiMode(),
-                loops % 2 == 1 ? LinkSettings.Band.GHZ_2 : LinkSettings.Band.AUTO, saved.port(), saved.phoneAddress(), saved.dns(), saved.code()));
-        LINK.postDelayed(this::loop, 10_000 + (loops % 5) * 300);
-    }
-
     private void run(LinkSettings settings) {
         if (session != null && session.usesSameWifi(settings)) {
             session.apply(settings);
@@ -137,20 +120,13 @@ public final class LinkService extends VpnService {
         if (session != null) {
             usedBefore |= session.wasUsed();
             session.close();
-            meter.restart();
         }
-        session = new LinkSession(this, LINK, settings, meter);
+        session = new LinkSession(this, LINK, settings);
         session.start();
     }
 
     /** LINK 스레드에서 부른다. 사용자가 끊었으면 problem은 null이다. */
     void stopBecause(Problem problem) {
-        if (loops > 0 && loops <= 80) {
-            HiddenAp.note("@@@ 실패 " + problem);
-            session.close();
-            session = null;
-            return;
-        }
         if (session != null) { // 끊기 버튼은 두 번 눌릴 수 있다. 이미 끝났으면 그때 알린 것을 그대로 둔다.
             LinkStatus stopped = LinkStatus.stoppedBy(problem);
             if ((usedBefore || session.wasUsed()) && TabNetworks.isWifiSwitchOn(this)) {
@@ -159,7 +135,6 @@ public final class LinkService extends VpnService {
             session.close();
             session = null;
             usedBefore = false;
-            meter = new TrafficMeter();
             publish(stopped);
         }
         int startId = lastStartId;
@@ -173,10 +148,6 @@ public final class LinkService extends VpnService {
 
     /** LINK 스레드에서 부른다. */
     void publish(LinkStatus status) {
-        if (!looping && status.vpn()) {
-            looping = true;
-            LINK.postDelayed(this::loop, 30_000);
-        }
         main.post(() -> {
             LinkStatus before = StatusHub.current();
             StatusHub.publish(status);
@@ -188,6 +159,11 @@ public final class LinkService extends VpnService {
                 showOtherWifi(notifications, status);
             }
         });
+    }
+
+    /** 아이폰을 찾지 못한 까닭. LINK 스레드에서 부른다. */
+    void publishWhy(String why) {
+        main.post(() -> StatusHub.publishWhy(why));
     }
 
     private void showOtherWifi(NotificationManager notifications, LinkStatus status) {

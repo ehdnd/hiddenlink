@@ -178,9 +178,9 @@ func TestStrangeServers(t *testing.T) {
 		{"SOCKS4", "\x00\x5b", ErrProtocol},
 		{"unknown method", "\x05\x01", ErrProtocol},
 		{"no acceptable method", "\x05\xff", ErrAuth},
-		{"closes at once", "", io.EOF},
+		{"closes at once", "", ErrClosed},
 		{"half an answer", "\x05", io.EOF},
-		{"closes instead of checking the code", "\x05\x02", io.EOF},
+		{"closes instead of checking the code", "\x05\x02", ErrBlocked},
 	} {
 		s := serve(t, answer(test.answer), "123456")
 		err := s.Login(t.Context(), time.Second)

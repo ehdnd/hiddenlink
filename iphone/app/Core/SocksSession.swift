@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 protocol SocksSessionDelegate: AnyObject {
-    func session(from peer: NWEndpoint, to address: [UInt8]?, tried code: [UInt8]) -> CodeGuard.Verdict
+    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict
     func sessionDidEnd(_ session: SocksSession)
 }
 
@@ -15,12 +15,8 @@ final class SocksSession: @unchecked Sendable {
     /// 한 번에 읽는 최대 바이트. 방향마다 이만큼까지만 앱 메모리에 머문다.
     static let chunkSize = 64 * 1024
 
-    /// 탭이 들어온 이 iPhone의 주소. 케이블로 왔으면 nil이고, 주소와 상관없이 쓸 수 있다.
-    let address: [UInt8]?
-    /// 탭이 이 연결로 무엇이든 마지막으로 보낸 때. 처음에는 들어온 때이다.
-    private(set) var lastHeard = ContinuousClock.now
-    /// 어느 쪽으로든 무엇이 마지막으로 지나간 때.
-    private(set) var lastActivity = ContinuousClock.now
+    /// 케이블로 들어왔다. 이 iPhone의 주소가 바뀌어도 쓸 수 있다.
+    let isOnCable: Bool
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
     var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
@@ -43,12 +39,12 @@ final class SocksSession: @unchecked Sendable {
     private var frames: FrameCodec?
     private var udpRelay: UdpRelay?
 
-    init(client: NWConnection, address: [UInt8]?, egress: Egress, traffic: Traffic,
+    init(client: NWConnection, isOnCable: Bool, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
         self.client = client
-        self.address = address
+        self.isOnCable = isOnCable
         self.handshake = SocksHandshake { [weak delegate] code in
-            delegate?.session(from: client.endpoint, to: address, tried: code) ?? .refused
+            delegate?.session(from: client.endpoint, tried: code) ?? .refused
         }
         self.egress = egress
         self.traffic = traffic
@@ -254,7 +250,7 @@ final class SocksSession: @unchecked Sendable {
                    contentContext: isLast && !isFramed ? .finalMessage : .defaultMessage,
                    isComplete: true, completion: .contentProcessed { [weak self] error in
             guard let self, self.phase == .relaying else { return }
-            if error == nil { self.count(data?.count ?? 0, direction) }
+            if error == nil { self.traffic.count(data?.count ?? 0, direction) }
             if isLast || error != nil {
                 // 받는 쪽이 죽었다면 반대 방향의 읽기도 곧 실패하므로 거기서 세션이 끝난다.
                 self.openDirections -= 1
@@ -263,12 +259,6 @@ final class SocksSession: @unchecked Sendable {
                 self.pump(direction)
             }
         })
-    }
-
-    private func count(_ bytes: Int, _ direction: Traffic.Direction) {
-        traffic.count(bytes, direction)
-        lastActivity = .now
-        if direction == .up { lastHeard = lastActivity }
     }
 
     /// 두 방향을 다 넘겼으면 상대들이 끝까지 받았는지 확인하고 닫는다.
@@ -294,8 +284,9 @@ final class SocksSession: @unchecked Sendable {
         phase = .relaying
         deadline = nil
         send(SocksReply.succeeded.message)
-        let relay = UdpRelay(client: client, egress: egress, queue: queue,
-                             count: { [weak self] in self?.count($0, $1) }, onEnd: { [weak self] in self?.end() })
+        let relay = UdpRelay(client: client, egress: egress, traffic: traffic, queue: queue) { [weak self] in
+            self?.end()
+        }
         udpRelay = relay
         relay.start(with: handshake.takeRemainder())
     }

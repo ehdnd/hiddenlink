@@ -37,13 +37,25 @@ const (
 	Up         State = "up"
 )
 
+// Why says what keeps us from finding a server, in the words of the control
+// protocol. It is empty while there is nothing to say.
+type Why string
+
+const (
+	Refused Why = "refused" // a host is there, but nothing listens on the port
+	Silent  Why = "silent"  // something listens, but does not answer or does not speak SOCKS5
+	Closed  Why = "closed"  // something listens, but ends every connection at once
+	Blocked Why = "blocked" // it ends them once it has the code, as after too many wrong ones
+)
+
 // Status is what the app gets to see.
 type Status struct {
 	State State
 	Addr  netip.AddrPort // of the server, if there is one
 	UDP   socks.UDPMode
 	RTT   time.Duration
-	Msg   string // a hint about what is wrong
+	Why   Why    // only while Searching
+	Msg   string // a hint about what is wrong, for the log
 }
 
 // Config says how to find and use the server.

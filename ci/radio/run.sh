@@ -8,7 +8,7 @@
 set -euo pipefail
 ENGINE=$(realpath "$1"); cd "$(dirname "$0")"
 SSID=hl-4821 PASS=k7m2q9x4w8n3
-URL=http://azure.archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz # 약 1.8MB
+URL=http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz # 약 1.8MB
 WORK="$(mktemp -d)"; FAILED=0
 say() { printf '%s\n' "$*"; }
 check() { if [ "$1" = "$2" ]; then say "PASS  $3"; else say "FAIL  $3 (기대 $2, 실제 $1)"; FAILED=1; fi; }

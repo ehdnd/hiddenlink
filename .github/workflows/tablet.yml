@@ -41,7 +41,7 @@ jobs:
           path: ci/tablet/other-vpn/build/other-vpn.apk
           retention-days: 1
   emulator:
-    name: 되풀이 API ${{ matrix.api }} ${{ matrix.n }}
+    name: 에뮬레이터 API ${{ matrix.api }} ${{ matrix.image }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -49,11 +49,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: "33", image: google_apis, n: a }
-          - { api: "33", image: google_apis, n: b }
-          - { api: "34", image: google_apis, n: a }
-          - { api: "35", image: google_apis, n: a }
-          - { api: "37.0", image: google_apis, n: a }
+          - { api: "33", image: google_apis }
+          - { api: "34", image: google_apis }
+          - { api: "35", image: google_apis }
+          - { api: "36", image: google_apis_playstore } # 디버깅용이 아닌 정식 빌드
+          - { api: "37.0", image: google_apis }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
@@ -66,5 +66,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: shots-${{ matrix.api }}-${{ matrix.n }}
+          name: shots-${{ matrix.api }}
           path: shots

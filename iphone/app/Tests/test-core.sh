@@ -8,8 +8,6 @@ portable=()
 for file in "$here"/Core/*.swift "$here"/App/*.swift; do
   if [ "$(grep '^import' "$file")" = "import Foundation" ]; then portable+=("$file"); fi
 done
-# 인터페이스를 다루는 것은 macOS에서만 시험한다.
-if [ "$(uname)" = Darwin ]; then portable+=("$here"/Core/{InterfaceAddress,LinkAddress}.swift); fi
 
 mkdir -p "$here/build"
 "${SWIFTC:-swiftc}" -swift-version 5 -module-name CoreTests "${portable[@]}" "$here/Tests/main.swift" \

@@ -18,18 +18,9 @@ struct Subnet: Hashable {
     var address: [UInt8]
     var mask: [UInt8]
 
-    var prefixLength: Int { mask.reduce(0) { $0 + $1.nonzeroBitCount } }
-
     func contains(_ other: [UInt8]) -> Bool {
         other.count == address.count
             && address.indices.allSatisfy { (address[$0] ^ other[$0]) & mask[$0] == 0 }
-    }
-}
-
-extension [Subnet] {
-    /// 이 iPhone의 주소와 대역 가운데 peer가 있는 대역에서 쓰는 이 iPhone의 주소. 대역이 겹치면 시스템이 길을 고를 때처럼 좁은 쪽이다.
-    func ownAddress(facing peer: [UInt8]) -> [UInt8]? {
-        filter { $0.contains(peer) }.max { $0.prefixLength < $1.prefixLength }?.address
     }
 }
 

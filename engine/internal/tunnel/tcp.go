@@ -25,21 +25,17 @@ const (
 
 	idleKeepAlive = 5 * time.Minute
 
-	probeTime = 5 * time.Second
+	probeTime = 4 * time.Second
 )
 
 // ProxyKeepAlive checks idle connections to the phone, because a phone that was
 // restarted knows nothing of them, and the apps wait for messages that never
-// come. The phone keeps a connection for a minute while it is away. By then the
-// system has asked up to five times in vain, and probing adds three. The count
-// has to be higher, or the system gives up what the phone still has. A phone that
-// stays away is given up sooner by the link.
-var ProxyKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 10}
+// come.
+var ProxyKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4}
 
-// probing makes the system ask at once on an idle connection, and up to three
-// times until there is an answer: the link may still be poor, and the phone
-// limits how many resets it sends. ProxyKeepAlive is back after probeTime.
-var probing = net.KeepAliveConfig{Enable: true, Idle: probeTime, Interval: 2 * time.Second, Count: ProxyKeepAlive.Count}
+// probing makes the system send a probe at once on a connection that has been
+// idle for a second.
+var probing = net.KeepAliveConfig{Enable: true, Idle: time.Second, Interval: 15 * time.Second, Count: 4}
 
 // halfClosedAlive is how often we check whether an app that has ended its side
 // still wants the rest. The system drops such connections of apps that are gone
@@ -101,15 +97,14 @@ func (t *Tunnel) forwardTCP(r *tcp.ForwarderRequest, target netip.AddrPort) {
 
 	t.Stats.TCP.Add(1)
 	defer t.Stats.TCP.Add(-1)
-	reset := func() {
+	stopReset := context.AfterFunc(ctx, func() {
 		app.endpoint.Abort()
 		proxy.SetLinger(0)
 		proxy.Close()
-	}
-	stopReset := context.AfterFunc(ctx, reset)
+	})
 	defer stopReset()
 	defer t.probeLater(proxy)()
-	t.relay(app, proxy, reset)
+	t.relay(app, proxy, cancel)
 }
 
 // probeLater includes a connection in what Probe checks, until the returned
@@ -125,40 +120,22 @@ func (t *Tunnel) probeLater(proxy *net.TCPConn) (forget func()) {
 	}
 }
 
-// Probe asks the phone about the TCP connections that have been quiet, after it
-// has been away. It may have given up some of them, and could not tell us. An
-// app that is waiting for data would not learn that for minutes. When there is
-// data on the way, the system asks nothing, but sends that again.
+// Probe asks the phone about every TCP connection, after it has been away. It
+// may have given up some of them, and could not tell us. An app that is waiting
+// for data would not learn that for minutes.
 func (t *Tunnel) Probe() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for proxy := range t.proxies {
-		ask(proxy)
+		proxy.SetKeepAliveConfig(probing)
 	}
-	t.probes++
-	latest := t.probes
 	time.AfterFunc(probeTime, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if t.probes != latest {
-			return // the phone was away again and is being asked again
-		}
 		for proxy := range t.proxies {
 			proxy.SetKeepAliveConfig(ProxyKeepAlive)
 		}
 	})
-}
-
-// ask sets the idle time last. The system may ask as soon as it knows that, and
-// plans the next question by the interval it knows then: once in a while that was
-// still the old one, and a dead connection stayed unnoticed for two minutes.
-func ask(proxy interface {
-	SetKeepAliveConfig(net.KeepAliveConfig) error
-}) {
-	rest := probing
-	rest.Idle = -1 // as it is
-	proxy.SetKeepAliveConfig(rest)
-	proxy.SetKeepAliveConfig(probing)
 }
 
 func (t *Tunnel) waitForLink(ctx context.Context) (*link.Path, error) {
@@ -232,8 +209,7 @@ func (c *appConn) lostBefore(done <-chan struct{}) bool {
 }
 
 // relay copies in both directions until both have ended. The end of one is
-// passed on and leaves the other open; an error resets both connections before
-// relay returns, because the app would take an orderly close for the end.
+// passed on and leaves the other open; an error resets both connections.
 func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 	upDone, downDone := make(chan struct{}), make(chan struct{})
 	go func() {

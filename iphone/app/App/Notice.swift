@@ -10,16 +10,15 @@ enum Notice: String {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// 개인용 핫스팟으로도 받고 있으면 둘 가운데 무엇이 끊겼는지 알 수 없다.
-    func post(after delay: TimeInterval, acceptsTethering: Bool = false) {
+    func post(after delay: TimeInterval) {
         let content = UNMutableNotificationContent()
         switch self {
         case .tabletLost:
-            content.title = "태블릿과 연결 끊김"
-            content.body = acceptsTethering ? "Wi-Fi나 개인용 핫스팟 확인" : "Wi-Fi 설정에서 태블릿의 숨김 Wi-Fi에 다시 연결"
+            content.title = "탭과 연결이 끊겼습니다"
+            content.body = "설정 > Wi-Fi에서 탭의 숨김 Wi-Fi에 다시 연결해 주세요. USB나 블루투스로 쓰고 있었다면 그 연결을 봐 주세요."
         case .suspended:
-            content.title = "히든링크 멈춤"
-            content.body = "눌러서 다시 켜기"
+            content.title = "히든링크가 멈췄습니다"
+            content.body = "이 알림을 눌러 앱을 열면 다시 작동합니다."
         }
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
