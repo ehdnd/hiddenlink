@@ -132,6 +132,7 @@ final class SocksServer: @unchecked Sendable {
         status.port = listener?.port?.rawValue ?? configuration.port
         status.linkAddress = link?.text
         status.isSelfAssigned = link?.isSelfAssigned ?? false
+        status.entrance = configuration.entrance
         status.addresses = Set(link?.subnets.map(\.address) ?? [])
         status.cellular = cellular
         status.hasVpn = hasVpn

@@ -488,7 +488,11 @@ func TestProbe(t *testing.T) {
 	}
 	b.tunnel.Probe()
 	expectIdle(probeTime)
-	time.Sleep(probeTime + 100*time.Millisecond)
+	time.Sleep(probeTime / 2)
+	b.tunnel.Probe()
+	time.Sleep(probeTime * 3 / 4)
+	expectIdle(probeTime) // the end of the first check must not end the second one
+	time.Sleep(probeTime * 3 / 10)
 	expectIdle(ProxyKeepAlive.Idle) // otherwise every idle connection would keep the phone awake
 }
 
