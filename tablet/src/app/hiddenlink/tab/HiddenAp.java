@@ -207,6 +207,7 @@ final class HiddenAp {
             new WifiManager.LocalOnlyHotspotCallback() {
         @Override
         public void onStarted(WifiManager.LocalOnlyHotspotReservation started) {
+            shutdown.changed(true); // 방송이 늦거나 오지 않는 기기에서도, 끈 뒤에는 기다리게 한다
             if (closed) {
                 shutdown.closed(SystemClock.elapsedRealtime());
                 started.close();

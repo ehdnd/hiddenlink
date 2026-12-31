@@ -109,10 +109,10 @@ http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어
 }
 fetch_directly() { http "$1" "$2" | head -1 | grep " $3 "; }
 fetch() { vpn && fetch_directly "$@"; } # VPN이 없어도 탭의 일반 Wi-Fi로는 되므로 VPN부터 본다
-download() { # 1.8 MB를 받는다. 그 서버가 답하지 않는 때가 드물게 있다
-  local size
-  for _ in 1 2 3; do
-    size=$(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트"
+download() { # 1.8 MB를 받는다. archive.ubuntu.com의 주소 열두 개 가운데 답하지 않는 것이 있을 때가 있다. azure는 러너와 같은 곳에 있는 사본이다
+  local host size
+  for host in azure.archive.ubuntu.com archive.ubuntu.com azure.archive.ubuntu.com; do
+    size=$(http $host /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트 ($host)"
     [ "$size" -gt 1000000 ] && return
   done
 }
