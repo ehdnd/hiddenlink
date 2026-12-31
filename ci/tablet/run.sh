@@ -109,10 +109,10 @@ http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어
 }
 fetch_directly() { http "$1" "$2" | head -1 | grep " $3 "; }
 fetch() { vpn && fetch_directly "$@"; } # VPN이 없어도 탭의 일반 Wi-Fi로는 되므로 VPN부터 본다
-download() { # 1.8 MB를 받는다. 그 서버가 답하지 않는 때가 드물게 있다
-  local size
-  for _ in 1 2 3; do
-    size=$(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트"
+download() { # 1.8 MB를 받는다. archive.ubuntu.com의 주소 열두 개 가운데 답하지 않는 것이 있을 때가 있다. azure는 러너와 같은 곳에 있는 사본이다
+  local host size
+  for host in azure.archive.ubuntu.com archive.ubuntu.com azure.archive.ubuntu.com; do
+    size=$(http $host /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트 ($host)"
     [ "$size" -gt 1000000 ] && return
   done
 }
@@ -254,38 +254,54 @@ check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
+step '탭의 인터넷'
+netstats; WIFI_USED=$(used 1); VPN_USED=$(used 17); echo "지금까지 기록된 양: Wi-Fi $WIFI_USED, VPN $VPN_USED"
+check 'VPN이 열림' vpn
+check '웹 요청' fetch 1.1.1.1 / 301
+check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
+check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
+download
+TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴' see "$TOTAL" 5; shot total
+step '탭에 다른 인터넷이 하나도 없을 때'
+adb shell svc data disable
+check '남은 것은 VPN뿐' wait_for 15 no_other_internet
+check '웹 요청' fetch 1.1.1.1 / 301
+check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
+check '화면을 떠났다가 와도 연결되어 있음' eval 'leave_and_return; see "^연결되었습니다$" 10'
 
-step '대역을 되풀이해 바꾸기'
+step '탭의 Wi-Fi 사용량'
+netstats; echo "내려받은 뒤 기록된 양: Wi-Fi $(used 1), VPN $(used 17)"
+check '쓴 만큼 사용량이 기록되기는 함' [ "$(used 17)" != "$VPN_USED" ]
+check 'Wi-Fi 사용량은 그대로임' [ "$(used 1)" = "$WIFI_USED" ]
+check '일반 Wi-Fi 경고가 나오지 않음' not warned
+
+if [ "$ROOT" ]; then
+  check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
+  check '그래도 Wi-Fi 사용량은 그대로임' not_recorded
+
+  step '엔진이 갑자기 죽었을 때'
+  adb shell 'su 0 kill -9 $(pidof libhlengine.so)'
+  check 'VPN은 열린 채로 있음' vpn
+  check '웹 요청이 다시 됨' wait_for 10 fetch 1.1.1.1 / 301
+  check '다시 연결되었다고 나옴' see '^연결되었습니다$' 10
+fi
+
+
+step '연결된 채로 대역을 되풀이해 바꾸기'
 record() { adb shell su 0 cat /data/data/$PKG/files/ap.txt; }
-: >"$SHOTS/log.txt"; END=$((SECONDS + 1000))
-while [ $SECONDS -lt $END ]; do # 시험이 하는 것처럼 로그를 읽고 화면을 읽는다
-  adb logcat -d -v time -s HiddenLink:V >>"$SHOTS/log.txt"; $UI text . >/dev/null; last_log HiddenLink '기다림' >/dev/null
-  record >"$SHOTS/ap.txt"; grep '@@@ 끝' "$SHOTS/ap.txt" >/dev/null && break
+dropped() { adb logcat -b events -d -v time | grep -a 'liblog'; } # 앱이 적었지만 시스템이 받지 못한 줄의 수
+END=$((SECONDS + 1500)); ROUND=0; MISSED=0
+while [ $SECONDS -lt $END ]; do
+  ROUND=$((ROUND + 1)); band=자동; [ $((ROUND % 2)) = 0 ] || band='2\.4 GHz'
+  tap '^설정$' 10 >/dev/null; tap "^$band\$" 10 >/dev/null
+  if run_until_log 15 HiddenLink '다 꺼지기를 기다림' tap '^저장$' 15 >/dev/null; then echo "@@R $ROUND ok"
+  else
+    MISSED=$((MISSED + 1)); echo "@@R $ROUND MISS $(adb shell date '+%m-%d_%H:%M:%S.%3N')"; echo '-- 파일에 적은 것'; record | tail -30
+    echo '-- 로그'; adb logcat -d -v time -s HiddenLink:V | tail -40 | cut -c1-200; echo '-- 받지 못한 줄'; dropped | tail -8
+  fi
+  see '^연결되었습니다$' 40 || { echo '다시 연결되지 않음'; $UI text . | head -20; }
 done
-sleep 5; adb logcat -d -v time -s HiddenLink:V >>"$SHOTS/log.txt"; record >"$SHOTS/ap.txt"
-echo "@@AP"; cat "$SHOTS/ap.txt"; echo "@@APEND"
-python3 -I - "$SHOTS/ap.txt" "$SHOTS/log.txt" <<'END'
-import re, sys
-record = [re.match(r'(\d+) #(\d+) (.*)', l) for l in open(sys.argv[1], encoding='utf-8')]
-record = [(int(m[1]), int(m[2]), m[3]) for m in record if m]
-logged = set(map(int, re.findall(r'HiddenLink\(\s*\d+\): #(\d+) ', open(sys.argv[2], encoding='utf-8', errors='replace').read())))
-missing = [(n, x) for t, n, x in record if n not in logged]
-print(f'적은 것 {len(record)}줄, 로그에 없는 것 {len(missing)}줄: {missing[:40]}')
-rounds = []; 
-for t, n, x in record:
-    if x.startswith('@@ '): rounds.append([])
-    if rounds: rounds[-1].append((t, n, x))
-bad = []
-for i, r in enumerate(rounds, 1):
-    closed = [t for t, n, x in r if x.startswith('닫음')]
-    if not closed: continue
-    asked = [(t, x) for t, n, x in r if x.startswith('요청')]
-    waits = [t for t, n, x in r if x == '기다림']
-    if not waits or (asked and waits[0] > asked[0][0]): bad.append((i, 'no wait'))
-    if any(x.startswith('실패 closed=false') and '대역 1' in x for t, n, x in r): bad.append((i, 'failed'))
-print(f'되풀이 {len(rounds)}번, 이상한 것 {len(bad)}: {bad}')
-for i in sorted({b[0] for b in bad})[:12]:
-    t0 = rounds[i - 1][0][0]
-    for r in rounds[max(0, i - 2):i]: print('  '.join(f'{(t - t0) / 1000:.2f} #{n} {x}' for t, n, x in r)); print('--')
-END
+echo "되풀이 $ROUND, 줄이 없던 것 $MISSED"
+echo '-- 받지 못한 줄이 있다는 기록 (모든 앱)'; dropped | tail -40; echo "앱 $(adb shell pidof $PKG)"
+record >"$SHOTS/ap.txt"; echo '@@AP'; cat "$SHOTS/ap.txt"; echo '@@APEND'
 exit 0

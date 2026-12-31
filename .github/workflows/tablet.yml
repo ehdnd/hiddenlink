@@ -53,9 +53,16 @@ jobs:
           - { api: "33", image: google_apis, n: b }
           - { api: "33", image: google_apis, n: c }
           - { api: "33", image: google_apis, n: d }
+          - { api: "33", image: google_apis, n: e }
+          - { api: "33", image: google_apis, n: f }
+          - { api: "33", image: google_apis, n: g }
+          - { api: "33", image: google_apis, n: h }
+          - { api: "33", image: google_apis, n: i }
+          - { api: "33", image: google_apis, n: j }
           - { api: "34", image: google_apis, n: a }
+          - { api: "34", image: google_apis, n: b }
           - { api: "35", image: google_apis, n: a }
-          - { api: "37.0", image: google_apis, n: a }
+          - { api: "35", image: google_apis, n: b }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
