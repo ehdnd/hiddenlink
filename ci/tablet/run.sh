@@ -206,7 +206,6 @@ tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
 type_text 127.0.0.1; shot settings
 check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; check '키보드가 열려 있음' keyboard
 tap '^저장$' 10; sleep 1; check '저장하면 키보드가 닫힘' wait_for 5 not keyboard
-shot after-saving; finish # 임시
 
 if [ "$SDK" -lt 33 ]; then # 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓰는 판
   step '다른 핫스팟으로 연결'

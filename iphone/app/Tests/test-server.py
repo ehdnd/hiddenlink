@@ -992,6 +992,15 @@ def test_who_comes_is_more_important_than_who_left():
             flip_the_switch()
 
 
+def test_turning_the_switch_off_is_no_loss():
+    """The user did that. The log of the server must not say that the tablet is lost."""
+    with hotspot_at("172.20.10.1"):
+        flip_the_switch()
+        with enter("172.20.10.1", TcpTarget(echo).port):
+            time.sleep(1.5)  # The server tells its state once a second.
+            flip_the_switch()
+
+
 def test_the_switch_does_nothing_to_who_is_still_welcome():
     with open_tunnel(options.target_ip, TcpTarget(echo).port, server=options.target_ip) as connection:
         flip_the_switch()
@@ -1005,7 +1014,8 @@ NO_CELLULAR = [test_without_cellular_nothing_gets_out]
 CABLE = [test_who_came_by_cable_is_not_forgotten, test_connections_and_changing_addresses,
          test_a_tablet_that_left_with_its_address]
 CLOSED = [test_the_hotspot_is_closed_unless_asked]
-SWITCH = [test_the_switch_for_the_hotspot, test_who_comes_is_more_important_than_who_left]
+SWITCH = [test_the_switch_for_the_hotspot, test_who_comes_is_more_important_than_who_left,
+          test_turning_the_switch_off_is_no_loss]
 OPEN_SWITCH = [test_the_switch_does_nothing_to_who_is_still_welcome]
 
 

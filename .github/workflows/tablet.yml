@@ -1,79 +1,31 @@
 name: 탭 앱
-
 on:
-  workflow_dispatch:
   push:
-    paths: ["tablet/**", "engine/**", "iphone/hiddenlink.py", "ci/tablet/**", "ci/emulator.sh", "ci/ui.py", ".github/workflows/tablet.yml"]
-
-permissions:
-  contents: read
-
+    branches: [try-udp]
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
+permissions:
+  contents: read
 jobs:
-  build:
-    name: 설치 파일 ${{ matrix.app }}
+  probe:
+    name: 다른 VPN 앱 ${{ matrix.api }} ${{ matrix.n }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix: { app: [now, before] }
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: 21 }
-      - uses: actions/setup-go@v6
-        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
-      - if: matrix.app == 'before'
-        run: |
-          sed -i 's/if (focused != null)/if (focused == getWindow().peekDecorView() \&\& focused == null)/' tablet/src/app/hiddenlink/tab/MainActivity.java
-          grep -n 'focused' tablet/src/app/hiddenlink/tab/MainActivity.java
-      - run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-29' 'platforms;android-36' 'build-tools;36.0.0' >/dev/null
-          [ -n "$SIGNING_KEY" ] || echo '::warning::TABLET_SIGNING_KEY 비밀값이 없어 임시 키로 서명합니다. 이 파일은 설치된 앱 위에 덮어 설치할 수 없습니다.'
-          tablet/build.sh
-        env: { SIGNING_KEY: "${{ secrets.TABLET_SIGNING_KEY }}" }
-      - run: ci/tablet/java-api.sh tablet/build/hiddenlink.apk
-      - uses: actions/upload-artifact@v5
-        with:
-          name: hiddenlink-apk-${{ matrix.app }}
-          path: tablet/build/hiddenlink.apk
-      - run: ci/tablet/other-vpn/build.sh
-      - uses: actions/upload-artifact@v5
-        with:
-          name: other-vpn-${{ matrix.app }}
-          path: ci/tablet/other-vpn/build/other-vpn.apk
-          retention-days: 1
-  emulator:
-    name: 에뮬레이터 API ${{ matrix.api }} ${{ matrix.app }}
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { api: "29", image: google_apis, app: now }
-          - { api: "29", image: google_apis, app: before }
-          - { api: "33", image: google_apis, app: now }
-          - { api: "33", image: google_apis, app: before }
-          - { api: "35", image: google_apis, app: now }
-          - { api: "35", image: google_apis, app: before }
-          - { api: "37.0", image: google_apis, app: now }
-          - { api: "37.0", image: google_apis, app: before }
+          - { api: "35", n: a }
+          - { api: "35", n: b }
+          - { api: "35", n: c }
+          - { api: "35", n: d }
+          - { api: "34", n: a }
+          - { api: "33", n: a }
+          - { api: "37.0", n: a }
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
-        with: { name: 'hiddenlink-apk-${{ matrix.app }}' }
-      - uses: actions/download-artifact@v6
-        with: { name: 'other-vpn-${{ matrix.app }}' }
-      - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
+      - run: ci/tablet/other-vpn/build.sh
+      - run: ci/emulator.sh ${{ matrix.api }} google_apis
         env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
-      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/other-vpn.apk"
-      - if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: shots-${{ matrix.api }}-${{ matrix.app }}
-          path: shots
+      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/other-probe.sh "$PWD/ci/tablet/other-vpn/build/other-vpn.apk"

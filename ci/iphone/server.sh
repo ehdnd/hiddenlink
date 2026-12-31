@@ -34,7 +34,7 @@ python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && py
 ((TETHERING)) && cat "$LOGS/tethering.log"
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&
   grep -q 'address=none .*tablet=connected cable=true' "$LOGS/closed.log" && ! grep -q 'cable=false.*connections=[1-9]' "$LOGS/closed.log" &&
-  python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --switch $SWITCHED; CLOSED=$?
+  python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --switch $SWITCHED && ! grep -q 'lost=true' "$LOGS/closed.log"; CLOSED=$?
 # 다른 프로그램이 쓰고 있으면 못 연다고 알리고, 비면 저절로 연다.
 python3 -c 'import socket, time; busy = socket.create_server(("", 7895)); print("ready", flush=True); time.sleep(60)' >"$LOGS/port.log" & HOLDER=$!
 for _ in {1..100}; do [ -s "$LOGS/port.log" ] && break; sleep 0.1; done
