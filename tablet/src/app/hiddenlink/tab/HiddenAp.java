@@ -55,6 +55,19 @@ final class HiddenAp {
 
     /** 시스템이 알려 주는 것들. 앱에 하나씩만 있다. 끊고 바로 다시 시작하면 서비스까지 새로 뜨기 때문이다. link 스레드에서만 쓴다. */
     private static ApShutdown shutdown;
+    private static int notes;
+    private static java.io.FileOutputStream record;
+
+    /** 임시: 로그에도 적고 파일에도 적는다. 로그는 빠질 수 있다. */
+    static void note(String text) {
+        String line = "#" + ++notes + " " + text;
+        Log.i(TAG, line);
+        try {
+            record.write((SystemClock.elapsedRealtime() + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            Log.e(TAG, "적지 못함", e);
+        }
+    }
     private static final ApInterface onAir = new ApInterface();
 
     private final WifiManager wifi; // 시스템 콜백은 이 객체를 약하게만 참조하므로 여기서 붙잡아 둔다.
@@ -71,6 +84,13 @@ final class HiddenAp {
     private boolean closed;
 
     HiddenAp(Context context, WifiManager wifi, Handler link, LinkSettings settings, Listener listener) {
+        if (record == null) {
+            try {
+                record = new java.io.FileOutputStream(new java.io.File(context.getApplicationContext().getFilesDir(), "ap.txt"), true);
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
         if (shutdown == null) {
             shutdown = watchShutdown(context.getApplicationContext(), link);
         }
@@ -91,9 +111,11 @@ final class HiddenAp {
         }
         if (shutdown.isGoingOn(SystemClock.elapsedRealtime())) {
             Log.i(TAG, "전에 켠 숨김 Wi-Fi가 다 꺼지기를 기다림");
+            note("기다림");
             link.postDelayed(this::start, SHUTDOWN_POLL_MS);
             return;
         }
+        note("요청 대역 " + bandsToTry.element() + " on=" + shutdown.on());
         shutdown.requested();
         onAir.changed(null); // 새 Wi-Fi의 이름은 아직 모른다. 옛 Wi-Fi가 꺼졌다는 소식을 놓쳤을 수도 있다.
         try {
@@ -110,6 +132,7 @@ final class HiddenAp {
 
     void close() {
         closed = true;
+        note("닫음 reservation=" + (reservation != null) + " on=" + shutdown.on());
         shutdown.closed(SystemClock.elapsedRealtime());
         if (reservation != null) {
             reservation.close();
@@ -127,6 +150,7 @@ final class HiddenAp {
         app.registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                note("방송 상태 " + intent.getIntExtra(EXTRA_AP_STATE, 0) + " 방식 " + intent.getIntExtra(EXTRA_AP_MODE, 0) + " 이름 " + intent.getStringExtra(EXTRA_AP_INTERFACE));
                 if (intent.getIntExtra(EXTRA_AP_MODE, 0) == AP_MODE_LOCAL_ONLY) {
                     int state = intent.getIntExtra(EXTRA_AP_STATE, 0);
                     watched.changed(state != AP_STATE_DISABLED && state != AP_STATE_FAILED);
@@ -207,6 +231,7 @@ final class HiddenAp {
             new WifiManager.LocalOnlyHotspotCallback() {
         @Override
         public void onStarted(WifiManager.LocalOnlyHotspotReservation started) {
+            note("켜짐 closed=" + closed);
             if (closed) {
                 shutdown.closed(SystemClock.elapsedRealtime());
                 started.close();
@@ -222,6 +247,7 @@ final class HiddenAp {
 
         @Override
         public void onFailed(int reason) {
+            note("실패 closed=" + closed + " 이유 " + reason + (closed ? "" : " 대역 " + bandsToTry.element()));
             if (closed) {
                 return;
             }
@@ -236,6 +262,7 @@ final class HiddenAp {
 
         @Override
         public void onStopped() {
+            note("멈춤 closed=" + closed);
             if (!closed) {
                 listener.onWifiStopped();
             }
