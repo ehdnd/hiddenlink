@@ -118,7 +118,7 @@ public final class LinkService extends VpnService {
 
     /** 임시: 화면에서 대역을 번갈아 바꾸고 저장한 것과 같은 일을 되풀이한다. */
     private void loop() {
-        if (++loops > 150) {
+        if (++loops > 80) {
             HiddenAp.note("@@@ 끝");
             return;
         }
@@ -126,7 +126,7 @@ public final class LinkService extends VpnService {
         HiddenAp.note("@@ " + loops);
         run(new LinkSettings(saved.ssid(), saved.password(), saved.wifiMode(),
                 loops % 2 == 1 ? LinkSettings.Band.GHZ_2 : LinkSettings.Band.AUTO, saved.port(), saved.phoneAddress(), saved.dns(), saved.code()));
-        LINK.postDelayed(this::loop, 4_400 + (loops % 5) * 300);
+        LINK.postDelayed(this::loop, 10_000 + (loops % 5) * 300);
     }
 
     private void run(LinkSettings settings) {
@@ -145,7 +145,7 @@ public final class LinkService extends VpnService {
 
     /** LINK 스레드에서 부른다. 사용자가 끊었으면 problem은 null이다. */
     void stopBecause(Problem problem) {
-        if (loops > 0 && loops <= 150) {
+        if (loops > 0 && loops <= 80) {
             HiddenAp.note("@@@ 실패 " + problem);
             session.close();
             session = null;

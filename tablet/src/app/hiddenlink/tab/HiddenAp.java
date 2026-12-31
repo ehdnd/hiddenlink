@@ -150,6 +150,9 @@ final class HiddenAp {
         app.registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                if (intent != null) { // 임시: 방송이 오지 않는 기기인 셈 친다
+                    return;
+                }
                 note("방송 상태 " + intent.getIntExtra(EXTRA_AP_STATE, 0) + " 방식 " + intent.getIntExtra(EXTRA_AP_MODE, 0) + " 이름 " + intent.getStringExtra(EXTRA_AP_INTERFACE));
                 if (intent.getIntExtra(EXTRA_AP_MODE, 0) == AP_MODE_LOCAL_ONLY) {
                     int state = intent.getIntExtra(EXTRA_AP_STATE, 0);
@@ -231,6 +234,7 @@ final class HiddenAp {
             new WifiManager.LocalOnlyHotspotCallback() {
         @Override
         public void onStarted(WifiManager.LocalOnlyHotspotReservation started) {
+            shutdown.changed(true); // 방송이 늦거나 오지 않는 기기에서도, 끈 뒤에는 기다리게 한다
             note("켜짐 closed=" + closed);
             if (closed) {
                 shutdown.closed(SystemClock.elapsedRealtime());

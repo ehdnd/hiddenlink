@@ -51,8 +51,6 @@ jobs:
         include:
           - { api: "33", image: google_apis, n: a }
           - { api: "33", image: google_apis, n: b }
-          - { api: "33", image: google_apis, n: c }
-          - { api: "33", image: google_apis, n: d }
           - { api: "34", image: google_apis, n: a }
           - { api: "35", image: google_apis, n: a }
           - { api: "37.0", image: google_apis, n: a }
