@@ -95,6 +95,10 @@ debugging_off() { [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\
 debugging_set_by() { # 무선 디버깅을 마지막으로 켜거나 끈 앱. 시스템은 설정마다 누가 바꿨는지 적어 둔다
   adb shell dumpsys settings | sed -n 's/.* name:adb_wifi_enabled pkg:\([^ ]*\) .*/\1/p' | head -1
 }
+ask() { # 앱이 권한을 묻게 한다. 시스템의 권한 앱이 마침 그때 갱신되면 묻는 창도 함께 꺼지는데, 그때는 다시 누른다
+  tap '^연결 시작$' 10; sleep 2; see "$ALLOW" 6 && return
+  adb logcat -b events -d | grep 'wm_finish_activity.*GrantPermissionsActivity,proc died' && tap '^연결 시작$' 10 && see "$ALLOW" 10
+}
 type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 빠뜨리거나 한글 키보드가 순서를 바꿀 때가 있다
   local i
   for _ in 1 2 3; do
@@ -241,7 +245,7 @@ if [ "$ROOT" ]; then
 fi
 
 step '연결 시작'
-tap '^연결 시작$' 10; sleep 2; shot runtime-permission
+check '권한을 물음' ask; shot runtime-permission
 tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2
 step 'VPN 허락'
 shot vpn; check '시스템이 VPN을 허락받음' tap "$OK" 8; sleep 2
@@ -287,11 +291,16 @@ if [ "$ROOT" ]; then
 fi
 
 step '연결된 채로 숨김 Wi-Fi의 설정을 바꿨을 때'
-for band in '2\.4 GHz' 자동; do
+# 느린 컴퓨터에서는 앱이 켜 달라고 할 때 옛 Wi-Fi가 이미 다 꺼져 있을 수 있고, 안드로이드가 기록 한 줄을 잃는 때도 드물게 있다
+WAIT='다 꺼지기를 기다림' TOO_SOON='실패: 대역 1'; WAITS=0; EARLIER=$(last_log HiddenLink "$TOO_SOON")
+for band in '2\.4 GHz' 자동 '2\.4 GHz' 자동; do
   tap '^설정$' 10; check "주파수를 바꿈: $band" tap "^$band\$" 10
-  check '켜 둔 것이 다 꺼지기를 기다려 다시 켬' run_until_log 15 HiddenLink '다 꺼지기를 기다림' tap '^저장$' 15
+  before=$(last_log HiddenLink "$WAIT"); check '저장함' tap '^저장$' 15
+  wait_for 5 has_new_log HiddenLink "$WAIT" "$before" && WAITS=$((WAITS + 1))
   check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 done
+echo "네 번 가운데 기다린 것 $WAITS번"; check '켜 둔 것이 다 꺼지기를 기다려 다시 켬' [ $WAITS -gt 0 ]
+check '너무 일찍 켜 달라고 한 적이 없음' not has_new_log HiddenLink "$TOO_SOON" "$EARLIER"
 check '오간 양은 이어서 셈' see "$TOTAL" 5
 
 step '연결 끊기'
@@ -474,7 +483,7 @@ if [ "$SDK" -ge 36 ]; then
   adb uninstall $PKG >/dev/null; adb shell svc wifi disable; adb install "$APK" >/dev/null
   check 'Wi-Fi가 꺼짐' wait_for 10 not on_wifi
   open_app; sleep 2; tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15; type_text 127.0.0.1; tap '^저장$' 10; sleep 1
-  tap '^연결 시작$' 10; sleep 2; tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2; tap "$OK" 8; sleep 2
+  check '권한을 물음' ask; tap "$ALLOW" 6; sleep 1; tap "$ALLOW" 4; sleep 2; tap "$OK" 8; sleep 2
   check 'PC로 받는 방법을 먼저 보여 줌' see '^PC로 받기 \(권장\)$' 0; shot permission-pc
   COMMAND=$($UI text . | grep -m1 '^adb shell am instrument'); echo "화면에 나온 명령: $COMMAND"
   check '화면을 대신 조작하는 도구가 권한을 빌림' take_permission -e tool true; attach 25 run_on_pc
