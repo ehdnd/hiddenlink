@@ -23,13 +23,13 @@ grep -q 'cellular=detour' "$LOGS/detour.log" && ! grep -q 'cellular=\(detour\|av
     https://www.apple.com/library/test/success.html; DETOUR=$?
 # 케이블로 온 탭은 주소가 없어도 받고, 핫스팟이 생기고 바뀌고 사라져도 끊지 않는다. 코드를 묻고 간 것도 잊지 않는다.
 # 핫스팟의 주소가 없는 동안에는 핫스팟으로 온 탭이 있거나 다녀갔다고 하지 않는다. 주소가 돌아오면 지켜 둔 연결도 바로 세지만,
-# 탭이 그 뒤로 보낸 것이 없는 연결은 마지막으로 무엇이 지나간 지 20초가 되면 뺀다.
-H=172.20.10.1
-STORY="none:withoutCode:true:0 .*none:wrongCode:true:0 .*none:connected:true:0 .*none:absent:false:0 $H:connected:false:2 $H:connected:false:3 "
-STORY+="$H:connected:false:4 $H:connected:false:3 $H:connected:false:4 $H:connected:false:3 .*172.20.10.17:connected:true:"
+# 탭이 그 뒤로 보낸 것이 없는 연결은 마지막으로 무엇이 지나간 지 20초가 되면 뺀다. 줄 끝의 true와 false는 탭과 끊겼다고 알릴지이다.
+STORY="none:withoutCode:true:0:false .*none:wrongCode:true:0:false .*none:connected:true:0:false .*none:absent:false:0:true "
+for COUNT in 2 3 4 3 4 3; do STORY+="172.20.10.1:connected:false:$COUNT:false "; done
+STORY+=".*172.20.10.17:connected:true:[^ ]*:false .*172.20.10.33:connected:false:1:false 172.20.10.33:absent:false:0:true "
 python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 --cable && python3 Tests/test-server.py --server 127.0.0.1:7894 --code 123456 &&
   ! grep 'address=none .*tablet=\(connected\|withoutCode\) cable=false' "$LOGS/tethering.log" &&
-  sed -n 's/.*address=\([^ ]*\) .*tablet=\([^ ]*\) cable=\([^ ]*\) connections=\([0-9]*\).*/\1:\2:\3:\4/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
+  sed -En 's/.*address=([^ ]*) .*tablet=([^ ]*) cable=([^ ]*) connections=([^ ]*) lost=([^ ]*) .*/\1:\2:\3:\4:\5/p' "$LOGS/tethering.log" | uniq | tr '\n' ' ' |
     grep -E "$STORY"; TETHERING=$?
 ((TETHERING)) && cat "$LOGS/tethering.log"
 python3 Tests/test-server.py --server 127.0.0.1:7896 --code 123456 --closed-hotspot &&

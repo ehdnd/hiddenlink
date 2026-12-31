@@ -31,7 +31,10 @@ leave_and_return() { # 홈 화면으로 나갔다가 앱을 다시 연다. 느�
   adb shell input keyevent HOME; wait_for 20 not in_front; sleep 3; open_app; wait_for 20 in_front
 }
 saved_wifi() { adb shell cmd wifi list-networks | grep AndroidWifi >/dev/null; }
-on_wifi() { adb shell cmd wifi status | grep 'connected to' >/dev/null; }
+on_wifi() { # Android 10에는 cmd wifi status가 없다
+  if [ "$SDK" -lt 30 ]; then adb shell dumpsys connectivity | grep 'NetworkAgentInfo.*WIFI.*state: CONNECTED' >/dev/null
+  else adb shell cmd wifi status | grep 'connected to' >/dev/null; fi
+}
 pairing_kept() { [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]; }
 last_log() { adb logcat -d -v time -s "$1" | grep -E "$2" | tail -1; } # <앱> <글자>: 앱이 그렇게 적은 마지막 기록
 borrowed() { # 살아 있는 앱에 셸이 붙어 있고, 마지막으로 붙었을 때 권한을 빌렸는가
@@ -114,7 +117,10 @@ LEFT_ON='^태블릿의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
 ap_ready() { [ "$(ap_broadcast)" ]; }
-add_interface() { adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'; }
+add_interface() { # Android 10의 커널에는 dummy가 없다
+  adb shell 'su 0 ip link add hs0 type dummy 2>/dev/null || { su 0 ip link add hs0 type veth peer name hs1; su 0 ip link set hs1 up; }
+    su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'
+}
 sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
 send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
   wait_for 20 ap_ready || { echo '탭이 만든 Wi-Fi에 주소가 없음'; return 1; }
@@ -130,6 +136,15 @@ broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거
     grep -A 25 "Process: $PKG"
 }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
+keyboard() { adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; }
+finish() {
+  step '앱의 기록'
+  check '앱이 죽거나 응답하지 않은 적이 없음' not broke
+  adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
+  adb logcat -b crash -d | tail -30
+  tail -n 30 "$PHONE_LOG" | tr '\r' '\n' | tail -30
+  exit $FAILED
+}
 
 at_wireless_debugging() { # 시험이 화면을 넘기지 않아도 보이는가
   local screen; screen=$($UI text .)
@@ -189,7 +204,25 @@ step '아이폰 주소를 이 컴퓨터로 정하기'
 open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
 type_text 127.0.0.1; shot settings
-check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; tap '^저장$' 10; sleep 1
+check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; check '키보드가 열려 있음' keyboard
+tap '^저장$' 10; sleep 1; check '저장하면 키보드가 닫힘' wait_for 5 not keyboard
+shot after-saving; finish # 임시
+
+if [ "$SDK" -lt 33 ]; then # 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓰는 판
+  step '다른 핫스팟으로 연결'
+  tap '^연결 시작$' 10; sleep 2; check '시스템이 VPN을 허락받음' tap "$OK" 8
+  check '핫스팟을 켜라고 함' see '^숨김 핫스팟을 켜 주세요$' 15; shot hotspot-off
+  add_interface # 핫스팟 자리
+  check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456; tap "$OK" 8
+  check '연결됨' see '^연결되었습니다$' 25; shot connected
+  check '일반 Wi-Fi에도 붙어 있다고 경고함' see '^태블릿이 일반 Wi-Fi에도 연결되어 있습니다$' 5
+  check '웹 요청' fetch 1.1.1.1 / 301; check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
+  check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
+  adb shell su 0 ip link del hs0; check '핫스팟이 꺼지면 다시 켜라고 함' see '^숨김 핫스팟을 켜 주세요$' 15
+  add_interface; check '다시 켜면 이어짐' see '^연결되었습니다$' 40; check '웹 요청' fetch 1.1.1.1 / 301
+  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; check 'VPN이 닫힘' wait_for 10 not vpn
+  finish
+fi
 
 if [ "$ROOT" ]; then
   step '이 판에 없는 연결 방식이 저장되어 있을 때'
@@ -457,9 +490,4 @@ if [ "$SDK" -ge 36 ]; then
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
 fi
 
-step '앱의 기록'
-check '앱이 죽거나 응답하지 않은 적이 없음' not broke
-adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
-adb logcat -b crash -d | tail -30
-tail -n 30 "$PHONE_LOG" | tr '\r' '\n' | tail -30
-exit $FAILED
+finish

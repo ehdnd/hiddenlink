@@ -95,6 +95,7 @@ final class HiddenAp {
             return;
         }
         shutdown.requested();
+        onAir.changed(null); // 새 Wi-Fi의 이름은 아직 모른다. 옛 Wi-Fi가 꺼졌다는 소식을 놓쳤을 수도 있다.
         try {
             request(configuration(settings, bandsToTry.element()));
         } catch (InvocationTargetException e) {

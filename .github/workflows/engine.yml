@@ -13,18 +13,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  bench:
-    name: 되풀이 ${{ matrix.full }} ${{ matrix.n }}
+  unit:
+    name: 단위 시험
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4]
-        full: ["", "1"]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: test -z "$(gofmt -l engine)" && cd engine && go vet ./... && go test -race ./...
+      - run: cd iphone && python3 -m unittest test_hiddenlink
+  bench:
+    name: 가상망 (탭, 아이폰, 인터넷)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: cd engine && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/engine" .
-      - run: uname -r; ss -V; sudo env "PATH=$PATH" FULL=${{ matrix.full }} SECONDS_TO_RUN=640 bench/run.sh "$RUNNER_TEMP/engine"
+      - run: sudo bench/run.sh "$RUNNER_TEMP/engine"

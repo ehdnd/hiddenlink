@@ -75,6 +75,7 @@ type Tunnel struct {
 	closed   bool
 	sessions map[netip.AddrPort]*session // UDP, by the app's socket
 	proxies  map[*net.TCPConn]struct{}   // to the phone, one for every TCP connection of an app
+	probes   int                         // how many times Probe was called
 }
 
 // Start takes over the tun device, even if it returns an error.
