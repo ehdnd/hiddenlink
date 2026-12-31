@@ -46,6 +46,6 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 ./topo.sh up
-timeout 300 ip netns exec tab python3 scenarios.py --engine "$engine" ${sing_box:+--sing-box "$sing_box"} \
+timeout 900 ip netns exec tab python3 scenarios.py --engine "$engine" ${sing_box:+--sing-box "$sing_box"} \
   --work "$work" 9>&- &
 wait $!  # unlike a program in the foreground, this lets a signal through to the trap

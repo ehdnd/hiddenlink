@@ -69,6 +69,7 @@ type bed struct {
 
 	mu       sync.Mutex
 	services map[uint16]func(*net.TCPConn)
+	silent   netip.AddrPort // takes TCP connections but never answers
 }
 
 // fixedLink is a Link that tests switch by hand.
@@ -229,6 +230,9 @@ func (b *bed) serve(port uint16, f func(*net.TCPConn)) {
 func (b *bed) dialInternet(target netip.AddrPort) (net.Conn, error) {
 	b.mu.Lock()
 	serve := b.services[target.Port()]
+	if target == b.silent {
+		serve = func(c *net.TCPConn) { io.Copy(io.Discard, c) }
+	}
 	b.mu.Unlock()
 	if serve == nil {
 		return nil, fakephone.Refusal(5)
@@ -385,6 +389,41 @@ func TestResetByApp(t *testing.T) {
 	eventually(t, "the flow ends", func() bool { return b.stats.TCP.Load() == 0 && b.phone.Open.Load() == 0 })
 }
 
+// An app that has ended its side and reads the answer must not take a reset for
+// the end of it. That was a race, hence the many connections.
+func TestResetOfHalfClosed(t *testing.T) {
+	b := newBed(t, socks.UDPNone)
+	b.serve(portHold, func(c *net.TCPConn) {
+		io.Copy(io.Discard, c)
+		io.WriteString(c, "a part of the answer")
+		time.Sleep(2 * time.Millisecond)
+		c.SetLinger(0)
+		c.Close()
+	})
+	var wg sync.WaitGroup
+	var wrong atomic.Int64
+	for range 16 {
+		wg.Go(func() {
+			for range 250 {
+				conn, err := b.tryDial(portHold)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.CloseWrite()
+				if _, err := io.ReadAll(conn); err == nil {
+					wrong.Add(1)
+				}
+				conn.Close()
+			}
+		})
+	}
+	wg.Wait()
+	if n := wrong.Load(); n > 0 {
+		t.Errorf("%d broken answers looked complete", n)
+	}
+}
+
 // The network stack reports a reset only once. Whoever comes later must not take
 // it for the end of the data.
 func TestResetIsNotTheEnd(t *testing.T) {
@@ -420,6 +459,37 @@ func TestResetIsNotTheEnd(t *testing.T) {
 	if _, err := app.Read(make([]byte, 1)); err == nil || err == io.EOF {
 		t.Errorf("read %v, want an error", err)
 	}
+}
+
+func TestProbe(t *testing.T) {
+	b := newBed(t, socks.UDPNone)
+	conn := b.dial(portEcho)
+	io.WriteString(conn, "x")
+	io.ReadFull(conn, make([]byte, 1))
+	expectIdle := func(want time.Duration) {
+		t.Helper()
+		b.tunnel.mu.Lock()
+		defer b.tunnel.mu.Unlock()
+		if len(b.tunnel.proxies) != 1 {
+			t.Fatalf("%d connections to the phone, want 1", len(b.tunnel.proxies))
+		}
+		for proxy := range b.tunnel.proxies {
+			raw, err := proxy.SyscallConn()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw.Control(func(fd uintptr) {
+				got, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_KEEPIDLE)
+				if err != nil || got != int(want/time.Second) {
+					t.Errorf("asks after %d idle seconds (%v), want %v", got, err, want)
+				}
+			})
+		}
+	}
+	b.tunnel.Probe()
+	expectIdle(probeTime)
+	time.Sleep(probeTime + 100*time.Millisecond)
+	expectIdle(ProxyKeepAlive.Idle) // otherwise every idle connection would keep the phone awake
 }
 
 func TestManyConnections(t *testing.T) {
@@ -601,7 +671,8 @@ func TestCloseWithOpenFlows(t *testing.T) {
 		for range 10 {
 			io.WriteString(b.dial(portEcho), "x")
 		}
-		go b.tryDial(portEcho) // may be in the middle of its handshake
+		tablet := b.tablet
+		go tablet.DialTCP(t.Context(), netip.AddrPortFrom(website, portEcho)) // may be in the middle of its handshake
 		for range 10 {
 			socket, err := b.tablet.DialUDP(netip.AddrPortFrom(website, 443))
 			if err != nil {
@@ -627,12 +698,19 @@ func TestCloseWithOpenFlows(t *testing.T) {
 	}
 }
 
-func openFiles(t *testing.T) int {
+// openFiles counts the descriptors, except for the pipes that Go keeps for the
+// next time that somebody copies from one socket to another, like our phone.
+func openFiles(t *testing.T) (count int) {
 	files, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(files)
+	for _, file := range files {
+		if target, err := os.Readlink("/proc/self/fd/" + file.Name()); err == nil && !strings.HasPrefix(target, "pipe:") {
+			count++
+		}
+	}
+	return count
 }
 
 func TestBrokenDevice(t *testing.T) {

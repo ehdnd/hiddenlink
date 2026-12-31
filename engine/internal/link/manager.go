@@ -21,6 +21,8 @@ const (
 	learnInterval    = 60 * time.Second // between attempts to get UDP or pipelining to work
 	doubtInterval    = 10 * time.Second // between UDP probes that traffic asks for
 
+	busyUplink = 16 << 10 // so many bytes go up during a probe when it had to wait behind them
+
 	graceTime = 60 * time.Second // until the connections through a lost server are given up
 )
 
@@ -68,6 +70,7 @@ type Options struct {
 	Received func() uint64 // how many bytes have arrived through the server so far
 	Uploaded func() uint64 // how many bytes TCP connections have sent through it so far
 	Report   func(Status)  // is called for every change
+	Returned func()        // is called when the server answers again after a while; it may have dropped connections
 	Log      func(level, format string, args ...any)
 }
 
@@ -239,6 +242,9 @@ func (m *Manager) Run(ctx context.Context) {
 		found := &session{server: server, received: m.Received()}
 		if s != nil && server.Addr == last && (s.expiry == nil || s.expiry.Stop()) {
 			found.life, found.end = s.life, s.end // its old connections may still work
+			if s.expiry != nil {
+				m.Returned()
+			}
 		} else {
 			if s != nil {
 				s.end()
@@ -327,6 +333,9 @@ func (m *Manager) watch(in input, s *session) {
 				misses++
 				interval = recheckInterval
 			} else {
+				if misses > 0 {
+					m.Returned()
+				}
 				misses = 0
 				if !s.online {
 					interval = offlineInterval
@@ -390,7 +399,7 @@ func (m *Manager) probe(ctx context.Context, in input, s *session) error {
 	if err := m.login(ctx, s); err != nil {
 		return err
 	}
-	if s.online && m.Uploaded() != uploaded {
+	if s.online && !errors.Is(err, socks.NetworkUnreachable) && m.Uploaded()-uploaded >= busyUplink {
 		return nil // a long upload fills a weak uplink, and the probe waits behind it
 	}
 	s.online = false

@@ -1,22 +1,33 @@
 import Foundation
 
-// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. Wi-Fi가 아닌 연결도 받는다.
+// 앱과 같은 서버를 명령줄에서 돌리는 시험용 프로그램. 따로 정하지 않으면 어디서 온 연결이든 받는다.
+// 표준 입력에 여섯 자리 숫자를 한 줄 쓰면 그것을 새 코드로 삼는다.
 
 let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
     let usage = """
         잘못된 인자: \(options.rejected.joined(separator: " "))
-        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any]
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering | --wifi] [--link bridge100] [--check]
 
         """
     FileHandle.standardError.write(Data(usage.utf8))
     exit(2)
 }
 
+if options.check {
+    CellularCheck.run(alias: options.cellularAlias) { report in
+        print(report)
+        exit(0)
+    }
+    dispatchMain()
+}
+
 var configuration = ServerConfiguration(code: options.code ?? PairingCode.generate())
 configuration.port = options.port ?? configuration.port
-configuration.wifiOnly = false
+configuration.entrance = options.tethering ? .tethering : options.wifi ? .wifiAndCable : .anywhere
 configuration.cellularOnly = !options.anyEgress
+configuration.cellularAlias = options.cellularAlias
+configuration.linkAlias = options.linkAlias
 
 setvbuf(stdout, nil, _IOLBF, 0)
 print("code \(configuration.code)")
@@ -28,8 +39,22 @@ server.onStatus = { status in
     } else {
         print("not listening: \(status.listener)", terminator: " ")
     }
-    print("address=\(status.wifiAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet)",
+    print("address=\(status.linkAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet) cable=\(status.isOnCable)",
           "connections=\(status.connections) up=\(status.up) down=\(status.down)")
 }
 server.start()
+Thread.detachNewThread {
+    while let line = readLine() {
+        if PairingCode.isValid(line) { server.changeCode(to: line) }
+    }
+}
+
+// 앱의 스위치처럼, 켜 둔 채로 개인용 핫스팟으로 받기를 켜고 끈다.
+signal(SIGUSR1, SIG_IGN)
+let entranceSwitch = DispatchSource.makeSignalSource(signal: SIGUSR1)
+entranceSwitch.setEventHandler {
+    configuration.entrance = configuration.entrance == .tethering ? .wifiAndCable : .tethering
+    server.changeEntrance(to: configuration.entrance)
+}
+entranceSwitch.activate()
 dispatchMain()

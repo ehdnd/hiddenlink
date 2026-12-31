@@ -23,7 +23,7 @@ func probeInternet(ctx context.Context, server *socks.Server, resolvers []netip.
 	ctx, cancel := context.WithTimeout(ctx, internetTimeout)
 	defer cancel()
 	start := time.Now()
-	_, err := dns.First(ctx, server, resolvers, dns.Query(probeName))
+	_, _, err := dns.First(ctx, server, resolvers, dns.Query(probeName))
 	return time.Since(start), err
 }
 

@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 protocol SocksSessionDelegate: AnyObject {
-    func session(from peer: NWEndpoint, tried code: [UInt8]) -> CodeGuard.Verdict
+    func session(from peer: NWEndpoint, to address: [UInt8]?, tried code: [UInt8]) -> CodeGuard.Verdict
     func sessionDidEnd(_ session: SocksSession)
 }
 
@@ -15,6 +15,12 @@ final class SocksSession: @unchecked Sendable {
     /// 한 번에 읽는 최대 바이트. 방향마다 이만큼까지만 앱 메모리에 머문다.
     static let chunkSize = 64 * 1024
 
+    /// 탭이 들어온 이 iPhone의 주소. 케이블로 왔으면 nil이고, 주소와 상관없이 쓸 수 있다.
+    let address: [UInt8]?
+    /// 탭이 이 연결로 무엇이든 마지막으로 보낸 때. 처음에는 들어온 때이다.
+    private(set) var lastHeard = ContinuousClock.now
+    /// 어느 쪽으로든 무엇이 마지막으로 지나간 때.
+    private(set) var lastActivity = ContinuousClock.now
     var isRelaying: Bool { phase == .relaying && openDirections > 0 }
     var isWaitingForCode: Bool { handshake.isWaitingForCode }
 
@@ -29,16 +35,20 @@ final class SocksSession: @unchecked Sendable {
     private var handshake: SocksHandshake
     private var clientHasFinished = false
     private var upstream: NWConnection?
+    private var destination: Destination?
     /// 마지막 조각까지 넘긴 방향.
     private var finished: Set<Traffic.Direction> = []
     private var openDirections = 2
+    /// 탭과 프레임으로 주고받을 때 탭이 보낸 것을 읽는다. 받은 그대로 넘기는 연결이면 nil.
+    private var frames: FrameCodec?
     private var udpRelay: UdpRelay?
 
-    init(client: NWConnection, egress: Egress, traffic: Traffic,
+    init(client: NWConnection, address: [UInt8]?, egress: Egress, traffic: Traffic,
          queue: DispatchQueue, delegate: SocksSessionDelegate) {
         self.client = client
+        self.address = address
         self.handshake = SocksHandshake { [weak delegate] code in
-            delegate?.session(from: client.endpoint, tried: code) ?? .refused
+            delegate?.session(from: client.endpoint, to: address, tried: code) ?? .refused
         }
         self.egress = egress
         self.traffic = traffic
@@ -82,7 +92,7 @@ final class SocksSession: @unchecked Sendable {
         case .failed where finished.contains(.down):
             endIfClosed()
         case .waiting, .failed, .cancelled:
-            end(broken: phase == .relaying)
+            end(broken: phase == .connecting || phase == .relaying)
         default:
             break
         }
@@ -114,11 +124,14 @@ final class SocksSession: @unchecked Sendable {
             close(sending: reply, finishing: false)
         case .close(let reply):
             close(sending: reply)
-        case .connect(let destination):
-            if destination.host == .name(UotCodec.magicName) {
-                startUdpRelay()
-            } else {
+        case .connect(let destination, let inFrames):
+            if destination.host != .name(UotCodec.magicName) {
+                if inFrames { frames = FrameCodec() }
                 connect(to: destination)
+            } else if inFrames {
+                close(sending: SocksReply.badCommand.message)
+            } else {
+                startUdpRelay()
             }
         }
     }
@@ -161,6 +174,7 @@ final class SocksSession: @unchecked Sendable {
         phase = .connecting
         deadline = .now + .seconds(10)
         self.upstream = upstream
+        self.destination = destination
         upstream.stateUpdateHandler = { [weak self] state in self?.upstreamDidChange(to: state) }
         upstream.start(queue: queue)
     }
@@ -169,7 +183,7 @@ final class SocksSession: @unchecked Sendable {
         switch (phase, state) {
         case (.connecting, .ready):
             startRelay()
-        case (.connecting, .waiting) where upstream?.isWakingCellular == true:
+        case (.connecting, .waiting(let error)) where mayRecover(from: error):
             break  // 연결 제한 시간까지 기다린다.
         case (.connecting, .waiting(let error)), (.connecting, .failed(let error)):
             // 거절이나 경로 없음은 .failed가 아니라 .waiting으로 온다. 나아지기를 기다리지 않는다.
@@ -183,6 +197,11 @@ final class SocksSession: @unchecked Sendable {
         }
     }
 
+    private func mayRecover(from error: NWError) -> Bool {
+        guard let upstream, let destination else { return false }
+        return egress.mayRecover(upstream, to: destination, from: error)
+    }
+
     private func startRelay() {
         phase = .relaying
         deadline = nil
@@ -191,9 +210,9 @@ final class SocksSession: @unchecked Sendable {
         if early.isEmpty && !clientHasFinished {
             pump(.up)
         } else {
-            forward(early, isLast: clientHasFinished, .up)
+            relay(early, isComplete: clientHasFinished, .up)
         }
-        pump(.down)
+        if phase == .relaying { pump(.down) }
     }
 
     /// 한 방향 중계. 읽은 조각을 다 보낸 다음에야 더 읽으므로 느린 쪽에 맞춰 저절로 늦춰진다.
@@ -204,19 +223,38 @@ final class SocksSession: @unchecked Sendable {
             if data == nil && error != nil {
                 self.end(broken: true)
             } else {
-                self.forward(data, isLast: isComplete, direction)
+                self.relay(data, isComplete: isComplete, direction)
             }
+        }
+    }
+
+    private func relay(_ data: Data?, isComplete: Bool, _ direction: Traffic.Direction) {
+        guard direction == .up, frames != nil else { return forward(data, isLast: isComplete, direction) }
+        guard let payload = try? frames?.decode(data ?? Data()), let hasEnded = frames?.hasEnded,
+              !isComplete || hasEnded && finished.contains(.down) else { return end(broken: true) }
+        guard hasEnded || !payload.isEmpty else { return pump(.up) }
+        forward(payload, isLast: hasEnded, .up)
+        if hasEnded && !isComplete { awaitDisconnect() }
+    }
+
+    /// 프레임으로 주고받는 탭은 다 보낸 뒤에도 연결을 열어 둔다. 이쪽이 끝을 보내기 전에 끊으면 받기를 그만둔 것이다.
+    private func awaitDisconnect() {
+        client.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] data, _, _, _ in
+            guard let self, self.phase == .relaying else { return }
+            if data?.isEmpty == false || !self.finished.contains(.down) { self.end(broken: true) }
         }
     }
 
     private func forward(_ data: Data?, isLast: Bool, _ direction: Traffic.Direction) {
         let sink = direction == .up ? upstream : client
+        let isFramed = direction == .down && frames != nil
         if isLast { finished.insert(direction) }
         // finalMessage를 끝내면 FIN이 나간다. 반대 방향은 그대로 열려 있다.
-        sink?.send(content: data, contentContext: isLast ? .finalMessage : .defaultMessage,
+        sink?.send(content: isFramed ? FrameCodec.encode(data ?? Data(), isLast: isLast) : data,
+                   contentContext: isLast && !isFramed ? .finalMessage : .defaultMessage,
                    isComplete: true, completion: .contentProcessed { [weak self] error in
             guard let self, self.phase == .relaying else { return }
-            if error == nil { self.traffic.count(data?.count ?? 0, direction) }
+            if error == nil { self.count(data?.count ?? 0, direction) }
             if isLast || error != nil {
                 // 받는 쪽이 죽었다면 반대 방향의 읽기도 곧 실패하므로 거기서 세션이 끝난다.
                 self.openDirections -= 1
@@ -225,6 +263,12 @@ final class SocksSession: @unchecked Sendable {
                 self.pump(direction)
             }
         })
+    }
+
+    private func count(_ bytes: Int, _ direction: Traffic.Direction) {
+        traffic.count(bytes, direction)
+        lastActivity = .now
+        if direction == .up { lastHeard = lastActivity }
     }
 
     /// 두 방향을 다 넘겼으면 상대들이 끝까지 받았는지 확인하고 닫는다.
@@ -237,6 +281,10 @@ final class SocksSession: @unchecked Sendable {
             end()
         } else if deadline == nil {
             deadline = .now + .seconds(5)
+            // 프레임으로 끝을 알린 연결에는 아직 FIN을 보내지 않았다.
+            if frames != nil {
+                client.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+            }
         }
     }
 
@@ -246,9 +294,8 @@ final class SocksSession: @unchecked Sendable {
         phase = .relaying
         deadline = nil
         send(SocksReply.succeeded.message)
-        let relay = UdpRelay(client: client, egress: egress, traffic: traffic, queue: queue) { [weak self] in
-            self?.end()
-        }
+        let relay = UdpRelay(client: client, egress: egress, queue: queue,
+                             count: { [weak self] in self?.count($0, $1) }, onEnd: { [weak self] in self?.end() })
         udpRelay = relay
         relay.start(with: handshake.takeRemainder())
     }

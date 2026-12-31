@@ -5,18 +5,27 @@ The targets are small servers in this process. They listen on the machine's own
 network address, because the server must refuse loopback destinations.
 """
 import argparse
+import collections
+import contextlib
 import hashlib
 import ipaddress
 import os
+import queue
+import random
+import resource
+import signal
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
 import traceback
 
 MAGIC_NAME = "sp.v2.udp-over-tcp.arpa"
+FRAMED = 0x81
 TIMEOUT = 15
+NETMASK = "255.255.255.240"
 
 
 # Targets
@@ -31,7 +40,7 @@ class TcpTarget:
     def accept(self):
         while True:
             connection, _ = self.listener.accept()
-            connection.settimeout(60)
+            connection.settimeout(120)  # Some connections are left alone for more than a minute.
             threading.Thread(target=self.serve, args=(connection,), daemon=True).start()
 
     def serve(self, connection):
@@ -110,12 +119,12 @@ def request(host, port, command=1):
     return bytes([5, command, 0]) + address(host, port)
 
 
-def connect():
-    return socket.create_connection(options.server, timeout=TIMEOUT)
+def connect(host=None):
+    return socket.create_connection((host or options.server[0], options.server[1]), timeout=TIMEOUT)
 
 
-def signed_in():
-    connection = connect()
+def signed_in(server=None):
+    connection = connect(server)
     connection.sendall(b"\5\1\2")
     assert receive(connection, 2) == b"\5\2"
     connection.sendall(credentials())
@@ -129,9 +138,9 @@ def reply(connection):
     return answer[1]
 
 
-def open_tunnel(host, port):
-    connection = signed_in()
-    connection.sendall(request(host, port))
+def open_tunnel(host, port, command=1, server=None):
+    connection = signed_in(server)
+    connection.sendall(request(host, port, command))
     result = reply(connection)
     assert result == 0, f"reply {result}"
     return connection
@@ -364,6 +373,196 @@ def test_many_connections():
         connection.close()
 
 
+# Connections with the data in frames, for ways that cannot carry the end of one direction
+
+def framed(data, end=True):
+    """Frames of random length, up to the longest one that is allowed. The empty frame is the end of the direction."""
+    frames = []
+    while data:
+        size = random.choice([1, random.randint(1, 65536), 65536])
+        frames.append(struct.pack(">I", len(data[:size])) + data[:size])
+        data = data[size:]
+    return b"".join(frames) + (bytes(4) if end else b"")
+
+
+def receive_frames(connection):
+    """Everything up to the end of the direction. It is an error if the connection ends before that."""
+    data = bytearray()
+    while length := struct.unpack(">I", receive(connection, 4))[0]:
+        assert length <= 65536, f"a frame of {length} bytes"
+        data += receive(connection, length)
+    return bytes(data)
+
+
+def test_framed_client_finishes_first():
+    port = TcpTarget(digest_after_eof).port
+    data = os.urandom(300_000)
+    with open_tunnel(options.target_ip, port, FRAMED) as connection:
+        connection.sendall(framed(data))
+        assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
+        start = time.monotonic()
+        expect_closed(connection)
+        assert time.monotonic() - start < 3, "both directions have ended, so nothing is left to wait for"
+
+
+def test_framed_target_finishes_first():
+    received = queue.Queue()
+
+    def goodbye_then_listen(connection):
+        connection.sendall(b"bye")
+        connection.shutdown(socket.SHUT_WR)
+        time.sleep(1)
+        received.put(digest_of(connection))
+
+    data = os.urandom(3_000_000)
+    with open_tunnel(options.target_ip, TcpTarget(goodbye_then_listen).port, FRAMED) as connection:
+        assert receive_frames(connection) == b"bye"
+        connection.sendall(framed(data))
+        # Both directions have ended, so this device leaves at once. The target still reads.
+    assert received.get(timeout=TIMEOUT) == hashlib.sha256(data).hexdigest(), "the upload was cut"
+
+
+def test_framed_early_data_and_nothing():
+    for data in (b"", b"early", os.urandom(200_000)):
+        with connect() as connection:
+            target = request(options.target_ip, TcpTarget(digest_after_eof).port, FRAMED)
+            connection.sendall(b"\5\1\2" + credentials() + target + framed(data))
+            assert receive(connection, 4) == b"\5\2\1\0"
+            assert reply(connection) == 0
+            assert receive_frames(connection).decode() == hashlib.sha256(data).hexdigest()
+            expect_closed(connection)
+    with open_tunnel(options.target_ip, TcpTarget(digest_of).port, FRAMED) as connection:
+        connection.sendall(bytes(4))
+        assert receive_frames(connection) == b""
+        expect_closed(connection)
+
+
+def test_framed_byte_by_byte():
+    with open_tunnel(options.target_ip, TcpTarget(echo).port, FRAMED) as connection:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for number, byte in enumerate(b"\0\0\0\3abc\0\0\0\1d"):
+            connection.sendall(bytes([byte]))
+            time.sleep(0.002)
+            if number == 4:  # the first byte of a frame does not wait for the others
+                assert receive(connection, 5) == b"\0\0\0\1a"
+        connection.sendall(bytes(4))
+        assert receive_frames(connection) == b"bcd"
+        expect_closed(connection)
+
+
+def test_framed_bulk_in_both_directions():
+    data = os.urandom(32 << 20)
+
+    def send_and_receive(connection):
+        sender = threading.Thread(target=lambda: (connection.sendall(data), connection.shutdown(socket.SHUT_WR)))
+        sender.start()
+        received.put(digest_of(connection))
+        sender.join()
+
+    received = queue.Queue()
+    frames = framed(data)
+    start = time.monotonic()
+    with open_tunnel(options.target_ip, TcpTarget(send_and_receive).port, FRAMED) as connection:
+        sender = threading.Thread(target=connection.sendall, args=(frames,))
+        sender.start()
+        assert receive_frames(connection) == data
+        sender.join()
+        expect_closed(connection)
+    seconds = time.monotonic() - start
+    assert received.get(timeout=TIMEOUT) == hashlib.sha256(data).hexdigest()
+    print(f"       {len(data) >> 20} MiB each way in {seconds:.2f} s, {2 * len(data) * 8 / 1e6 / seconds:.0f} Mbit/s")
+
+
+def test_framed_broken_upload_does_not_look_finished():
+    """What the target sees when the device breaks off or does not keep to the format."""
+    endings = queue.Queue()
+
+    def report_the_ending(connection):
+        try:
+            digest_of(connection)
+        except ConnectionResetError:
+            return endings.put("reset")
+        # The device has finished its direction. Has it left in the meantime?
+        for _ in range(60):
+            if connection.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                return endings.put("reset")
+            time.sleep(0.05)
+        endings.put("end")
+
+    port = TcpTarget(report_the_ending).port
+    for name, data in [("no end", framed(b"half", end=False)),
+                       ("half a frame", b"\0\0\0\7half"),
+                       ("left before the answer", framed(b"whole")),
+                       ("too long", b"\0\1\0\1"),
+                       ("data after the end", framed(b"whole") + b"\0")]:
+        with open_tunnel(options.target_ip, port, FRAMED) as connection:
+            connection.sendall(data)
+            time.sleep(0.2)
+            if name in ("too long", "data after the end"):
+                try:
+                    assert connection.recv(100) == b"", name
+                except ConnectionResetError:
+                    pass
+        ending = endings.get(timeout=TIMEOUT)
+        assert ending == "reset", f"{name}: the target saw a normal {ending}"
+
+
+def test_early_break_does_not_look_finished():
+    """The device breaks off within the few milliseconds in which the phone connects to the target and forwards the
+    first bytes. A connection without a single byte may end normally, because the system does not always reset one
+    that it was still opening."""
+    endings = queue.Queue()
+
+    def report_the_ending(connection):
+        length = 0
+        try:
+            while part := connection.recv(65536):
+                length += len(part)
+            endings.put(("end", length))
+        except ConnectionResetError:
+            endings.put(("reset", length))
+
+    port = TcpTarget(report_the_ending).port
+    for command, data in [(1, b"half"), (FRAMED, framed(b"half", end=False))]:
+        for number in range(200):
+            with connect() as connection:
+                connection.sendall(b"\5\1\2" + credentials() + request(options.target_ip, port, command) + data)
+                assert receive(connection, 4) == b"\5\2\1\0"
+                time.sleep(number % 10 * 0.0003)
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        time.sleep(1)
+        seen = [endings.get() for _ in range(endings.qsize())]
+        assert ("reset", 4) in seen and ("end", 4) not in seen, f"command {command}: {collections.Counter(seen)}"
+
+
+def test_framed_broken_download_does_not_look_finished():
+    def reset(connection):
+        connection.sendall(b"half")
+        receive(connection, 1)
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+    with open_tunnel(options.target_ip, TcpTarget(reset).port, FRAMED) as connection:
+        assert receive(connection, 8) == b"\0\0\0\4half"
+        connection.sendall(framed(b"x", end=False))
+        try:
+            data = connection.recv(100)
+        except ConnectionResetError:
+            data = b""
+        assert data == b"", f"got {data!r} after the reset"
+
+
+def test_framed_refusals():
+    with socket.create_server((options.target_ip, 0)) as listener:
+        closed_port = listener.getsockname()[1]
+    expect_refusal(options.target_ip, closed_port, 5, command=FRAMED)
+    expect_refusal("127.0.0.1", 80, 2, command=FRAMED)
+    expect_refusal(MAGIC_NAME, 0, 7, command=FRAMED)
+    for command in (0x80, 0x82):
+        expect_refusal(options.target_ip, 80, 7, command=command)
+
+
+# UDP
+
 def test_udp_with_address_in_every_frame():
     ports = [udp_target(), udp_target()]
     with open_tunnel(MAGIC_NAME, 0) as connection:
@@ -549,9 +748,253 @@ def test_codes_cannot_be_guessed():
     assert answer_to(options.code) == b""
 
 
+# The ways in. The hotspot is bridge100 here.
+
+def bridge(*arguments):
+    subprocess.run(["sudo", "ifconfig", "bridge100", *arguments], check=True)
+
+
+@contextlib.contextmanager
+def hotspot_at(address):
+    bridge("create")
+    try:
+        bridge("inet", address, "netmask", NETMASK, "up")
+        yield
+    finally:
+        bridge("destroy")
+
+
+@contextlib.contextmanager
+def entering_by_cable():
+    """One connection stays, and others come and go all the time. Nothing may happen to them."""
+    port = TcpTarget(echo).port
+    finished = threading.Event()
+    failures = []
+
+    def keep_entering():
+        while not finished.wait(0.01):
+            try:
+                open_tunnel(options.target_ip, port).close()
+            except (AssertionError, EOFError, OSError) as error:
+                failures.append(repr(error))
+
+    with open_tunnel(options.target_ip, port) as connection:
+        entering = threading.Thread(target=keep_entering)
+        entering.start()
+        try:
+            yield connection
+            assert is_alive(connection), "the connection that stayed was dropped"
+        finally:
+            finished.set()
+            entering.join()
+    assert not failures, f"{len(failures)} connections failed meanwhile: {failures[:3]}"
+
+
+def is_alive(connection):
+    try:
+        connection.sendall(b"ping")
+        return receive(connection, 4) == b"ping"
+    except (EOFError, OSError):
+        return False
+
+
+def ask_for_the_code(server=None):
+    """Like a tablet that does not know the code yet. It asks and leaves."""
+    with connect(server) as visitor:
+        visitor.sendall(b"\5\1\2")
+        assert receive(visitor, 2) == b"\5\2"
+
+
+def is_turned_away(server):
+    """Whoever is not welcome gets no answer."""
+    with connect(server) as stranger:
+        try:
+            return stranger.recv(1) == b""
+        except ConnectionResetError:
+            return True
+
+
+def enter(server, port):
+    """Whoever is welcome gets in at once, even right after the server got this address."""
+    return open_tunnel(options.target_ip, port, server=server)
+
+
+def test_connections_and_changing_addresses():
+    """The tablet on the cable does not care about addresses. A connection from the hotspot belongs to the address
+    that it came to. This may be gone for up to 60 s, and the other addresses do not matter."""
+    endings = queue.Queue()
+
+    def echo_until_dropped(connection):
+        """This device cannot see that a connection was dropped after its address is gone, but the target can."""
+        try:
+            echo(connection)
+        except ConnectionResetError:
+            endings.put("reset")
+        else:
+            endings.put("end")
+
+    block = os.urandom(1 << 16)
+    size = 60
+
+    def trickle(connection):
+        """On its way when the address goes, and done soon after. A sleep takes up to 0.13 s on GitHub's Macs."""
+        for _ in range(size):
+            connection.sendall(block)
+            time.sleep(0.05)
+        connection.shutdown(socket.SHUT_WR)
+
+    is_back = threading.Event()
+
+    def push(connection):
+        """The internet does not know whether the tablet is still there."""
+        is_back.wait()
+        time.sleep(10)
+        connection.sendall(b"push")
+        echo(connection)
+
+    # Without anybody on the cable there is nobody left as soon as the address is gone. When it is back, so are its
+    # connections. But the tablet may have left meanwhile: a connection counts for good once the tablet has sent something
+    # through it, and before that until nothing came through it for 20 s. The numbers are in the log of the server.
+    port = TcpTarget(echo).port
+    with hotspot_at("172.20.10.1"), enter("172.20.10.1", TcpTarget(push).port) as quiet, enter("172.20.10.1", port) as talking:
+        ask_for_the_code("172.20.10.1")
+        time.sleep(2.5)  # The server looks at its addresses and tells its state once a second.
+        bridge("inet", "172.20.10.1", "delete")
+        time.sleep(2.5)
+        bridge("inet", "172.20.10.1", "netmask", NETMASK)
+        is_back.set()
+        time.sleep(2.5)
+        assert is_alive(talking)
+        with enter("172.20.10.1", port):  # A new one counts, even if it never says a word.
+            time.sleep(22.5)
+            with open_tunnel(options.target_ip, port) as cable:  # What comes by cable says nothing about the hotspot.
+                for _ in range(9):
+                    time.sleep(1)
+                    assert is_alive(cable)
+                assert receive(quiet, 4) == b"push" and is_alive(quiet)
+                time.sleep(2.5)
+            time.sleep(2.5)
+        bridge("inet", "172.20.10.1", "delete")
+        time.sleep(2.5)
+
+    port = TcpTarget(echo_until_dropped).port
+    digests = queue.Queue()
+    with entering_by_cable() as cable:
+        assert is_turned_away(options.target_ip), "neither the cable nor the hotspot"
+        with hotspot_at("172.20.10.1"):
+            hotspot = enter("172.20.10.1", port)
+            download = enter("172.20.10.1", TcpTarget(trickle).port)
+            threading.Thread(target=lambda: digests.put(digest_of(download)), daemon=True).start()
+            time.sleep(1.5)
+            assert is_alive(cable) and is_alive(hotspot)
+            bridge("inet", "172.20.10.1", "delete")
+            time.sleep(3)
+            assert is_alive(cable), "dropped with the address of the hotspot"
+            bridge("inet", "172.20.10.1", "netmask", NETMASK)
+            assert is_alive(hotspot), "dropped although the address came back"
+            assert digests.get(timeout=TIMEOUT) == hashlib.sha256(block * size).hexdigest(), "the download was cut"
+            assert endings.empty(), "dropped without a reason"
+
+            # This device is somewhere else for a while. Then it has both addresses, and in the end the first one again.
+            bridge("inet", "172.20.10.1", "delete")
+            bridge("inet", "172.20.10.17", "netmask", NETMASK)
+            time.sleep(2.5)  # Now only the tablet on the cable is here. This is in the log, too.
+            elsewhere = enter("172.20.10.17", port)
+            assert is_alive(cable) and is_alive(elsewhere)
+            bridge("inet", "172.20.10.1", "netmask", NETMASK, "alias")
+            assert is_alive(hotspot), "dropped because of another address"
+            bridge("inet", "172.20.10.17", "delete")
+            assert endings.get(timeout=75) == "reset", "kept although its address is gone for good"
+            assert is_alive(cable) and is_alive(hotspot), "dropped with another address"
+        time.sleep(1.5)
+        assert is_alive(cable), "dropped with the hotspot"
+    for connection in (hotspot, download, elsewhere):
+        connection.close()
+
+
+def test_who_came_by_cable_is_not_forgotten():
+    """The iPhone may lose an address right after that. What the server says about its visitors is in its log.
+    Nobody has come from the hotspot yet."""
+    def try_a_wrong_code():
+        with connect() as visitor:
+            visitor.sendall(b"\5\1\2" + credentials("000000"))
+            assert receive(visitor, 4) == b"\5\2\1\1"
+
+    def log_in():
+        open_tunnel(options.target_ip, port).close()
+
+    port = TcpTarget(echo).port
+    for visit in (ask_for_the_code, try_a_wrong_code, log_in):
+        with hotspot_at("172.20.10.1"):
+            time.sleep(2.5)
+            visit()
+        time.sleep(2.5)
+
+
+def test_the_hotspot_is_closed_unless_asked():
+    """The cable needs no switch, but the hotspot does."""
+    with entering_by_cable(), hotspot_at("172.20.10.1"):
+        for _ in range(8):  # The server looks at its addresses once a second.
+            time.sleep(0.5)
+            assert is_turned_away("172.20.10.1")
+
+
+def flip_the_switch():
+    os.kill(options.switch or options.open_switch, signal.SIGUSR1)
+    time.sleep(0.5)  # until the signal has arrived
+
+
+def test_the_switch_for_the_hotspot():
+    """It takes effect at once and does nothing to the cable. What it cuts must not look finished."""
+    port = TcpTarget(echo).port
+    with entering_by_cable() as cable, hotspot_at("172.20.10.1"):
+        assert is_turned_away("172.20.10.1")
+        flip_the_switch()
+        with enter("172.20.10.1", port) as hotspot:
+            assert is_alive(hotspot) and is_alive(cable)
+            flip_the_switch()
+            hotspot.settimeout(2)
+            try:
+                assert False, f"not reset but {hotspot.recv(100)!r}"
+            except ConnectionResetError:
+                pass
+        assert is_turned_away("172.20.10.1")
+        assert is_alive(cable)
+
+
+def test_who_comes_is_more_important_than_who_left():
+    """There is room for 2048 connections. Those that wait for their address to come back do not take it from new ones."""
+    port = TcpTarget(echo).port
+    crowd = []
+    with hotspot_at("172.20.10.1"):
+        flip_the_switch()
+        try:
+            for _ in range(2048):
+                crowd.append(connect("172.20.10.1"))
+            assert is_turned_away("172.20.10.1"), "there is still room"
+            bridge("inet", "172.20.10.1", "delete")
+            bridge("inet", "172.20.10.17", "netmask", NETMASK)
+            enter("172.20.10.17", port).close()
+        finally:
+            for connection in crowd:
+                connection.close()
+            flip_the_switch()
+
+
+def test_the_switch_does_nothing_to_who_is_still_welcome():
+    with open_tunnel(options.target_ip, TcpTarget(echo).port, server=options.target_ip) as connection:
+        flip_the_switch()
+        time.sleep(2.5)
+        assert is_alive(connection), "dropped although it came by a way that is still open"
+
+
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
+CABLE = [test_who_came_by_cable_is_not_forgotten, test_connections_and_changing_addresses]
+CLOSED = [test_the_hotspot_is_closed_unless_asked]
+SWITCH = [test_the_switch_for_the_hotspot, test_who_comes_is_more_important_than_who_left]
+OPEN_SWITCH = [test_the_switch_does_nothing_to_who_is_still_welcome]
 
 
 def own_address():
@@ -574,18 +1017,37 @@ def main():
     parser.add_argument("--slow", action="store_true", help="also run the tests that wait for timeouts")
     parser.add_argument("--no-cellular", action="store_true",
                         help="the server runs with --egress cellular on a machine without cellular")
+    parser.add_argument("--cable", action="store_true",
+                        help="only change the address: the server runs with --tethering --link bridge100 and knows nobody yet. "
+                             "Uses sudo ifconfig")
+    parser.add_argument("--closed-hotspot", action="store_true",
+                        help="only enter from the hotspot: the server runs with --wifi --link bridge100. Uses sudo ifconfig")
+    parser.add_argument("--switch", type=int, metavar="PID",
+                        help="only flip the switch of the same server, which is process PID. Uses sudo ifconfig")
+    parser.add_argument("--open-switch", type=int, metavar="PID",
+                        help="only flip the switch of a server without --wifi and --tethering. After that it does not reach "
+                             "this machine's targets any more")
     parser.add_argument("--guessing", action="store_true",
                         help="only try many codes: the server answers nobody new for ten minutes after that")
     options = parser.parse_args()
     options.target_ip = options.target_ip or own_address()
+    resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 
     if options.no_cellular:
         tests = NO_CELLULAR
     elif options.guessing:
         tests = GUESSING
+    elif options.cable:
+        tests = CABLE
+    elif options.closed_hotspot:
+        tests = CLOSED
+    elif options.switch:
+        tests = SWITCH
+    elif options.open_switch:
+        tests = OPEN_SWITCH
     else:
         tests = [test for name, test in globals().items()
-                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING and (options.slow or test not in SLOW)]
+                 if name.startswith("test_") and test not in NO_CELLULAR + GUESSING + CABLE + CLOSED + SWITCH + OPEN_SWITCH and (options.slow or test not in SLOW)]
     failures = 0
     for test in tests:
         try:

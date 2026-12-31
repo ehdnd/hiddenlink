@@ -41,6 +41,15 @@ final class SettingsPage {
         wifiMode.setOnCheckedChangeListener((group, id) -> renderWifiMode());
     }
 
+    /**
+     * 보던 자리는 열려 있는 동안에만 저장한다. 닫힌 채로 저장하면, 시스템이 앱을 종료했다가 되살린 뒤 처음 열 때 맨 위가 아니라
+     * 그 자리에서 열린다.
+     */
+    void show(boolean show) {
+        root.setVisibility(show ? View.VISIBLE : View.GONE);
+        root.findViewById(R.id.settings_scroll).setSaveEnabled(show);
+    }
+
     void fill(LinkSettings settings) {
         wifiMode.check(settings.wifiMode() == LinkSettings.WifiMode.BUILT_IN
                 ? R.id.wifi_mode_built_in : R.id.wifi_mode_external);
@@ -55,6 +64,7 @@ final class SettingsPage {
         phoneAddress.setText(settings.phoneAddress());
         dns.setText(String.join(", ", settings.dns()));
         showIssues(Set.of());
+        root.findViewById(R.id.settings_scroll).scrollTo(0, 0); // 지난번에 보던 자리가 남아 있다.
     }
 
     /** 잘못 적은 칸이 있으면 그 아래에 이유를 보여 주고 null을 돌려준다. */

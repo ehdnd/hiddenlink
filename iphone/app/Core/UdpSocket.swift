@@ -29,9 +29,11 @@ final class UdpSocket {
         guard descriptor >= 0 else { return nil }
         var index = UInt32(interface)
         var size = Int32(Self.largestDatagram) // 기본값으로는 9KB가 넘는 데이터그램을 보낼 수 없다.
+        var on: Int32 = 1 // 앱이 멈춘 동안 시스템이 거둬 간 소켓에 보내면 SIGPIPE로 앱이 죽는다.
         guard index != 0,
               setsockopt(descriptor, Int32(IPPROTO_IP), IP_BOUND_IF, &index, socklen_t(MemoryLayout.size(ofValue: index))) == 0,
               setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout.size(ofValue: size))) == 0,
+              setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout.size(ofValue: on))) == 0,
               fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0
         else {
             Darwin.close(descriptor)
@@ -131,5 +133,49 @@ final class UdpSocket {
         guard length > 0 else { return .failure }
         let address = withUnsafeBytes(of: sender.sin_addr) { Array($0) }
         return .datagram(Destination(host: .ipv4(address), port: UInt16(bigEndian: sender.sin_port)), Data(payload))
+    }
+}
+
+/// 인터페이스에 묶은 UDP 소켓으로 DNS를 물어 답이 오는지 본다. 결과는 큐에서 한 번 알린다.
+final class UdpTrial: @unchecked Sendable {
+    private static let servers: [[UInt8]] = [[8, 8, 8, 8], [1, 1, 1, 1]]
+    /// 데이터그램은 사라질 수 있어서 여러 번 보낸다.
+    private static let rounds = 4
+
+    private let socket: UdpSocket?
+    private let queue: DispatchQueue
+    private var onEnd: ((Bool) -> Void)?
+
+    init(interface: Int, queue: DispatchQueue, onEnd: @escaping (Bool) -> Void) {
+        self.queue = queue
+        self.onEnd = onEnd
+        socket = UdpSocket(interface: interface, queue: queue)
+        socket?.receive({ [weak self] sender, _ in
+            guard case .ipv4(let address) = sender.host, Self.servers.contains(address) else { return }
+            self?.end(true)
+        }, onFailure: { [weak self] in self?.end(false) })
+        ask(Self.rounds)
+    }
+
+    /// 결과를 알리지 않고 그만둔다.
+    func cancel() {
+        onEnd = nil
+        socket?.close()
+    }
+
+    private func ask(_ rounds: Int) {
+        guard onEnd != nil else { return }
+        guard rounds > 0, let socket else {
+            // 부른 쪽이 이 객체를 붙든 다음에 알린다.
+            return queue.async { self.end(false) }
+        }
+        for server in Self.servers { _ = socket.send(CellularCheck.query, to: server, port: 53) }
+        queue.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.ask(rounds - 1) }
+    }
+
+    private func end(_ isWorking: Bool) {
+        guard let onEnd else { return }
+        cancel()
+        onEnd(isWorking)
     }
 }

@@ -17,13 +17,14 @@ const stagger = 400 * time.Millisecond
 var errNoResolver = errors.New("no DNS server is configured")
 
 // First asks the resolvers over TCP through the server, each one a little later
-// than the one before, and returns the first answer.
-func First(ctx context.Context, server *socks.Server, resolvers []netip.AddrPort, query []byte) ([]byte, error) {
+// than the one before, and returns the first answer and who gave it.
+func First(ctx context.Context, server *socks.Server, resolvers []netip.AddrPort, query []byte) ([]byte, netip.AddrPort, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	type result struct {
 		answer []byte
+		from   netip.AddrPort
 		err    error
 	}
 	results := make(chan result, len(resolvers))
@@ -32,9 +33,9 @@ func First(ctx context.Context, server *socks.Server, resolvers []netip.AddrPort
 			select {
 			case <-time.After(time.Duration(i) * stagger):
 				answer, err := exchange(ctx, server, resolver, query)
-				results <- result{answer, err}
+				results <- result{answer, resolver, err}
 			case <-ctx.Done():
-				results <- result{nil, ctx.Err()}
+				results <- result{nil, resolver, ctx.Err()}
 			}
 		}()
 	}
@@ -43,11 +44,11 @@ func First(ctx context.Context, server *socks.Server, resolvers []netip.AddrPort
 	for range resolvers {
 		r := <-results
 		if r.err == nil {
-			return r.answer, nil
+			return r.answer, r.from, nil
 		}
 		err = r.err
 	}
-	return nil, err
+	return nil, netip.AddrPort{}, err
 }
 
 func exchange(ctx context.Context, server *socks.Server, resolver netip.AddrPort, query []byte) ([]byte, error) {

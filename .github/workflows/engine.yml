@@ -1,0 +1,30 @@
+name: 엔진
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["engine/**", "bench/**", "iphone/*.py", ".github/workflows/engine.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: 되풀이 ${{ matrix.full }} ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+        full: ["", "1"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: cd engine && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/engine" .
+      - run: uname -r; ss -V; sudo env "PATH=$PATH" FULL=${{ matrix.full }} SECONDS_TO_RUN=780 bench/run.sh "$RUNNER_TEMP/engine"
