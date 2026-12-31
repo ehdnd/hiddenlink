@@ -173,9 +173,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         later(this::startWifi, delay);
     }
 
-    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. */
+    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. Android 10에서는 알 수 없다. */
     private boolean sharesInterface() {
-        return !wifi.isStaApConcurrencySupported();
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !wifi.isStaApConcurrencySupported();
     }
 
     /**
