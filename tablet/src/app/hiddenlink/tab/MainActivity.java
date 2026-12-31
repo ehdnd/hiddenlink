@@ -176,12 +176,14 @@ public final class MainActivity extends Activity {
         if (missing.isEmpty()) {
             askVpnConsent();
         } else {
+            Log.i(TAG, "@권한을 물음 " + missing);
             requestPermissions(missing.toArray(new String[0]), REQUEST_PERMISSIONS);
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        Log.i(TAG, "@권한의 답 " + Arrays.toString(permissions) + " " + Arrays.toString(results));
         if (request != REQUEST_PERMISSIONS) {
             return;
         }
