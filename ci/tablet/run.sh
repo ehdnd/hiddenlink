@@ -56,7 +56,7 @@ hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 
 }
 hotspot() { hotspots | grep 'Dump of SoftApManager' >/dev/null; }
 hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid[ =:]+(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
-vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
+vpn() { adb shell ip -o link | grep -E ' tun[0-9]+:' >/dev/null; }
 other_vpn() { adb shell ip -4 -o addr show up | grep ' 10\.99\.0\.1' >/dev/null; } # 빼앗긴 VPN의 인터페이스는 꺼진 채로 남는다
 turn_on_other_vpn() { # [값…]
   adb shell am start -n $OTHER_VPN/.Screen --ez on true "$@" | grep Error; wait_for 10 other_vpn
@@ -104,7 +104,7 @@ type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 
 http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어 nc로 한다
   adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
 }
-fetch() { http "$1" "$2" | head -1 | grep " $3 "; }
+fetch() { vpn && http "$1" "$2" | head -1 | grep " $3 "; } # VPN이 없어도 탭의 일반 Wi-Fi로는 된다
 netstats() { # 데이터 사용량을 파일에 적어 둔다
   adb shell dumpsys netstats --poll >/dev/null; adb shell dumpsys netstats --full --uid >"$SHOTS/netstats.txt"
 }
