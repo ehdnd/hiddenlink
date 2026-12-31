@@ -28,8 +28,8 @@ jobs:
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - if: matrix.app == 'before'
         run: |
-          sed -i 's/Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !wifi.isSta/!wifi.isSta/' tablet/src/app/hiddenlink/tab/LinkSession.java
-          grep -n 'return .*isStaAp' tablet/src/app/hiddenlink/tab/LinkSession.java
+          sed -i 's/if (focused != null)/if (focused == getWindow().peekDecorView() \&\& focused == null)/' tablet/src/app/hiddenlink/tab/MainActivity.java
+          grep -n 'focused' tablet/src/app/hiddenlink/tab/MainActivity.java
       - run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-29' 'platforms;android-36' 'build-tools;36.0.0' >/dev/null
           [ -n "$SIGNING_KEY" ] || echo '::warning::TABLET_SIGNING_KEY 비밀값이 없어 임시 키로 서명합니다. 이 파일은 설치된 앱 위에 덮어 설치할 수 없습니다.'
@@ -57,6 +57,12 @@ jobs:
         include:
           - { api: "29", image: google_apis, app: now }
           - { api: "29", image: google_apis, app: before }
+          - { api: "33", image: google_apis, app: now }
+          - { api: "33", image: google_apis, app: before }
+          - { api: "35", image: google_apis, app: now }
+          - { api: "35", image: google_apis, app: before }
+          - { api: "37.0", image: google_apis, app: now }
+          - { api: "37.0", image: google_apis, app: before }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
