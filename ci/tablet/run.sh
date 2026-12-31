@@ -56,10 +56,13 @@ hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 
 }
 hotspot() { hotspots | grep 'Dump of SoftApManager' >/dev/null; }
 hidden() { local found; found=$(hotspots | grep -i -o -E 'hiddenSsid[ =:]+(true|false)' | sort -u); echo "$found"; [[ $found == *true && $found != *false* ]]; }
-vpn() { adb shell ip -o link | grep ' tun0:' >/dev/null; }
+vpn() { adb shell ip -o link | grep -E ' tun[0-9]+:' >/dev/null; }
 other_vpn() { adb shell ip -4 -o addr show up | grep ' 10\.99\.0\.1' >/dev/null; } # 빼앗긴 VPN의 인터페이스는 꺼진 채로 남는다
 turn_on_other_vpn() { # [값…]
   adb shell am start -n $OTHER_VPN/.Screen --ez on true "$@" | grep Error; wait_for 10 other_vpn
+}
+allow_other_vpn() { # 시스템의 물음에 사용자가 할 허락. Android 15는 갓 설치한 앱에 준 허락을 가끔 잃으므로 남아 있는지 본다
+  adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell appops get $OTHER_VPN ACTIVATE_VPN | grep ': allow' >/dev/null
 }
 take_vpn_slot() { # 다른 VPN 앱이 자리만 가져가고 VPN은 켜지 않는다. 켰다가 끈 것과 같다
   run_until_log 10 OtherVpn '자리를 가져옴' adb shell am start -n $OTHER_VPN/.Screen
@@ -104,7 +107,14 @@ type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 
 http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어 nc로 한다
   adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
 }
-fetch() { http "$1" "$2" | head -1 | grep " $3 "; }
+fetch() { vpn && http "$1" "$2" | head -1 | grep " $3 "; } # VPN이 없어도 탭의 일반 Wi-Fi로는 된다
+download() { # 1.8 MB를 받는다. 그 서버가 답하지 않는 때가 드물게 있다
+  local size
+  for _ in 1 2 3; do
+    size=$(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트"
+    [ "$size" -gt 1000000 ] && return
+  done
+}
 netstats() { # 데이터 사용량을 파일에 적어 둔다
   adb shell dumpsys netstats --poll >/dev/null; adb shell dumpsys netstats --full --uid >"$SHOTS/netstats.txt"
 }
@@ -117,7 +127,10 @@ LEFT_ON='^태블릿의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
 ap_ready() { [ "$(ap_broadcast)" ]; }
-add_interface() { adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'; }
+add_interface() { # Android 10의 커널에는 dummy가 없다
+  adb shell 'su 0 ip link add hs0 type dummy 2>/dev/null || { su 0 ip link add hs0 type veth peer name hs1; su 0 ip link set hs1 up; }
+    su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'
+}
 sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
 send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
   wait_for 20 ap_ready || { echo '탭이 만든 Wi-Fi에 주소가 없음'; return 1; }
@@ -133,6 +146,7 @@ broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거
     grep -A 25 "Process: $PKG"
 }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
+keyboard() { adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; }
 finish() {
   step '앱의 기록'
   check '앱이 죽거나 응답하지 않은 적이 없음' not broke
@@ -200,7 +214,8 @@ step '아이폰 주소를 이 컴퓨터로 정하기'
 open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
 type_text 127.0.0.1; shot settings
-check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; tap '^저장$' 10; sleep 1
+check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; check '키보드가 열려 있음' keyboard
+tap '^저장$' 10; sleep 1; check '저장하면 키보드가 닫힘' wait_for 5 not keyboard
 
 if [ "$SDK" -lt 33 ]; then # 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓰는 판
   step '다른 핫스팟으로 연결'
@@ -244,7 +259,7 @@ check 'VPN이 열림' vpn
 check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
-echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+download
 TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴' see "$TOTAL" 5; shot total
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
@@ -317,7 +332,7 @@ check 'Wi-Fi를 끄고 다시 열면 안내가 없음' eval 'see "^꺼져 있습
 adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 
 step '다른 VPN 앱과 번갈아 쓰기'
-adb install "$OTHER_VPN_APK" >/dev/null; adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell svc wifi disable
+adb install "$OTHER_VPN_APK" >/dev/null; check '다른 VPN 앱이 VPN을 허락받음' wait_for 10 allow_other_vpn; adb shell svc wifi disable
 GAVE_WAY='^다른 VPN이 켜져 연결을 멈췄습니다$'
 take_vpn_slot # 미리 한 번 열어 두면 다음부터 빨리 뜬다
 check '숨김 Wi-Fi를 켜는 동안 다른 앱이 VPN 자리를 가져감' start_and_lose_empty_vpn; check '아이폰을 기다림' waiting 40
@@ -349,7 +364,7 @@ if [ "$ROOT" ]; then
   echo "VPN의 표시: $(transports)"; check 'VPN에 Wi-Fi 표시가 붙지 않음' [ "$(transports)" = 'Transports: VPN' ]
   netstats; WIFI_USED=$(used 1 2000); VPN_USED=$(used 17 2000) # 2000 = 요청을 보내는 셸
   check '웹 요청' fetch 1.1.1.1 / 301
-  echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+  download
   netstats; echo "셸이 쓴 양: Wi-Fi $WIFI_USED → $(used 1 2000), VPN $VPN_USED → $(used 17 2000)"
   check '내려받은 양은 VPN 사용량에만 기록됨' [ "$(used 1 2000)" = "$WIFI_USED" -a "$(used 17 2000)" -gt "$VPN_USED" ]
   adb shell svc wifi disable

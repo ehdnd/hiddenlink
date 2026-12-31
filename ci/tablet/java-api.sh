@@ -4,7 +4,8 @@
 # 사용법: ANDROID_HOME=... ci/tablet/java-api.sh <apk>
 set -euo pipefail
 
-# Android 10에는 없지만, 있는 판에서만 부르는 것. 새 이름이 나오면 정말 그렇게 부르는지 확인하고 더한다.
+# Android 10에는 없지만, 있는 판에서만 부르는 것. 새 이름이 나오면 정말 그렇게 부르는지 확인하고 더한다. 여기서는 이름만 보므로,
+# 적어 둔 것을 판을 가리지 않고 부르는 잘못은 알아채지 못한다. 그것은 API 29 에뮬레이터에서 앱을 써 보는 시험이 맡는다.
 guarded='
 android.app.Notification$Builder.setForegroundServiceBehavior
 android.net.NetworkCapabilities.getOwnerUid
@@ -41,4 +42,4 @@ unknown=$(grep -vxF -f <(grep . <<<"$guarded") <<<"$missing" || true)
 if [ "$unknown" ]; then
     echo "실패: Android 10에 없는 것을 부름"; echo "$unknown"; exit 1
 fi
-echo "통과: 부르는 것이 모두 Android 10에 있거나, 있는 판에서만 부름"
+echo "통과: Android 10에 없는 것은 적어 둔 것만 부름"

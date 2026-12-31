@@ -488,6 +488,11 @@ func testTabletWatch() {
            [false, false, false])
     expect(lost([(.connected, [tab, hotspot], [tab, hotspot]), (.connected, [tab], [tab]), (.absent, [], [])], closed: 1),
            [false, false, true])
+    // 스위치를 바꾸는 순간에 탭이 마침 연결되어 있지 않았어도, 남아 있는 주소로 들어왔던 탭은 그대로 지켜본다.
+    expect(lost([(.connected, [tab, hotspot], [tab]), (.withoutCode, [tab], []), (.absent, [], [])], closed: 1),
+           [false, false, true])
+    expect(lost([(.connected, [home, tab], [tab]), (.absent, [home, tab], []), (.absent, [home], [])], closed: 1),
+           [false, false, true])
 }
 
 func testLinkWatch() {
