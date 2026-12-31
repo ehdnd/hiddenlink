@@ -107,11 +107,12 @@ type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 
 http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어 nc로 한다
   adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
 }
-fetch() { vpn && http "$1" "$2" | head -1 | grep " $3 "; } # VPN이 없어도 탭의 일반 Wi-Fi로는 된다
-download() { # 1.8 MB를 받는다. 그 서버가 답하지 않는 때가 드물게 있다
-  local size
-  for _ in 1 2 3; do
-    size=$(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트"
+fetch_directly() { http "$1" "$2" | head -1 | grep " $3 "; }
+fetch() { vpn && fetch_directly "$@"; } # VPN이 없어도 탭의 일반 Wi-Fi로는 되므로 VPN부터 본다
+download() { # 1.8 MB를 받는다. archive.ubuntu.com의 주소 열두 개 가운데 답하지 않는 것이 있을 때가 있다. azure는 러너와 같은 곳에 있는 사본이다
+  local host size
+  for host in azure.archive.ubuntu.com archive.ubuntu.com azure.archive.ubuntu.com; do
+    size=$(http $host /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트 ($host)"
     [ "$size" -gt 1000000 ] && return
   done
 }
@@ -302,7 +303,7 @@ tap '^설정$' 10; see '^DNS 서버' 15; tap '^저장$' 5; check '설정을 저�
 check '숨김 Wi-Fi가 꺼짐' wait_for 10 not hotspot
 check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 check 'VPN이 닫힘' wait_for 10 not vpn; shot stopped
-netstats; WIFI_USED=$(used 1); check '웹 요청' wait_for 10 fetch 1.1.1.1 / 301; netstats
+netstats; WIFI_USED=$(used 1); check 'VPN 없이 웹 요청' wait_for 10 fetch_directly 1.1.1.1 / 301; netstats
 check '비교: 일반 Wi-Fi로 쓴 양은 기록됨' [ "$(used 1)" != "$WIFI_USED" ]
 
 step '탭의 Wi-Fi를 끈 채로'
