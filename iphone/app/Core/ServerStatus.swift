@@ -14,7 +14,7 @@ enum Entrance {
     func welcomes(_ peer: [UInt8]?, in subnets: [Subnet]) -> Bool {
         guard self != .anywhere else { return true }
         guard let peer else { return false }
-        return subnets.contains { $0.contains(peer) } || Subnet.loopback.contains(peer)
+        return subnets.ownAddress(facing: peer) != nil || Subnet.loopback.contains(peer)
     }
 }
 
@@ -66,6 +66,9 @@ struct ServerStatus: Equatable {
     var linkAddress: String?
     /// Wi-Fi에 이어지기는 했지만 DHCP 주소를 받지 못해 스스로 정한 169.254.x.x만 있다.
     var isSelfAssigned = false
+    /// 탭이 들어올 수 있는 이 iPhone의 주소들과, 그 가운데 탭이 들어와 있는 것들. 케이블로 온 탭은 주소와 상관이 없다.
+    var addresses: Set<[UInt8]> = []
+    var arrivals: Set<[UInt8]> = []
     /// 탭이 케이블로만 들어와 있다. 이 iPhone의 주소가 바뀌어도 끊기지 않는다.
     var isOnCable = false
     var cellular = Cellular.unavailable

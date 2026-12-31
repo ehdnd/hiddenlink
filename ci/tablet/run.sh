@@ -17,7 +17,7 @@ shot() { # 화면을 파일로 남기고 로그에도 찍는다
 }
 check() {
   if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
-    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; fi
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; adb shell ip -4 -o addr | cut -c1-120; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -114,6 +114,7 @@ LEFT_ON='^태블릿의 일반 Wi-Fi가 켜져 있습니다$'
 ap_name() { hotspots | sed -n 's/^ *mApInterfaceName: *//p' | head -1; }
 ap_broadcast() { adb shell ip -4 -o addr show dev "$(ap_name)" | sed -n 's/.* brd \([0-9.]*\) .*/\1/p' | head -1; }
 ap_ready() { [ "$(ap_broadcast)" ]; }
+add_interface() { adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'; }
 sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
 send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
   wait_for 20 ap_ready || { echo '탭이 만든 Wi-Fi에 주소가 없음'; return 1; }
@@ -243,9 +244,11 @@ if [ "$ROOT" ]; then
 fi
 
 step '연결된 채로 숨김 Wi-Fi의 설정을 바꿨을 때'
-tap '^설정$' 10; check '주파수를 바꿈' tap '^2\.4 GHz$' 10
-check '처음부터 다시 시작함' run_until_log 15 HiddenLink '엔진 종료' tap '^저장$' 15
-check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+for band in '2\.4 GHz' 자동; do
+  tap '^설정$' 10; check "주파수를 바꿈: $band" tap "^$band\$" 10
+  check '켜 둔 것이 다 꺼지기를 기다려 다시 켬' run_until_log 15 HiddenLink '다 꺼지기를 기다림' tap '^저장$' 15
+  check '다시 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
+done
 check '오간 양은 이어서 셈' see "$TOTAL" 5
 
 step '연결 끊기'
@@ -309,7 +312,7 @@ adb uninstall $OTHER_VPN >/dev/null; adb shell svc wifi enable; check '탭이 �
 
 if [ "$ROOT" ]; then
   step '다른 핫스팟을 쓰고, 탭이 일반 Wi-Fi에도 붙어 있을 때'
-  adb shell 'su 0 ip link add hs0 type dummy; su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up' # 핫스팟 자리
+  add_interface # 핫스팟 자리
   tap '^설정$' 10; check '아까 아래까지 본 설정이 맨 위에서 열림' wait_for 10 see '^다른 핫스팟 사용$' 0
   check '다른 핫스팟을 고름' tap '^다른 핫스팟 사용$' 8; tap '^저장$' 15; sleep 1
   tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40
@@ -348,11 +351,12 @@ if [ "$ROOT" ]; then
   netstats; WIFI_USED=$(used 1); check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
+  add_interface; sleep 3 # 시스템의 네트워크 목록에 없는 다른 인터페이스에 주소가 있어도 알아채야 한다
   adb shell su 0 ip -4 addr flush dev "$(ap_name)"
   # 앱이 5초 만에 다시 켜므로 화면을 읽는 사이에 지나가 버릴 수 있다. 알림에도 같은 말이 나온다
   check '연결되지 않았다고 알림' wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
-  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
+  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; adb shell su 0 ip link del hs0
 fi
 
 if [ "$SDK" -ge 36 ]; then
