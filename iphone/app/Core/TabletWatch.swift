@@ -9,10 +9,12 @@ struct TabletWatch {
     private var entrance = Entrance.wifiAndCable
 
     mutating func see(_ status: ServerStatus) {
-        if status.tablet == .connected || status.entrance != entrance {
+        if status.tablet == .connected {
             arrivals = status.arrivals
-            entrance = status.entrance
+        } else if status.entrance != entrance {
+            arrivals.formIntersection(status.addresses)
         }
+        entrance = status.entrance
         isLost = !arrivals.isEmpty && arrivals.isDisjoint(with: status.addresses)
     }
 }
