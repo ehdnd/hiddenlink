@@ -136,6 +136,7 @@ broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거
     grep -A 25 "Process: $PKG"
 }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
+keyboard() { adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; }
 finish() {
   step '앱의 기록'
   check '앱이 죽거나 응답하지 않은 적이 없음' not broke
@@ -203,7 +204,8 @@ step '아이폰 주소를 이 컴퓨터로 정하기'
 open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
 type_text 127.0.0.1; shot settings
-check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; tap '^저장$' 10; sleep 1
+check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; check '키보드가 열려 있음' keyboard
+tap '^저장$' 10; sleep 1; check '저장하면 키보드가 닫힘' wait_for 5 not keyboard
 
 if [ "$SDK" -lt 33 ]; then # 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓰는 판
   step '다른 핫스팟으로 연결'
