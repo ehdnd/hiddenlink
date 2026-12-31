@@ -49,6 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { api: "29", image: google_apis } # 가장 낮은 판. 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓴다
           - { api: "33", image: google_apis }
           - { api: "34", image: google_apis }
           - { api: "35", image: google_apis }
