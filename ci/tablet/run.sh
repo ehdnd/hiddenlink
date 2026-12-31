@@ -249,6 +249,11 @@ if [ "$ROOT" ]; then
   step '이 판에 없는 연결 방식이 저장되어 있을 때'
   adb shell am force-stop $PKG; check '없는 방식을 적어 넣음' save_wifi_mode AIRDROP
   open_app; check '앱이 꺼지지 않고 열림' see '^꺼져 있습니다$' 15; shot unknown-mode
+
+  step '권한을 묻는 창이 저절로 꺼졌을 때'
+  check '권한을 물음' ask; adb shell 'su 0 kill -9 $(pidof com.google.android.permissioncontroller)'
+  check '첫 화면으로 돌아옴' see '^연결 시작$' 10; check '거절한 것으로 보지 않음' not see '권한이 필요합니다' 0; shot no-answer
+  adb logcat -b events -c # 아래에서 창이 또 사라지면 새 기록으로 가린다
 fi
 
 step '연결 시작'
