@@ -279,6 +279,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         engine = null;
         engineReady = false;
         reportedPhone = PhoneState.IDLE;
+        service.publishWhy("");
         show(status.withPhone(PhoneState.IDLE).withSpeed(SpeedMeter.Speed.ZERO));
         long delay = engineRestarts.nextDelay(SystemClock.elapsedRealtime());
         if (delay == RestartBudget.GIVE_UP) {
@@ -304,6 +305,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             if (!state.hint().isEmpty()) {
                 Log.i(TAG, "엔진 상태: " + state.hint());
             }
+            service.publishWhy(state.why());
             showPhone(state.phone());
             if (reportedPhone.kind() == PhoneState.Kind.UP && tun == null) {
                 openVpn();

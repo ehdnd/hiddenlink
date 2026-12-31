@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -45,6 +46,12 @@ var (
 	ErrNoAnswer = errors.New("the server accepts connections but does not answer")
 	// ErrProtocol means that the other side does not speak SOCKS5.
 	ErrProtocol = errors.New("the server does not speak SOCKS5")
+	// ErrClosed means that something accepts connections and ends them without
+	// an answer.
+	ErrClosed = errors.New("the server closes the connection without an answer")
+	// ErrBlocked means that it does so once it has the code, which the iPhone
+	// does after too many wrong ones.
+	ErrBlocked = errors.New("the server closes the connection instead of checking the code")
 )
 
 // ReplyError is the refusal of a single request. The server itself is fine.
@@ -173,7 +180,7 @@ func (s *Server) submit(ctx context.Context, conn net.Conn, request []byte) erro
 func (s *Server) login(conn net.Conn) error {
 	conn.SetDeadline(time.Now().Add(loginTimeout))
 	if _, err := conn.Write([]byte{version, 2, methodNone, methodPassword}); err != nil {
-		return err
+		return hungUp(err, ErrClosed)
 	}
 	method, err := readMethod(conn)
 	if err != nil {
@@ -230,7 +237,7 @@ func readMethod(r io.Reader) (byte, error) {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			return 0, ErrNoAnswer
 		}
-		return 0, err
+		return 0, hungUp(err, ErrClosed)
 	}
 	if b[0] != version {
 		return 0, ErrProtocol
@@ -251,12 +258,21 @@ func readMethod(r io.Reader) (byte, error) {
 func readAuthStatus(r io.Reader) error {
 	var b [2]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return err
+		return hungUp(err, ErrBlocked)
 	}
 	if b[1] != 0 {
 		return ErrAuth
 	}
 	return nil
+}
+
+// hungUp adds meaning to err if it says that the other side ended the
+// connection.
+func hungUp(err, meaning error) error {
+	if err == io.EOF || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return fmt.Errorf("%w: %w", meaning, err)
+	}
+	return err
 }
 
 // readReply reads exactly the reply, because the destination's first bytes may

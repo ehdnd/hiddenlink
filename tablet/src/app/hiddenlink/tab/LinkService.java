@@ -161,6 +161,11 @@ public final class LinkService extends VpnService {
         });
     }
 
+    /** 아이폰을 찾지 못한 까닭. LINK 스레드에서 부른다. */
+    void publishWhy(String why) {
+        main.post(() -> StatusHub.publishWhy(why));
+    }
+
     private void showOtherWifi(NotificationManager notifications, LinkStatus status) {
         // 연결이 끝난 뒤의 안내는 앱의 화면이 열려 있으면 거기 나온 것으로 됐다.
         if (status.otherWifi() == LinkStatus.OtherWifi.NONE

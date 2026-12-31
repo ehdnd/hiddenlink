@@ -33,6 +33,7 @@ type stateMessage struct {
 	Addr  string        `json:"addr"`
 	UDP   socks.UDPMode `json:"udp"`
 	RTT   int64         `json:"rtt_ms"`
+	Why   link.Why      `json:"why"`
 	Msg   string        `json:"msg"`
 }
 
@@ -102,7 +103,7 @@ func (o *outbox) run(ctx context.Context) {
 
 // state must not be called concurrently.
 func (o *outbox) state(s link.Status) {
-	msg := stateMessage{T: "state", State: s.State, UDP: s.UDP, Msg: s.Msg}
+	msg := stateMessage{T: "state", State: s.State, UDP: s.UDP, Why: s.Why, Msg: s.Msg}
 	if s.Addr.IsValid() {
 		msg.Addr = s.Addr.String()
 	}

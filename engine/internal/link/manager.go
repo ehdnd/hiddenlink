@@ -37,13 +37,25 @@ const (
 	Up         State = "up"
 )
 
+// Why says what keeps us from finding a server, in the words of the control
+// protocol. It is empty while there is nothing to say.
+type Why string
+
+const (
+	Refused Why = "refused" // a host is there, but nothing listens on the port
+	Silent  Why = "silent"  // something listens, but does not answer or does not speak SOCKS5
+	Closed  Why = "closed"  // something listens, but ends every connection at once
+	Blocked Why = "blocked" // it ends them once it has the code, as after too many wrong ones
+)
+
 // Status is what the app gets to see.
 type Status struct {
 	State State
 	Addr  netip.AddrPort // of the server, if there is one
 	UDP   socks.UDPMode
 	RTT   time.Duration
-	Msg   string // a hint about what is wrong
+	Why   Why    // only while Searching
+	Msg   string // a hint about what is wrong, for the log
 }
 
 // Config says how to find and use the server.
@@ -70,6 +82,7 @@ type Options struct {
 	Received func() uint64 // how many bytes have arrived through the server so far
 	Uploaded func() uint64 // how many bytes TCP connections have sent through it so far
 	Report   func(Status)  // is called for every change
+	Returned func()        // is called when the server answers again after a while; it may have dropped connections
 	Log      func(level, format string, args ...any)
 }
 
@@ -241,6 +254,9 @@ func (m *Manager) Run(ctx context.Context) {
 		found := &session{server: server, received: m.Received()}
 		if s != nil && server.Addr == last && (s.expiry == nil || s.expiry.Stop()) {
 			found.life, found.end = s.life, s.end // its old connections may still work
+			if s.expiry != nil {
+				m.Returned()
+			}
 		} else {
 			if s != nil {
 				s.end()
@@ -329,6 +345,9 @@ func (m *Manager) watch(in input, s *session) {
 				misses++
 				interval = recheckInterval
 			} else {
+				if misses > 0 {
+					m.Returned()
+				}
 				misses = 0
 				if !s.online {
 					interval = offlineInterval

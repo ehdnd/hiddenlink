@@ -30,7 +30,7 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 	m.announce(Status{State: Searching}, nil)
 	pause := firstPause
 	for {
-		server, refused, hint := m.round(in, known)
+		server, refused, miss := m.round(in, known)
 		if server != nil {
 			m.Log("info", "found a server at %v", server.Addr)
 			return server
@@ -43,7 +43,7 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 			known = refused
 			m.announce(Status{State: AuthFailed, Addr: refused}, nil)
 		} else {
-			m.announce(Status{State: Searching, Msg: hint}, nil)
+			m.announce(Status{State: Searching, Why: miss.why, Msg: miss.text}, nil)
 			wait = pause
 			pause = min(2*pause, maxPause)
 		}
@@ -56,8 +56,8 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 }
 
 // round tries every candidate once. It returns the first server that lets us
-// in, or else one that refused, or else the best hint why there is none.
-func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, refused netip.AddrPort, hint string) {
+// in, or else one that refused, or else the best explanation why there is none.
+func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, refused netip.AddrPort, best miss) {
 	ctx, cancel := context.WithCancel(in.ctx)
 	defer cancel()
 
@@ -86,7 +86,6 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 		}()
 	}
 
-	best := 0
 	for range candidates {
 		r := <-results
 		switch {
@@ -99,25 +98,36 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 			refused = r.server.Addr
 		default:
 			// With several hosts of the same kind, take the same one in every round.
-			text, weight := explainMiss(r.server.Addr, r.err)
-			if weight > best || weight == best && text < hint {
-				hint, best = text, weight
+			miss := explainMiss(r.server.Addr, r.err)
+			if miss.weight > best.weight || miss.weight == best.weight && miss.text < best.text {
+				best = miss
 			}
 		}
 	}
-	return server, refused, hint
+	return server, refused, best
 }
 
-func explainMiss(addr netip.AddrPort, err error) (text string, weight int) {
+// miss explains why there is no server at an address.
+type miss struct {
+	why    Why
+	text   string
+	weight int // the heaviest one of a round counts
+}
+
+func explainMiss(addr netip.AddrPort, err error) miss {
 	switch {
 	case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EACCES):
-		return "the system denies access to the local network", 3
+		return miss{"", "the system denies access to the local network", 5}
+	case errors.Is(err, socks.ErrBlocked):
+		return miss{Blocked, fmt.Sprintf("%v: %v", addr, socks.ErrBlocked), 4}
+	case errors.Is(err, socks.ErrClosed):
+		return miss{Closed, fmt.Sprintf("%v: %v", addr, socks.ErrClosed), 3}
 	case errors.Is(err, socks.ErrNoAnswer), errors.Is(err, socks.ErrProtocol):
-		return fmt.Sprintf("%v: %v", addr, err), 2
+		return miss{Silent, fmt.Sprintf("%v: %v", addr, err), 2}
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return fmt.Sprintf("%v is there, but nothing listens on port %d", addr.Addr(), addr.Port()), 1
+		return miss{Refused, fmt.Sprintf("%v is there, but nothing listens on port %d", addr.Addr(), addr.Port()), 1}
 	default:
-		return "", 0
+		return miss{}
 	}
 }
 
