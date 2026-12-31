@@ -43,7 +43,17 @@ public class ApInterfaceTest {
         wifi.own(List.of(new Net("wlan0", "192.168.60.1", 24)));
         wifi.changed(null);
         wifi.changed("swlan0");
-        assertEquals(List.of(), wifi.own(List.of(OTHER)));
+        assertEquals(List.of(OTHER), wifi.own(List.of(OTHER)));
         assertEquals(List.of(HIDDEN), wifi.own(List.of(OTHER, HIDDEN)));
+        assertEquals(List.of(), wifi.own(List.of(OTHER)));
+    }
+
+    @Test
+    public void theSameWifiIsKnownAfterARestart() {
+        wifi.changed("swlan0");
+        wifi.own(List.of(HIDDEN));
+        wifi.changed(null);
+        wifi.changed("swlan0");
+        assertEquals(List.of(), wifi.own(List.of(OTHER)));
     }
 }

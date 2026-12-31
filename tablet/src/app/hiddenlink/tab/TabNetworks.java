@@ -27,8 +27,6 @@ import java.util.Set;
 final class TabNetworks {
     private static final String TAG = "HiddenLink";
 
-    static String seen = "";
-
     private TabNetworks() {
     }
 
@@ -41,9 +39,7 @@ final class TabNetworks {
                 Log.i(TAG, "읽는 사이에 사라진 인터페이스: " + nif.getName());
             }
         }
-        Set<String> upstream = upstreamInterfaces(connectivity);
-        seen = candidates + " upstream=" + upstream;
-        return ApInterfaces.select(candidates, upstream);
+        return ApInterfaces.select(candidates, upstreamInterfaces(connectivity));
     }
 
     private static void addAddresses(NetworkInterface nif, List<ApInterfaces.Candidate> candidates)

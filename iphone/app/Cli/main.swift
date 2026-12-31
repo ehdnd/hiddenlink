@@ -33,14 +33,16 @@ setvbuf(stdout, nil, _IOLBF, 0)
 print("code \(configuration.code)")
 
 let server = SocksServer(configuration: configuration)
+var tabletWatch = TabletWatch()
 server.onStatus = { status in
+    tabletWatch.see(status)
     if status.listener == .open {
         print("listening \(status.port)", terminator: " ")
     } else {
         print("not listening: \(status.listener)", terminator: " ")
     }
     print("address=\(status.linkAddress ?? "none") cellular=\(status.cellular) tablet=\(status.tablet) cable=\(status.isOnCable)",
-          "connections=\(status.connections) up=\(status.up) down=\(status.down)")
+          "connections=\(status.connections) lost=\(tabletWatch.isLost) up=\(status.up) down=\(status.down)")
 }
 server.start()
 Thread.detachNewThread {

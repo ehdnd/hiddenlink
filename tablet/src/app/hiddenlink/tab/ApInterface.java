@@ -1,5 +1,6 @@
 package app.hiddenlink.tab;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -10,8 +11,8 @@ import java.util.List;
  */
 final class ApInterface {
     private String name; // 듣지 못했으면 null
-    /** 알려 준 이름의 인터페이스에서 주소를 본 적이 있는가. 이름과 주소가 다른 인터페이스에 있는 기기에서는 이름을 쓰지 않는다. */
-    private boolean confirmed;
+    /** 주소까지 본 적이 있는 이름. 이름과 주소가 다른 인터페이스에 있는 기기에서는 이름을 쓰지 않는다. */
+    private String confirmed;
 
     /** @param name 숨김 Wi-Fi가 꺼졌으면 null */
     void changed(String name) {
@@ -20,8 +21,11 @@ final class ApInterface {
 
     /** {@code found} 가운데 숨김 Wi-Fi의 것. 가릴 수 없으면 모두이다. */
     List<Net> own(List<Net> found) {
-        List<Net> own = found.stream().filter(net -> net.name().equals(name)).toList();
-        confirmed |= !own.isEmpty();
-        return confirmed && name != null ? own : found;
+        List<Net> own = new ArrayList<>(found);
+        own.removeIf(net -> !net.name().equals(name));
+        if (!own.isEmpty()) {
+            confirmed = name;
+        }
+        return name != null && name.equals(confirmed) ? own : found;
     }
 }

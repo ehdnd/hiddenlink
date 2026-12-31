@@ -11,27 +11,13 @@ WIRELESS='^(무선 디버깅|Wireless debugging)$' PAIR='^(페어링 코드로 �
 FAILED=0; N=0
 
 step() { echo "--- $*"; }
-look() { # 주소에 무슨 일이 있었는가
-  echo '[주소]'; adb shell ip -4 -o addr | cut -c1-140; echo '[바뀐 것]'; tail -n 40 "$SHOTS/monitor.txt" | cut -c1-200
-  echo '[앱이 본 것]'; adb logcat -d -v time -s HLpoll:I HLgap:I HLap:I | tail -30 | cut -c1-900
-  echo '[스레드]'; adb shell su 0 kill -3 "$(adb shell pidof $PKG)"; sleep 3
-  adb shell 'su 0 sh -c "cat /data/anr/$(su 0 ls -t /data/anr | head -1)"' | grep -A28 -E '^"(link|main)' | cut -c1-200 | head -90
-  echo '[네트워크]'; adb shell dumpsys connectivity | grep -o 'NetworkAgentInfo{.*' | cut -c1-420 | head -8
-  echo '[핫스팟]'; hotspots | cut -c1-200 | head -60
-  echo '[시스템의 기록]'; adb logcat -d -v time | grep -E 'Tethering|IpServer|SoftApManager|ActiveModeWarden|DhcpServer|dhcpserver|netd|RoutingCoordinator|PrivateAddress|HiddenLink|InterfaceController|IpClient|DhcpClient' | tail -160 | cut -c1-260
-}
-told() { # 앱이 본 것: 찾은 것들, 살피지 못한 시간, 시스템이 알린 것
-  echo '[앱이 본 것]'; adb logcat -d -v time -s HLpoll:I | sed -E 's/.*HLpoll *(\([^)]*\))?: //; s/ empty=[0-9]+//' | sort | uniq -c | sort -rn | head -30 | cut -c1-700
-  echo '[살피지 못한 시간]'; adb logcat -d -v time -s HLgap:I | tail -40; echo '[시스템이 알린 것]'; adb logcat -d -v time -s HLap:I | cut -c1-400 | tail -60
-  echo '[셀룰러 인터페이스]'; grep ' eth0' "$SHOTS/monitor.txt" | cut -c1-160 | tail -30
-}
 shot() { # 화면을 파일로 남기고 로그에도 찍는다
   N=$((N + 1)); local file; file="$(printf %02d $N)-$1.png"
   adb exec-out screencap -p >"$SHOTS/$file"; echo "@@SHOT $file"; base64 -w 1000 "$SHOTS/$file"; echo '@@END'
 }
 check() {
   if "${@:2}"; then echo "통과: $1"; else echo "실패: $1"; FAILED=1; shot failed; $UI text . | head -40
-    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; adb shell ip -4 -o addr | cut -c1-120; [ "$1" != '연결되지 않았다고 알림' ] || look; fi
+    adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -20; adb shell cmd wifi status | head -8; adb shell ip -4 -o addr | cut -c1-120; fi
 }
 tap() { $UI tap "$@"; }
 see() { $UI find "$@" >/dev/null; }
@@ -45,7 +31,10 @@ leave_and_return() { # 홈 화면으로 나갔다가 앱을 다시 연다. 느�
   adb shell input keyevent HOME; wait_for 20 not in_front; sleep 3; open_app; wait_for 20 in_front
 }
 saved_wifi() { adb shell cmd wifi list-networks | grep AndroidWifi >/dev/null; }
-on_wifi() { adb shell cmd wifi status | grep 'connected to' >/dev/null; }
+on_wifi() { # Android 10에는 cmd wifi status가 없다
+  if [ "$SDK" -lt 30 ]; then adb shell dumpsys connectivity | grep 'NetworkAgentInfo.*WIFI.*state: CONNECTED' >/dev/null
+  else adb shell cmd wifi status | grep 'connected to' >/dev/null; fi
+}
 pairing_kept() { [ "$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')" = 0 ]; }
 last_log() { adb logcat -d -v time -s "$1" | grep -E "$2" | tail -1; } # <앱> <글자>: 앱이 그렇게 적은 마지막 기록
 borrowed() { # 살아 있는 앱에 셸이 붙어 있고, 마지막으로 붙었을 때 권한을 빌렸는가
@@ -144,6 +133,14 @@ broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거
     grep -A 25 "Process: $PKG"
 }
 reached_phone() { grep -q "$1" "$PHONE_LOG"; }
+finish() {
+  step '앱의 기록'
+  check '앱이 죽거나 응답하지 않은 적이 없음' not broke
+  adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
+  adb logcat -b crash -d | tail -30
+  tail -n 30 "$PHONE_LOG" | tr '\r' '\n' | tail -30
+  exit $FAILED
+}
 
 at_wireless_debugging() { # 시험이 화면을 넘기지 않아도 보이는가
   local screen; screen=$($UI text .)
@@ -197,7 +194,6 @@ python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --lis
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있지만, 무선 디버깅을 켜고 끈 뒤에는 사라진 때가 있어 다시 잇는다
 link_phone() { adb reverse tcp:7890 tcp:7890 >/dev/null; }
-[ -z "$ROOT" ] || { adb logcat -G 16M; adb shell su 0 ip -ts monitor address link >"$SHOTS/monitor.txt" 2>&1 & }
 link_phone
 
 step '아이폰 주소를 이 컴퓨터로 정하기'
@@ -205,6 +201,22 @@ open_app; sleep 2; shot start
 tap '^설정$' 10; tap '^비워 두면 저절로 찾습니다$' 15
 type_text 127.0.0.1; shot settings
 check '주소가 그대로 들어감' see '^127\.0\.0\.1$' 3; tap '^저장$' 10; sleep 1
+
+if [ "$SDK" -lt 33 ]; then # 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓰는 판
+  step '다른 핫스팟으로 연결'
+  tap '^연결 시작$' 10; sleep 2; check '시스템이 VPN을 허락받음' tap "$OK" 8
+  check '핫스팟을 켜라고 함' see '^숨김 핫스팟을 켜 주세요$' 15; shot hotspot-off
+  add_interface # 핫스팟 자리
+  check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456; tap "$OK" 8
+  check '연결됨' see '^연결되었습니다$' 25; shot connected
+  check '일반 Wi-Fi에도 붙어 있다고 경고함' see '^태블릿이 일반 Wi-Fi에도 연결되어 있습니다$' 5
+  check '웹 요청' fetch 1.1.1.1 / 301; check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
+  check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
+  adb shell su 0 ip link del hs0; check '핫스팟이 꺼지면 다시 켜라고 함' see '^숨김 핫스팟을 켜 주세요$' 15
+  add_interface; check '다시 켜면 이어짐' see '^연결되었습니다$' 40; check '웹 요청' fetch 1.1.1.1 / 301
+  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; check 'VPN이 닫힘' wait_for 10 not vpn
+  finish
+fi
 
 if [ "$ROOT" ]; then
   step '이 판에 없는 연결 방식이 저장되어 있을 때'
@@ -237,7 +249,6 @@ TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴'
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
-[ "$LEFT_UP" != data ] || { adb shell su 0 ip link set eth0 up; sleep 1; adb shell ip -4 -o addr show up | cut -c1-120; }
 check '웹 요청' fetch 1.1.1.1 / 301
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 check '화면을 떠났다가 와도 연결되어 있음' eval 'leave_and_return; see "^연결되었습니다$" 10'
@@ -367,16 +378,13 @@ if [ "$ROOT" ]; then
   netstats; WIFI_USED=$(used 1); check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
   check '다시 켠 뒤에도 Wi-Fi 사용량은 그대로임' not_recorded
   step '숨김 Wi-Fi의 주소가 사라졌을 때'
-  case "$LEFT_UP" in
-    data) ;; end) adb shell su 0 ip link set eth0 up; sleep 3 ;; none) ;; *) add_interface; sleep 3 ;;
-  esac; adb shell ip -4 -o addr show up | cut -c1-120
+  add_interface; sleep 3 # 시스템의 네트워크 목록에 없는 다른 인터페이스에 주소가 있어도 알아채야 한다
   adb shell su 0 ip -4 addr flush dev "$(ap_name)"
   # 앱이 5초 만에 다시 켜므로 화면을 읽는 사이에 지나가 버릴 수 있다. 알림에도 같은 말이 나온다
   check '연결되지 않았다고 알림' wait_for 10 noticed '숨김 Wi-Fi를 켜는 중입니다'
   check '다시 켜서 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
-  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; adb shell su 0 ip link del hs0; told
+  tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15; adb shell su 0 ip link del hs0
 fi
-exit $FAILED
 
 if [ "$SDK" -ge 36 ]; then
   step '탭을 다시 켬'
@@ -476,9 +484,4 @@ if [ "$SDK" -ge 36 ]; then
   check 'Wi-Fi는 내내 꺼진 채였음' [ "$(adb shell settings get global wifi_on | tr -d '\r')" = 0 ]
 fi
 
-step '앱의 기록'
-check '앱이 죽거나 응답하지 않은 적이 없음' not broke
-adb logcat -d -v time -s HiddenLink:V AndroidRuntime:E | tail -60 | cut -c1-240
-adb logcat -b crash -d | tail -30
-tail -n 30 "$PHONE_LOG" | tr '\r' '\n' | tail -30
-exit $FAILED
+finish

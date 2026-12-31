@@ -30,15 +30,16 @@ const (
 
 // ProxyKeepAlive checks idle connections to the phone, because a phone that was
 // restarted knows nothing of them, and the apps wait for messages that never
-// come.
-var ProxyKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 4}
+// come. The phone keeps a connection for a minute while it is away. By then the
+// system has asked up to five times in vain, and probing adds three. The count
+// has to be higher, or the system gives up what the phone still has. A phone that
+// stays away is given up sooner by the link.
+var ProxyKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 2 * time.Minute, Interval: 15 * time.Second, Count: 10}
 
 // probing makes the system ask at once on an idle connection, and up to three
 // times until there is an answer: the link may still be poor, and the phone
-// limits how many resets it sends. More would be harmful: ProxyKeepAlive is back
-// after probeTime, and gives up after four. The count leaves room for what it has
-// asked in vain while the phone was away.
-var probing = net.KeepAliveConfig{Enable: true, Idle: probeTime, Interval: 2 * time.Second, Count: 8}
+// limits how many resets it sends. ProxyKeepAlive is back after probeTime.
+var probing = net.KeepAliveConfig{Enable: true, Idle: probeTime, Interval: 2 * time.Second, Count: ProxyKeepAlive.Count}
 
 // halfClosedAlive is how often we check whether an app that has ended its side
 // still wants the rest. The system drops such connections of apps that are gone
@@ -132,15 +133,32 @@ func (t *Tunnel) Probe() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for proxy := range t.proxies {
-		proxy.SetKeepAliveConfig(probing)
+		ask(proxy)
 	}
+	t.probes++
+	latest := t.probes
 	time.AfterFunc(probeTime, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		if t.probes != latest {
+			return // the phone was away again and is being asked again
+		}
 		for proxy := range t.proxies {
 			proxy.SetKeepAliveConfig(ProxyKeepAlive)
 		}
 	})
+}
+
+// ask sets the idle time last. The system may ask as soon as it knows that, and
+// plans the next question by the interval it knows then: once in a while that was
+// still the old one, and a dead connection stayed unnoticed for two minutes.
+func ask(proxy interface {
+	SetKeepAliveConfig(net.KeepAliveConfig) error
+}) {
+	rest := probing
+	rest.Idle = -1 // as it is
+	proxy.SetKeepAliveConfig(rest)
+	proxy.SetKeepAliveConfig(probing)
 }
 
 func (t *Tunnel) waitForLink(ctx context.Context) (*link.Path, error) {

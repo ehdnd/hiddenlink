@@ -48,7 +48,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     private boolean searching; // Wi-Fi가 처음으로 켜진 뒤부터 true
     private boolean used; // 그 Wi-Fi에 처음으로 주소가 붙은 뒤부터 true
     private int pollsWithoutAddress;
-    private long lookedAt;
     private Engine engine; // 다시 실행하기를 기다리는 동안에는 null
     private boolean engineReady; // 엔진이 인사를 해 와서 메시지를 보낼 수 있다
     private PhoneState reportedPhone = PhoneState.IDLE;
@@ -174,9 +173,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         later(this::startWifi, delay);
     }
 
-    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. */
+    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. Android 10에서는 알 수 없다. */
     private boolean sharesInterface() {
-        return !wifi.isStaApConcurrencySupported();
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !wifi.isStaApConcurrencySupported();
     }
 
     /**
@@ -212,13 +211,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
     private void pollNetworks() {
         try {
-            long now = SystemClock.elapsedRealtime();
-            if (lookedAt != 0 && now - lookedAt > 3_000) {
-                Log.i("HLgap", "아무것도 살피지 않은 시간 " + (now - lookedAt));
-            }
-            lookedAt = now;
             List<Net> found = TabNetworks.find(connectivity);
-            Log.i("HLpoll", status.wifi() + " " + found + " empty=" + pollsWithoutAddress + " | " + TabNetworks.seen);
             List<Net> nets = ap == null ? found : ap.own(found);
             used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
