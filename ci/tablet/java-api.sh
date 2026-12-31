@@ -6,6 +6,27 @@ set -euo pipefail
 
 # Android 10에는 없지만, 있는 판에서만 부르는 것. 새 이름이 나오면 정말 그렇게 부르는지 확인하고 더한다.
 guarded='
+android.app.Notification$Builder.setForegroundServiceBehavior
+android.net.NetworkCapabilities.getOwnerUid
+android.net.nsd.NsdManager$ServiceInfoCallback
+android.net.nsd.NsdManager.discoverServices
+android.net.nsd.NsdManager.registerServiceInfoCallback
+android.net.nsd.NsdManager.unregisterServiceInfoCallback
+android.net.nsd.NsdServiceInfo.getHostAddresses
+android.net.wifi.SoftApConfiguration
+android.net.wifi.SoftApConfiguration.getWifiSsid
+android.net.wifi.SoftApConfiguration.isHiddenSsid
+android.net.wifi.WifiManager$LocalOnlyHotspotReservation.getSoftApConfiguration
+android.net.wifi.WifiManager.isStaApConcurrencySupported
+android.net.wifi.WifiManager.startLocalOnlyHotspotWithConfiguration
+android.net.wifi.WifiSsid
+android.net.wifi.WifiSsid.fromBytes
+android.net.wifi.WifiSsid.getBytes
+android.window.OnBackInvokedCallback
+android.window.OnBackInvokedDispatcher
+android.window.OnBackInvokedDispatcher.registerOnBackInvokedCallback
+android.window.OnBackInvokedDispatcher.unregisterOnBackInvokedCallback
+app.hiddenlink.tab.MainActivity.getOnBackInvokedDispatcher
 java.io.InputStream.readAllBytes
 '
 
