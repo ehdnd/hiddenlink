@@ -912,6 +912,17 @@ def test_connections_and_changing_addresses():
         connection.close()
 
 
+def test_a_tablet_that_left_with_its_address():
+    """The iPhone still has another one, but the tablet did not come to that. The log of the server says so. Nobody has
+    used these addresses before, or the server might still keep a connection for them."""
+    with hotspot_at("172.20.10.33"):
+        bridge("inet", "172.20.10.49", "netmask", NETMASK, "alias")
+        with enter("172.20.10.49", TcpTarget(echo).port):
+            time.sleep(2.5)
+            bridge("inet", "172.20.10.49", "delete")
+            time.sleep(2.5)
+
+
 def test_who_came_by_cable_is_not_forgotten():
     """The iPhone may lose an address right after that. What the server says about its visitors is in its log.
     Nobody has come from the hotspot yet."""
@@ -991,7 +1002,8 @@ def test_the_switch_does_nothing_to_who_is_still_welcome():
 SLOW = [test_idle_udp_stream_is_closed, test_connect_timeout]
 GUESSING = [test_codes_cannot_be_guessed]
 NO_CELLULAR = [test_without_cellular_nothing_gets_out]
-CABLE = [test_who_came_by_cable_is_not_forgotten, test_connections_and_changing_addresses]
+CABLE = [test_who_came_by_cable_is_not_forgotten, test_connections_and_changing_addresses,
+         test_a_tablet_that_left_with_its_address]
 CLOSED = [test_the_hotspot_is_closed_unless_asked]
 SWITCH = [test_the_switch_for_the_hotspot, test_who_comes_is_more_important_than_who_left]
 OPEN_SWITCH = [test_the_switch_does_nothing_to_who_is_still_welcome]

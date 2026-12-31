@@ -132,6 +132,7 @@ final class SocksServer: @unchecked Sendable {
         status.port = listener?.port?.rawValue ?? configuration.port
         status.linkAddress = link?.text
         status.isSelfAssigned = link?.isSelfAssigned ?? false
+        status.addresses = Set(link?.subnets.map(\.address) ?? [])
         status.cellular = cellular
         status.hasVpn = hasVpn
         // 탭이 들어와 있는 주소. 케이블이면 nil이다.
@@ -142,7 +143,8 @@ final class SocksServer: @unchecked Sendable {
         if let lastLogin, isRecent(lastLogin.time), linkWatch.isHere(lastLogin.address) { arrivals.append(lastLogin.address) }
         if !arrivals.isEmpty {
             status.tablet = .connected
-            status.isOnCable = arrivals.allSatisfy { $0 == nil }
+            status.arrivals = Set(arrivals.compactMap { $0 })
+            status.isOnCable = status.arrivals.isEmpty
         } else if let lastAttempt, isRecent(lastAttempt.time), linkWatch.isHere(lastAttempt.address) {
             status.tablet = lastAttempt.tablet
             status.isOnCable = lastAttempt.address == nil

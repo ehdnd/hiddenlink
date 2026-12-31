@@ -132,7 +132,7 @@ func (t *Tunnel) Probe() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for proxy := range t.proxies {
-		proxy.SetKeepAliveConfig(probing)
+		ask(proxy)
 	}
 	time.AfterFunc(probeTime, func() {
 		t.mu.Lock()
@@ -141,6 +141,18 @@ func (t *Tunnel) Probe() {
 			proxy.SetKeepAliveConfig(ProxyKeepAlive)
 		}
 	})
+}
+
+// ask sets the idle time last. The system may ask as soon as it knows that, and
+// plans the next question by the interval it knows then: once in a while that was
+// still the old one, and a dead connection stayed unnoticed for two minutes.
+func ask(proxy interface {
+	SetKeepAliveConfig(net.KeepAliveConfig) error
+}) {
+	rest := probing
+	rest.Idle = -1 // as it is
+	proxy.SetKeepAliveConfig(rest)
+	proxy.SetKeepAliveConfig(probing)
 }
 
 func (t *Tunnel) waitForLink(ctx context.Context) (*link.Path, error) {
