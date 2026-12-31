@@ -452,11 +452,12 @@ func testCord() {
 
 func testTabletWatch() {
     let home: [UInt8] = [192, 168, 0, 5], tab: [UInt8] = [192, 168, 49, 50], hotspot: [UInt8] = [172, 20, 10, 1]
-    /// 탭의 처지와 이 iPhone의 주소들, 그 가운데 탭이 들어와 있는 것들.
-    func lost(_ steps: [(tablet: ServerStatus.Tablet, addresses: Set<[UInt8]>, arrivals: Set<[UInt8]>)]) -> [Bool] {
+    /// 탭의 처지와 이 iPhone의 주소들, 그 가운데 탭이 들어와 있는 것들. closed번째에 핫스팟으로 받기를 껐다.
+    func lost(_ steps: [(tablet: ServerStatus.Tablet, addresses: Set<[UInt8]>, arrivals: Set<[UInt8]>)], closed: Int = .max) -> [Bool] {
         var watch = TabletWatch()
-        return steps.map { step in
+        return steps.enumerated().map { number, step in
             var status = ServerStatus()
+            status.entrance = number < closed ? .tethering : .wifiAndCable
             (status.tablet, status.addresses, status.arrivals) = step
             watch.see(status)
             return watch.isLost
@@ -481,6 +482,16 @@ func testTabletWatch() {
     expect(lost([(.connected, [home, hotspot], [hotspot]), (.connected, [hotspot], [hotspot]), (.absent, [], [])]),
            [false, false, true])
     expect(lost([(.connected, [tab, hotspot], [tab, hotspot]), (.absent, [tab], []), (.absent, [], [])]),
+           [false, false, true])
+    // 핫스팟으로 받기를 끄면 핫스팟의 주소도 빠지지만, 사용자가 한 일이다. 그때 Wi-Fi로도 이어져 있던 탭은 그 뒤로도 지켜본다.
+    expect(lost([(.connected, [home, hotspot], [hotspot]), (.absent, [home], []), (.absent, [], [])], closed: 1),
+           [false, false, false])
+    expect(lost([(.connected, [tab, hotspot], [tab, hotspot]), (.connected, [tab], [tab]), (.absent, [], [])], closed: 1),
+           [false, false, true])
+    // 스위치를 바꾸는 순간에 탭이 마침 연결되어 있지 않았어도, 남아 있는 주소로 들어왔던 탭은 그대로 지켜본다.
+    expect(lost([(.connected, [tab, hotspot], [tab]), (.withoutCode, [tab], []), (.absent, [], [])], closed: 1),
+           [false, false, true])
+    expect(lost([(.connected, [home, tab], [tab]), (.absent, [home, tab], []), (.absent, [home], [])], closed: 1),
            [false, false, true])
 }
 

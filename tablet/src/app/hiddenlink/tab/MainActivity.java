@@ -18,6 +18,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -329,6 +330,10 @@ public final class MainActivity extends Activity {
             return;
         }
         settingsOpen = show;
+        View focused = getCurrentFocus();
+        if (focused != null) { // 글을 적던 칸이 사라져도 키보드는 저절로 닫히지 않는다.
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(focused.getWindowToken(), 0);
+        }
         findViewById(R.id.page_main).setVisibility(show ? View.GONE : View.VISIBLE);
         settingsPage.show(show);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

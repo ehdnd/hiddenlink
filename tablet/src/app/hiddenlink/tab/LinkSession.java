@@ -173,9 +173,9 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         later(this::startWifi, delay);
     }
 
-    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. */
+    /** 일반 Wi-Fi와 숨김 Wi-Fi를 함께 켤 수 없는 기기는 같은 인터페이스(wlan0)를 번갈아 쓴다. Android 10에서는 알 수 없다. */
     private boolean sharesInterface() {
-        return !wifi.isStaApConcurrencySupported();
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !wifi.isStaApConcurrencySupported();
     }
 
     /**
@@ -211,7 +211,8 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
     /** 탭의 Wi-Fi가 생기거나 주소가 바뀌거나 사라지면 엔진에 알린다. */
     private void pollNetworks() {
         try {
-            List<Net> nets = TabNetworks.find(connectivity);
+            List<Net> found = TabNetworks.find(connectivity);
+            List<Net> nets = ap == null ? found : ap.own(found);
             used |= !nets.isEmpty();
             if (!nets.equals(status.nets())) {
                 if (ap == null && status.nets().isEmpty() && sharesInterface()) {
