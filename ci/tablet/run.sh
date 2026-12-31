@@ -61,6 +61,9 @@ other_vpn() { adb shell ip -4 -o addr show up | grep ' 10\.99\.0\.1' >/dev/null;
 turn_on_other_vpn() { # [값…]
   adb shell am start -n $OTHER_VPN/.Screen --ez on true "$@" | grep Error; wait_for 10 other_vpn
 }
+allow_other_vpn() { # 시스템의 물음에 사용자가 할 허락. Android 15는 갓 설치한 앱에 준 허락을 가끔 잃으므로 남아 있는지 본다
+  adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell appops get $OTHER_VPN ACTIVATE_VPN | grep ': allow' >/dev/null
+}
 take_vpn_slot() { # 다른 VPN 앱이 자리만 가져가고 VPN은 켜지 않는다. 켰다가 끈 것과 같다
   run_until_log 10 OtherVpn '자리를 가져옴' adb shell am start -n $OTHER_VPN/.Screen
 }
@@ -105,6 +108,13 @@ http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어
   adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
 }
 fetch() { vpn && http "$1" "$2" | head -1 | grep " $3 "; } # VPN이 없어도 탭의 일반 Wi-Fi로는 된다
+download() { # 1.8 MB를 받는다. 그 서버가 답하지 않는 때가 드물게 있다
+  local size
+  for _ in 1 2 3; do
+    size=$(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c); echo "내려받기: $size바이트"
+    [ "$size" -gt 1000000 ] && return
+  done
+}
 netstats() { # 데이터 사용량을 파일에 적어 둔다
   adb shell dumpsys netstats --poll >/dev/null; adb shell dumpsys netstats --full --uid >"$SHOTS/netstats.txt"
 }
@@ -249,7 +259,7 @@ check 'VPN이 열림' vpn
 check '웹 요청' fetch 1.1.1.1 / 301
 check '웹 요청이 아이폰 자리를 지남' reached_phone '1\.1\.1\.1:80'
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
-echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+download
 TOTAL='켠 뒤로 오간 양 [0-9.]+ MB'; check '오간 양이 화면에 나옴' see "$TOTAL" 5; shot total
 step '탭에 다른 인터넷이 하나도 없을 때'
 adb shell svc data disable
@@ -322,7 +332,7 @@ check 'Wi-Fi를 끄고 다시 열면 안내가 없음' eval 'see "^꺼져 있습
 adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
 
 step '다른 VPN 앱과 번갈아 쓰기'
-adb install "$OTHER_VPN_APK" >/dev/null; adb shell appops set $OTHER_VPN ACTIVATE_VPN allow; adb shell svc wifi disable
+adb install "$OTHER_VPN_APK" >/dev/null; check '다른 VPN 앱이 VPN을 허락받음' wait_for 10 allow_other_vpn; adb shell svc wifi disable
 GAVE_WAY='^다른 VPN이 켜져 연결을 멈췄습니다$'
 take_vpn_slot # 미리 한 번 열어 두면 다음부터 빨리 뜬다
 check '숨김 Wi-Fi를 켜는 동안 다른 앱이 VPN 자리를 가져감' start_and_lose_empty_vpn; check '아이폰을 기다림' waiting 40
@@ -354,7 +364,7 @@ if [ "$ROOT" ]; then
   echo "VPN의 표시: $(transports)"; check 'VPN에 Wi-Fi 표시가 붙지 않음' [ "$(transports)" = 'Transports: VPN' ]
   netstats; WIFI_USED=$(used 1 2000); VPN_USED=$(used 17 2000) # 2000 = 요청을 보내는 셸
   check '웹 요청' fetch 1.1.1.1 / 301
-  echo "내려받기: $(http archive.ubuntu.com /ubuntu/dists/noble/main/binary-amd64/Packages.gz 8 | wc -c)바이트"
+  download
   netstats; echo "셸이 쓴 양: Wi-Fi $WIFI_USED → $(used 1 2000), VPN $VPN_USED → $(used 17 2000)"
   check '내려받은 양은 VPN 사용량에만 기록됨' [ "$(used 1 2000)" = "$WIFI_USED" -a "$(used 17 2000)" -gt "$VPN_USED" ]
   adb shell svc wifi disable
