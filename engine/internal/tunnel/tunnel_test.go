@@ -492,6 +492,29 @@ func TestProbe(t *testing.T) {
 	expectIdle(ProxyKeepAlive.Idle) // otherwise every idle connection would keep the phone awake
 }
 
+// hasty asks as soon as it knows the idle time. Linux does that at the next tick
+// of its clock, which hardly ever comes between two calls.
+type hasty struct {
+	knows, asked net.KeepAliveConfig
+}
+
+func (h *hasty) SetKeepAliveConfig(config net.KeepAliveConfig) error {
+	if config.Idle >= 0 && h.asked.Idle == 0 {
+		h.asked = h.knows
+		h.asked.Idle = config.Idle
+	}
+	h.knows = config
+	return nil
+}
+
+func TestAskWithTheRightInterval(t *testing.T) {
+	system := hasty{knows: ProxyKeepAlive}
+	ask(&system)
+	if system.asked != probing {
+		t.Errorf("asks with %+v, want %+v", system.asked, probing)
+	}
+}
+
 func TestManyConnections(t *testing.T) {
 	b := newBed(t, socks.UDPNone)
 	const size = 200_000

@@ -27,4 +27,4 @@ jobs:
       - uses: actions/setup-go@v6
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: cd engine && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/engine" .
-      - run: uname -r; ss -V; sudo env "PATH=$PATH" FULL=${{ matrix.full }} SECONDS_TO_RUN=780 bench/run.sh "$RUNNER_TEMP/engine"
+      - run: uname -r; ss -V; sudo env "PATH=$PATH" FULL=${{ matrix.full }} SECONDS_TO_RUN=640 bench/run.sh "$RUNNER_TEMP/engine"
