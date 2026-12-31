@@ -41,7 +41,7 @@ struct LinkWatch {
     /// lastActivity는 어느 쪽으로든 무엇이 마지막으로 지나간 때이다.
     ///
     /// 지켜 둔 연결은 그사이 탭이 떠났어도 남는다. 주소가 돌아온 뒤에 탭이 보낸 것이 있으면 있는 것이다. 인터넷이 보낸 것은
-    /// 받을 탭이 없어도 얼마 동안은 지나가므로, 돌아온 때나 마지막으로 지나간 때부터 20초까지만 있다고 본다.
+    /// 받을 탭이 없어도 시스템이 그 연결을 포기할 때까지는 지나가므로, 돌아온 때나 마지막으로 지나간 때부터 20초까지만 있다고 본다.
     /// 탭 앱은 받는 것이 없으면 10초마다 다시 로그인하니 그 안에 알 수 있다.
     func hasTablet(at address: [UInt8]?, lastHeard: ContinuousClock.Instant, lastActivity: ContinuousClock.Instant,
                    now: ContinuousClock.Instant) -> Bool {
