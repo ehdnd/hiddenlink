@@ -3,13 +3,19 @@ import Network
 
 /// 인터넷 쪽 연결을 만든다. 셀룰러가 없다고 다른 길로 돌아가지 않는다.
 final class Egress {
+    /// 나가는 방법.
+    struct Method: Equatable {
+        /// nil이면 어디로든 나간다.
+        var way: CellularWay?
+        /// IPv4 주소를 앱이 직접 바꾸면 그 대역.
+        var nat64: Nat64?
+    }
+
     /// 목적지로 가는 길 하나.
     struct Route {
-        fileprivate let way: CellularWay?
+        let method: Method
         fileprivate let host: NWEndpoint.Host
         fileprivate let port: NWEndpoint.Port
-        /// IPv4 주소를 통신사의 대역으로 직접 바꾼 것인지.
-        let isTranslated: Bool
     }
 
     /// 탭과 함께 쓰는 Wi-Fi 대역. 여기로는 내보내지 않는다.
@@ -22,10 +28,13 @@ final class Egress {
     var way: CellularWay?
     /// way로 곧 이어지지 않는 연결은 이것으로도 해 본다.
     var secondWay: CellularWay?
-    /// 통신사의 주소 변환 대역. 배우기 전에는 흔한 것으로 짐작한다.
-    var nat64 = Nat64.wellKnown
-    /// 마지막으로 이어진 IPv4 연결이 직접 바꾼 주소로 이어졌는지. 그렇다면 iOS는 아직 대역을 알아내지 못하고 있다.
-    private(set) var isTranslating = false
+    /// 통신사의 주소 변환 대역. 배우기 전에는 표준 대역으로 짐작한다.
+    private(set) var nat64 = Nat64.wellKnown
+    /// IPv4 주소로 마지막으로 이어진 방법. 다음에는 이것부터 해 본다.
+    private var lastWorking: Method?
+    /// 길을 못 찾는 UDP 연결이 있어서 모두 다시 시험해 볼 때인지. TCP는 Dialer가 다른 길을 찾지만, UDP는 이어져도 답이 올지
+    /// 알 수 없다.
+    var needsTrial = false
 
     init(cellularOnly: Bool) {
         way = cellularOnly ? .system : nil
@@ -38,23 +47,22 @@ final class Egress {
     func routes(to destination: Destination) -> [Route] {
         guard allows(destination), let port = NWEndpoint.Port(rawValue: destination.port) else { return [] }
         let host: NWEndpoint.Host?
-        var translated: NWEndpoint.Host?
+        var methods = [Method(way: way)]
+        var address: [UInt8] = []
         switch destination.host.normalized {
         case .ipv4(let bytes):
             host = IPv4Address(Data(bytes)).map { .ipv4($0) }
-            if way != nil { translated = IPv6Address(Data(nat64.translate(bytes))).map { .ipv6($0) } }
+            address = bytes
+            if way != nil { methods += nat64.guesses.map { Method(way: way, nat64: $0) } }
         case .ipv6(let bytes):
             host = IPv6Address(Data(bytes)).map { .ipv6($0) }
         case .name(let name):
             host = .name(name, nil)
         }
         guard let host else { return [] }
-        var routes = [Route(way: way, host: host, port: port, isTranslated: false)]
-        if let translated {
-            routes.insert(Route(way: way, host: translated, port: port, isTranslated: true), at: isTranslating ? 0 : 1)
-        }
-        if let secondWay { routes.append(Route(way: secondWay, host: host, port: port, isTranslated: false)) }
-        return routes
+        if let secondWay { methods.append(Method(way: secondWay)) }
+        if let lastWorking, let place = methods.firstIndex(of: lastWorking) { methods.swapAt(0, place) }
+        return methods.map { Route(method: $0, host: $0.nat64?.host(for: address) ?? host, port: port) }
     }
 
     func tcpConnection(by route: Route) -> NWConnection {
@@ -83,21 +91,42 @@ final class Egress {
     /// 거절처럼 상대가 준 답이면 기다릴 까닭이 없다.
     func mayRecover(_ connection: NWConnection, by route: Route, from error: NWError) -> Bool {
         if connection.isWakingCellular { return true }
-        guard isUp, case .ipv4 = route.host, case .posix(let code) = error else { return false }
-        return [.ENETDOWN, .ENETUNREACH, .EHOSTUNREACH, .EADDRNOTAVAIL].contains(code)
+        guard isUp, case .ipv4 = route.host else { return false }
+        return error.meansNoWayOut || error == .posix(.EHOSTUNREACH)
     }
 
-    /// 어느 길로 이어졌는지 보고 다음 연결이 먼저 갈 길을 정한다.
     func didConnect(_ connection: NWConnection, by route: Route) {
-        if route.isTranslated { isTranslating = true }
-        guard case .ipv4 = route.host else { return }
-        isTranslating = false
-        nat64 = Nat64(learnedFrom: connection) ?? nat64
+        if case .ipv4 = route.host {
+            nat64 = Nat64(learnedFrom: connection) ?? nat64
+        } else if let used = route.method.nat64 {
+            nat64 = used
+        } else {
+            return
+        }
+        lastWorking = route.method
+    }
+
+    /// 이어지지 않았을 때 부른다. 상대가 준 답이면 true이고, 그러면 다른 방법으로는 해 볼 까닭이 없다.
+    @discardableResult
+    func didFail(by route: Route, with error: NWError) -> Bool {
+        if error.meansNoWayOut {
+            if lastWorking == route.method { lastWorking = nil }
+            return false
+        }
+        guard route.method.nat64 != nil else { return true }
+        // 통한 적이 없는 대역이면 잘못 짐작한 것일 수 있고, 통하던 대역도 그사이 바뀌었을 수 있다.
+        return route.method == lastWorking && error != .posix(.EHOSTUNREACH)
+    }
+
+    /// 시험에서 답을 받은 방법을 따른다.
+    func follow(_ finding: CellularCheck.Finding) {
+        nat64 = finding.nat64 ?? nat64
+        lastWorking = Method(way: finding.way, nat64: finding.reach == .translated ? nat64 : nil)
     }
 
     /// 셀룰러가 바뀌면 부른다. 대역은 통신사가 잘 바꾸지 않으므로 짐작으로 남겨 둔다.
     func cellularDidChange() {
-        isTranslating = false
+        lastWorking = nil
     }
 
     static func reply(for error: NWError, on path: NWPath?) -> SocksReply {
@@ -112,13 +141,17 @@ final class Egress {
     }
 
     private func connection(by route: Route, using parameters: NWParameters) -> NWConnection {
-        route.way?.apply(to: parameters)
+        route.method.way?.apply(to: parameters)
         parameters.preferNoProxies = true
         return NWConnection(host: route.host, port: route.port, using: parameters)
     }
 }
 
 extension Nat64 {
+    func host(for address: [UInt8]) -> NWEndpoint.Host {
+        .ipv6(IPv6Address(Data(translate(address)))!)
+    }
+
     /// iOS가 IPv4 주소를 바꾸어 이어 준 연결에서 대역을 배운다. 그런 연결이 아니면 nil.
     init?(learnedFrom connection: NWConnection) {
         guard case .hostPort(.ipv4(let address), _) = connection.endpoint,
@@ -127,7 +160,15 @@ extension Nat64 {
     }
 }
 
-private extension NWConnection {
+private extension NWError {
+    /// 이 기기에서 나갈 길이 없다는 것인지. 상대에게 가 보지도 못했다.
+    var meansNoWayOut: Bool {
+        guard case .posix(let code) = self else { return false }
+        return [.ENETDOWN, .ENETUNREACH, .EADDRNOTAVAIL].contains(code)
+    }
+}
+
+extension NWConnection {
     /// 잠들어 있던 셀룰러를 이 연결이 깨우는 중이다. 이때의 .waiting은 실패가 아니다.
     var isWakingCellular: Bool {
         currentPath?.status == .requiresConnection

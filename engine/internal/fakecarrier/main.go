@@ -160,11 +160,15 @@ func serveTCP(r *tcp.ForwarderRequest) {
 
 func serveUDP(r *udp.ForwarderRequest) bool {
 	target, port := r.ID().LocalAddress, r.ID().LocalPort
+	isResolver := target == tcpip.AddrFrom16(resolver.As16())
+	if !isResolver {
+		log.Printf("udp [%v]:%d", target, port)
+	}
 	answer := bytes.Clone
-	if target == tcpip.AddrFrom16(resolver.As16()) {
+	if _, ok := original(target); !ok && (!isResolver || port != 53) {
+		return true // packets to nowhere vanish
+	} else if isResolver {
 		answer = lookUp
-	} else if _, ok := original(target); !ok {
-		return true
 	} else if port == 53 {
 		answer = fakephone.Answer
 	}

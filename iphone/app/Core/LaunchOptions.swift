@@ -1,6 +1,6 @@
 import Foundation
 
-/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -wifi, -cellular 인터페이스, -link 인터페이스, -port N, -code NNNNNN, -show 상태, -settings, -landscape
+/// 시험할 때 쓰는 실행 인자: -autostart, -check, -egress cellular|any, -tethering, -wifi, -cellular 인터페이스, -offered, -link 인터페이스, -port N, -code NNNNNN, -show 상태, -settings, -landscape
 struct LaunchOptions: Equatable {
     var autostart = false
     /// 셀룰러 검사를 바로 한다.
@@ -12,6 +12,8 @@ struct LaunchOptions: Equatable {
     var wifi = false
     /// 셀룰러로 여길 인터페이스.
     var cellularAlias: String?
+    /// 그 인터페이스를 시스템이 권한 것으로 여긴다. 실제 iPhone에서는 거의 늘 그렇다.
+    var offered = false
     /// 이것만 탭과 이어진 것으로 여길 인터페이스.
     var linkAlias: String?
     /// 서버를 켜지 않고 이 상태의 화면만 보여 준다. 이름은 Sample에 있다.
@@ -41,6 +43,8 @@ struct LaunchOptions: Equatable {
             case "cellular":
                 cellularAlias = rest.popFirst()
                 isValid = cellularAlias != nil
+            case "offered":
+                offered = true
             case "link":
                 linkAlias = rest.popFirst()
                 isValid = linkAlias != nil
