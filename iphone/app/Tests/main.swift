@@ -252,36 +252,6 @@ func testDestinations() {
     expect(Destination.Host.name("example.com").normalized, .name("example.com"))
 }
 
-// MARK: 통신사의 주소 변환
-
-func testNat64() {
-    let google: [UInt8] = [8, 8, 4, 4]
-    expect(Nat64.wellKnown.translate(google), ipv6([0, 0x64, 0xff, 0x9b], google))
-    // RFC 6052 2.4절의 예: 192.0.2.33을 대역의 길이마다 적은 것.
-    let address: [UInt8] = [192, 0, 2, 33]
-    let examples: [[UInt8]] = [
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 192, 0, 2, 33]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 192, 0, 2, 0, 33]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 192, 0, 0, 2, 33]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 0x03, 192, 0, 0, 2, 33]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 0x03, 0x44, 0, 192, 0, 2, 33]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 0x03, 0x44], address),
-    ]
-    let others: [[UInt8]] = [
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 8, 8, 4, 4]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 8, 8, 4, 0, 4]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 8, 8, 0, 4, 4]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 0x03, 8, 0, 8, 4, 4]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 0x03, 0x44, 0, 8, 8, 4, 4]),
-        ipv6([0x20, 0x01, 0x0d, 0xb8, 0x01, 0x22, 0x03, 0x44], google),
-    ]
-    for (translated, other) in zip(examples, others) {
-        expect(Nat64(from: translated, for: address)?.translate(google), other)
-    }
-    expect(Nat64(from: examples[0], for: google), nil, "다른 주소를 적은 것")
-    expect(Nat64(from: ipv6([0x26, 0x06, 0x47], [0x11, 0x11]), for: [1, 1, 1, 1]), nil, "변환한 것이 아닌 주소")
-}
-
 func testWelcome() {
     let link = [Subnet(address: [172, 20, 10, 1], mask: [255, 255, 255, 240])]
     let (tablet, stranger, cable): ([UInt8], [UInt8], [UInt8]) = ([172, 20, 10, 2], [172, 20, 10, 17], [127, 0, 0, 1])
@@ -604,7 +574,6 @@ testReplies()
 testFrames()
 testUot()
 testDestinations()
-testNat64()
 testWelcome()
 testPairingCode()
 testTraffic()

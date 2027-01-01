@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -161,14 +162,15 @@ func TestFirst(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		first, second func() (net.Conn, error)
-		ok            bool
+		ok, refused   bool
 		after         time.Duration
 	}{
-		{"both work", answer, answer, true, 0},
-		{"the first is silent", silent, answer, true, stagger},
-		{"the first refuses", refuse, answer, true, stagger},
-		{"both refuse", refuse, refuse, false, stagger},
-		{"both are silent", silent, silent, false, 5 * time.Second},
+		{"both work", answer, answer, true, false, 0},
+		{"the first is silent", silent, answer, true, false, stagger},
+		{"the first refuses", refuse, answer, true, false, stagger},
+		{"both refuse", refuse, refuse, false, true, stagger},
+		{"the first is silent and the second refuses", silent, refuse, false, true, 5 * time.Second},
+		{"both are silent", silent, silent, false, false, 5 * time.Second},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -188,6 +190,9 @@ func TestFirst(t *testing.T) {
 				}
 				if want := map[bool]netip.AddrPort{true: resolver1, false: resolver2}[test.after == 0]; test.ok && from != want {
 					t.Errorf("answered by %v, want %v", from, want)
+				}
+				if errors.Is(err, socks.ReplyError(5)) != test.refused {
+					t.Errorf("got %v", err)
 				}
 				if d := time.Since(start); d != test.after {
 					t.Errorf("took %v, want %v", d, test.after)
