@@ -34,8 +34,8 @@ final class SocksSession: @unchecked Sendable {
     private var deadline: ContinuousClock.Instant?
     private var handshake: SocksHandshake
     private var clientHasFinished = false
+    private var dialer: Dialer?
     private var upstream: NWConnection?
-    private var destination: Destination?
     /// 마지막 조각까지 넘긴 방향.
     private var finished: Set<Traffic.Direction> = []
     private var openDirections = 2
@@ -67,6 +67,7 @@ final class SocksSession: @unchecked Sendable {
         guard phase != .ended else { return }
         phase = .ended
         udpRelay?.stop()
+        dialer?.cancel()
         for connection in [client, upstream] {
             connection?.stateUpdateHandler = nil
             if broken { connection?.forceCancel() } else { connection?.cancel() }
@@ -145,9 +146,7 @@ final class SocksSession: @unchecked Sendable {
         guard !reply.isEmpty else { return end() }
         phase = .closing
         deadline = nil
-        upstream?.stateUpdateHandler = nil
-        upstream?.cancel()
-        upstream = nil
+        dialer?.cancel()
         client.send(content: reply, contentContext: finishing ? .finalMessage : .defaultMessage,
                     isComplete: true, completion: .contentProcessed { _ in })
         if !clientHasFinished { discardInput() }
@@ -168,38 +167,28 @@ final class SocksSession: @unchecked Sendable {
     // MARK: TCP 중계
 
     private func connect(to destination: Destination) {
-        guard let upstream = egress.tcpConnection(to: destination) else {
-            return close(sending: SocksReply.notAllowed.message)
-        }
+        dialer = Dialer(to: destination, through: egress, queue: queue) { [weak self] in self?.didDial($0) }
+        guard let dialer else { return close(sending: SocksReply.notAllowed.message) }
         phase = .connecting
         deadline = .now + .seconds(10)
-        self.upstream = upstream
-        self.destination = destination
-        upstream.stateUpdateHandler = { [weak self] state in self?.upstreamDidChange(to: state) }
-        upstream.start(queue: queue)
+        dialer.start()
+    }
+
+    private func didDial(_ outcome: Dialer.Outcome) {
+        dialer = nil
+        switch outcome {
+        case .connected(let connection):
+            upstream = connection
+            connection.stateUpdateHandler = { [weak self] state in self?.upstreamDidChange(to: state) }
+            startRelay()
+        case .failed(let reply):
+            close(sending: reply.message)
+        }
     }
 
     private func upstreamDidChange(to state: NWConnection.State) {
-        switch (phase, state) {
-        case (.connecting, .ready):
-            startRelay()
-        case (.connecting, .waiting(let error)) where mayRecover(from: error):
-            break  // 연결 제한 시간까지 기다린다.
-        case (.connecting, .waiting(let error)), (.connecting, .failed(let error)):
-            // 거절이나 경로 없음은 .failed가 아니라 .waiting으로 온다. 나아지기를 기다리지 않는다.
-            close(sending: Egress.reply(for: error, on: upstream?.currentPath).message)
-        case (.relaying, .failed) where finished.contains(.up):
-            endIfClosed()
-        case (.relaying, .failed):
-            end(broken: true)
-        default:
-            break
-        }
-    }
-
-    private func mayRecover(from error: NWError) -> Bool {
-        guard let upstream, let destination else { return false }
-        return egress.mayRecover(upstream, to: destination, from: error)
+        guard case .failed = state, phase == .relaying else { return }
+        if finished.contains(.up) { endIfClosed() } else { end(broken: true) }
     }
 
     private func startRelay() {

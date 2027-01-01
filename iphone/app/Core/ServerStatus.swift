@@ -26,6 +26,8 @@ struct ServerConfiguration: Equatable {
     var cellularOnly = true
     /// 셀룰러로 여길 인터페이스. 셀룰러가 없는 Mac에서 시험할 때만 정한다.
     var cellularAlias: String?
+    /// 그 인터페이스를 시스템이 권한 것으로 여길지.
+    var isAliasOffered = false
     /// 이것만 탭과 이어진 인터페이스로 여긴다. 시험할 때만 정한다.
     var linkAlias: String?
 }

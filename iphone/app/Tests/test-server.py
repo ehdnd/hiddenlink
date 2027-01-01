@@ -725,7 +725,7 @@ def test_without_cellular_nothing_gets_out():
 
 
 def test_codes_cannot_be_guessed():
-    """Afterwards the server listens to no code for ten minutes, not even to the right one."""
+    """Afterwards the server listens to no code for ten minutes, neither to the right one nor to one that was wrong."""
     def answer_to(code):
         with connect() as connection:
             connection.sendall(b"\5\1\2")
@@ -745,7 +745,8 @@ def test_codes_cannot_be_guessed():
     for thread in guesses:
         thread.join()
     assert sorted(answers) == [b""] * (len(wrong) - 10) + [b"\1\1"] * 10, answers
-    assert answer_to(options.code) == b""
+    for code in options.code, wrong[answers.index(b"\1\1")]:
+        assert answer_to(code) == b"", code
 
 
 # The ways in. The hotspot is bridge100 here.

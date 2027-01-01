@@ -15,6 +15,7 @@ import (
 	"hiddenlink/engine/internal/control"
 	"hiddenlink/engine/internal/link"
 	"hiddenlink/engine/internal/tunnel"
+	"hiddenlink/engine/internal/window"
 )
 
 const (
@@ -88,6 +89,7 @@ func newDialer() *net.Dialer {
 		Control: func(_, _ string, c syscall.RawConn) error {
 			return c.Control(func(fd uintptr) {
 				unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, unsentLimit)
+				window.Prepare(int(fd))
 			})
 		},
 	}
