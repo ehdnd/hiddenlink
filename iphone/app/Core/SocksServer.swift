@@ -244,7 +244,8 @@ final class SocksServer: @unchecked Sendable {
         egress.cellularDidChange()
         networkNumber += 1
         isTrying = false
-        failedTrials = 0
+        // 답하지 않던 셀룰러는 답을 받아 볼 때까지 계속 그렇다고 한다.
+        failedTrials = cellular == .silent ? 1 : 0
         nextTrial = nil
         stayUntil = nil
         udpTrial?.cancel()
