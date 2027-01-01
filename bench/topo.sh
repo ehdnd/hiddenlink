@@ -36,6 +36,14 @@ up() {
   ip -n tab link set ap0 up
   ip -n ios link set en0 up
 
+  # The kernel's own answers, as to a packet for a closed socket, belong to no program. They go back where the
+  # packet came from, so that they do not count as leaks.
+  ip netns exec ios sysctl -qw net.ipv4.fwmark_reflect=1
+  for n in 0 1 3; do
+    ip netns exec ios iptables -t mangle -A PREROUTING -i pdp_ip$n -j MARK --set-mark 10$n
+    ip -n ios rule add fwmark 10$n lookup 10$n
+  done
+
   for n in 0 1; do
     ip link add pdp_ip$n netns ios type veth peer name wan$n netns net
     ip -n net addr add 10.64.$n.1/30 dev wan$n
@@ -43,6 +51,7 @@ up() {
     ip -n net link set wan$n up
     ip -n ios link set pdp_ip$n up
     ip -n ios route add default via 10.64.$n.1 dev pdp_ip$n metric 10$n
+    ip -n ios route add default via 10.64.$n.1 dev pdp_ip$n table 10$n
   done
   # The tablet's DHCP server names the tablet as router, although there is no internet behind it.
   # Here that route even wins: whatever the iPhone server does not tie to cellular fails or shows up as a leak.

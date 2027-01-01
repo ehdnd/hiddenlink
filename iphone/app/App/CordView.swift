@@ -45,30 +45,17 @@ struct CordView: View {
     private func draw(_ curves: [CordCurve], _ shape: CordShape, in context: inout GraphicsContext) {
         let ground = GraphicsContext.Shading.color(Tone.ground(colorScheme).color)
         let ink = GraphicsContext.Shading.color(Tone.ink(colorScheme).color)
-        // 가닥마다 위로 가는 토막과 아래로 가는 토막으로 나누어, 아래에 있는 것부터 그린다.
-        var pieces: [(curve: CordCurve, range: ClosedRange<Int>, height: CGFloat)] = []
-        for curve in curves {
-            var first = 0
-            let last = curve.points.count - 1
-            for step in 1...last where step == last || curve.isOver(step) != curve.isOver(step - 1) {
-                let height = curve.heights[first..<step].reduce(0, +) / CGFloat(step - first)
-                pieces.append((curve, first...step, height))
-                first = step
-            }
-        }
-        for piece in pieces.sorted(by: { $0.height < $1.height }) {
-            let points = piece.curve.points, last = points.count - 1
-            func line(_ range: ClosedRange<Int>) -> Path { Path { $0.addLines(Array(points[range])) } }
+        let radius = CordShape.thickness / 2
+        for piece in CordPiece.inOrder(curves) {
             if piece.height > 0 {
-                context.stroke(line(piece.range), with: ground,
+                context.stroke(Path { $0.addLines(piece.line) }, with: ground,
                                style: StrokeStyle(lineWidth: CordShape.thickness + CordShape.gap, lineJoin: .round))
             }
-            context.stroke(line(max(0, piece.range.lowerBound - 1)...min(last, piece.range.upperBound + 1)), with: ink,
+            context.stroke(Path { $0.addLines(piece.joined) }, with: ink,
                            style: StrokeStyle(lineWidth: CordShape.thickness, lineJoin: .round))
-            for end in [0, last] where piece.range.contains(end) {
-                let radius = CordShape.thickness / 2
-                context.fill(Path(ellipseIn: CGRect(x: points[end].x - radius, y: points[end].y - radius,
-                                                    width: CordShape.thickness, height: CordShape.thickness)), with: ink)
+            for end in piece.ends {
+                context.fill(Path(ellipseIn: CGRect(x: end.x - radius, y: end.y - radius, width: radius * 2, height: radius * 2)),
+                             with: ink)
             }
         }
         let band = Path { $0.move(to: shape.band.from); $0.addLine(to: shape.band.to) }

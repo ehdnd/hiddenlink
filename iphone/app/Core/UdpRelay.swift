@@ -8,16 +8,22 @@ import Network
 final class UdpRelay: @unchecked Sendable {
     private final class Flow: @unchecked Sendable {
         let connection: NWConnection
+        let method: Egress.Method
+        let opened = ContinuousClock.now
         var lastUsed = ContinuousClock.now
         var unsentBytes = 0
+        var isReady = false
         var isPaused = false
 
-        init(connection: NWConnection) {
+        init(connection: NWConnection, method: Egress.Method) {
             self.connection = connection
+            self.method = method
         }
     }
 
     private static let maximumFlows = 128
+    /// 이만큼 기다려도 이어지지 않으면 길을 못 찾는 것으로 본다.
+    private static let patience = Duration.seconds(1)
     private static let flowIdleLimit = Duration.seconds(60)
     private static let streamIdleLimit = Duration.seconds(120)
     private static let bufferLimit = 256 * 1024
@@ -88,6 +94,7 @@ final class UdpRelay: @unchecked Sendable {
     /// 보낼 수 없는 데이터그램은 UDP답게 조용히 버린다.
     private func send(_ datagram: Datagram) {
         lastDatagram = .now
+        if let flow = flows[datagram.remote], !flow.isReady { reconsider(flow, to: datagram.remote) }
         if flows[datagram.remote] == nil && sendFromSocket(datagram) { return }
         guard let flow = flows[datagram.remote] ?? openFlow(to: datagram.remote),
               flow.unsentBytes < Self.bufferLimit else { return }
@@ -126,21 +133,34 @@ final class UdpRelay: @unchecked Sendable {
         return socket
     }
 
+    /// IPv4 주소로 가는 길을 아직 찾지 못한 연결을 버리고 새로 열지 정한다. 그사이 다른 길이 통하는 것을 알았을 수 있다. iOS가
+    /// 대역을 알아낸 뒤에도 그전에 연 연결은 그대로일 때가 있어서, 같은 길이라도 가끔 새로 연다.
+    private func reconsider(_ flow: Flow, to remote: Destination) {
+        guard case .ipv4 = remote.host.normalized, !flow.connection.isWakingCellular else { return }
+        let isStuck = lastDatagram - flow.opened > Self.patience
+        if isStuck { egress.needsTrial = true }
+        if isStuck || egress.routes(to: remote).first?.method != flow.method { drop(remote) }
+    }
+
     private func openFlow(to remote: Destination) -> Flow? {
-        guard let connection = egress.udpConnection(to: remote) else { return nil }
+        guard let route = egress.routes(to: remote).first else { return nil }
+        let connection = egress.udpConnection(by: route)
         if flows.count >= Self.maximumFlows,
            let oldest = flows.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
             drop(oldest.key)
         }
-        let flow = Flow(connection: connection)
+        let flow = Flow(connection: connection, method: route.method)
         flows[remote] = flow
         connection.stateUpdateHandler = { [weak self, weak flow] state in
             guard let self, let flow, self.flows[remote] === flow else { return }
             switch state {
-            case .waiting(let error) where self.egress.mayRecover(flow.connection, to: remote, from: error):
+            case .waiting(let error) where self.egress.mayRecover(flow.connection, by: route, from: error):
                 break
-            case .waiting, .failed:
+            case .waiting(let error), .failed(let error):
+                self.egress.didFail(by: route, with: error)
                 self.drop(remote)
+            case .ready:
+                flow.isReady = true
             default:
                 break
             }

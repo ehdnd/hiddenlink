@@ -165,7 +165,8 @@ class HandshakeTest(ServerCase):
         wrong = [b"%06d" % number for number in range(30)]
         answers = await asyncio.gather(*[self.try_code(code) for code in wrong])
         self.assertEqual(sorted(map(str, answers)), ["1"] * hl.WRONG_CODES + ["None"] * (30 - hl.WRONG_CODES))
-        self.assertIsNone(await self.try_code(b"123456"))  # not even the right one is answered now
+        for code in b"123456", wrong[answers.index(1)]:  # neither the right one is answered now nor a wrong one
+            self.assertIsNone(await self.try_code(code))
         with mock.patch.object(hl.time, "monotonic", return_value=time.monotonic() + hl.WRONG_CODE_MEMORY + 1):
             judged = self.server._judge("127.0.0.1", b"123456")
         self.assertTrue(judged)
