@@ -672,10 +672,11 @@ class Server:
         """Whether the code is right. None when others have been wrong too often: then it is not even looked at.
 
         A tablet that repeats an outdated code counts once, and a device that knew the code is never locked out.
+        Others hear nothing even about a code known to be wrong, or the tablet would ask its user for the right one.
         """
         now = time.monotonic()
         self.wrong = {code: since for code, since in self.wrong.items() if now - since < WRONG_CODE_MEMORY}
-        if peer not in self.guests and code not in self.wrong and len(self.wrong) >= WRONG_CODES:
+        if peer not in self.guests and len(self.wrong) >= WRONG_CODES:
             self.refused = now
             return None
         if hmac.compare_digest(code, self.code):

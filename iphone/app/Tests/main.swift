@@ -119,7 +119,7 @@ func testCodeGuard() {
         expect(codes.judge(code(number), from: stranger, at: start), number < CodeGuard.limit ? .wrong : .refused)
     }
     expect(codes.judge(code(12345), from: stranger, at: start), .refused, "the right code from a stranger")
-    expect(codes.judge(code(0), from: stranger, at: start), .wrong, "a code known to be wrong")
+    expect(codes.judge(code(0), from: stranger, at: start), .refused, "a code known to be wrong")
     expect(codes.judge(code(12345), from: tablet, at: start), .right, "a device that knew the code")
     expect(codes.judge(code(777), from: tablet, at: start), .wrong, "its one guess")
     expect(codes.judge(code(12345), from: tablet, at: start), .refused, "now a stranger again")
