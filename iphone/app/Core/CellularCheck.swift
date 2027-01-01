@@ -223,11 +223,11 @@ private final class Attempt: @unchecked Sendable {
 
     private func succeed() {
         let time = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
-        var result = "됨 \(time)ms"
-        // 통신사가 바꾸어 준 주소를 보면 그 대역을 알 수 있다.
+        var detail = hasWaited ? ", 처음에는 \(note)" : ""
+        // IPv6만 있는 셀룰러에서는 IPv4 주소가 바뀌어 있고, 늘 처음에는 길이 없다고 했다가 이어진다.
         if case .hostPort(.ipv4, _) = connection.endpoint,
-           case .hostPort(.ipv6(let translated), _)? = connection.currentPath?.remoteEndpoint { result += ", \(translated)" }
-        end(isWorking: true, result + (hasWaited ? ", 처음에는 \(note)" : ""))
+           case .hostPort(.ipv6(let translated), _)? = connection.currentPath?.remoteEndpoint { detail = ", \(translated)" }
+        end(isWorking: true, "됨 \(time)ms" + detail)
     }
 
     /// 결과를 알리지 않고 그만둔다.

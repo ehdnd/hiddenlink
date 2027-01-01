@@ -192,14 +192,15 @@ final class SocksServer: @unchecked Sendable {
         guard configuration.cellularOnly else {
             // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
             let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
-            use(nil, through: nil, udpInterface: path.status == .satisfied && hasIPv4 ? path.availableInterfaces.first?.index : nil)
+            use(nil, or: nil, through: nil,
+                udpInterface: path.status == .satisfied && hasIPv4 ? path.availableInterfaces.first?.index : nil)
             egress.isUp = isOffered
             cellular = isOffered ? .available : .unavailable
             return
         }
         guard isOffered || path.unsatisfiedReason != .cellularDenied else {
             provenWay = nil
-            use(.system, through: nil, udpInterface: nil)
+            use(.system, or: nil, through: nil, udpInterface: nil)
             egress.isUp = false
             cellular = .denied
             return
@@ -226,7 +227,9 @@ final class SocksServer: @unchecked Sendable {
             if offered.contains(where: { $0.name == outgoing }) { name = outgoing }
         }
         let udpInterface = found.first { $0.index == interface?.index && $0.hasIPv4 }?.index
-        use(way, through: name, udpInterface: udpInterface == provenUdpInterface ? udpInterface : nil)
+        // 인터페이스에 묶은 연결이 잠든 셀룰러를 깨우지 못하면 시스템이 깨우고, 시스템이 헤매면 묶은 연결이 낫다.
+        use(way, or: isOffered ? ways.first { $0 != way } : nil, through: name,
+            udpInterface: udpInterface == provenUdpInterface ? udpInterface : nil)
         egress.isUp = isOffered || provenWay != nil
         tryWays(ways)
         if let udpInterface { tryUdp(through: udpInterface) }
@@ -246,8 +249,9 @@ final class SocksServer: @unchecked Sendable {
 
     /// 나가는 인터페이스가 바뀌면 옛 인터페이스에 묶인 연결은 끊는다. 탭이 바로 다시 연결한다.
     /// 같은 인터페이스를 시스템이 고르느냐 직접 고르느냐만 바뀌었으면 그대로 둔다.
-    private func use(_ way: CellularWay?, through name: String?, udpInterface: Int?) {
+    private func use(_ way: CellularWay?, or secondWay: CellularWay?, through name: String?, udpInterface: Int?) {
         egress.way = way
+        egress.secondWay = secondWay
         egress.interface = udpInterface
         guard let name, name != outgoing else { return }
         if outgoing != nil { sessions.values.forEach { $0.end(broken: true) } }
