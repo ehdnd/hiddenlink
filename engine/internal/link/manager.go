@@ -82,7 +82,7 @@ type Options struct {
 	Received func() uint64 // how many bytes have arrived through the server so far
 	Uploaded func() uint64 // how many bytes TCP connections have sent through it so far
 	Report   func(Status)  // is called for every change
-	Returned func()        // is called when the server answers again after a while; it may have dropped connections
+	Returned func()        // is called when the server answers and may have been away; it may have dropped connections
 	Log      func(level, format string, args ...any)
 }
 
@@ -345,7 +345,7 @@ func (m *Manager) watch(in input, s *session) {
 				misses++
 				interval = recheckInterval
 			} else {
-				if misses > 0 {
+				if serverDoubted || misses > 0 {
 					m.Returned()
 				}
 				misses = 0
@@ -411,8 +411,11 @@ func (m *Manager) probe(ctx context.Context, in input, s *session) error {
 	if err := m.login(ctx, s); err != nil {
 		return err
 	}
-	if s.online && !errors.Is(err, socks.NetworkUnreachable) && m.Uploaded()-uploaded >= busyUplink {
-		return nil // a long upload fills a weak uplink, and the probe waits behind it
+	if s.online && !errors.Is(err, socks.NetworkUnreachable) {
+		m.Returned()
+		if m.Uploaded()-uploaded >= busyUplink {
+			return nil // a long upload fills a weak uplink, and the probe waits behind it
+		}
 	}
 	s.online = false
 	m.announce(Status{State: NoInternet, Addr: s.server.Addr, Msg: explain(err)}, nil)
