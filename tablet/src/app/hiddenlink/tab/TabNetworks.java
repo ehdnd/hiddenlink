@@ -84,7 +84,11 @@ final class TabNetworks {
     static boolean onIphoneHotspot(ConnectivityManager connectivity) {
         List<Network> wifis = otherWifis(connectivity);
         LinkProperties link = wifis.size() == 1 ? connectivity.getLinkProperties(wifis.get(0)) : null;
-        return link != null && link.getLinkAddresses().stream().anyMatch(address ->
+        return link != null && isIphoneHotspot(link);
+    }
+
+    static boolean isIphoneHotspot(LinkProperties link) {
+        return link.getLinkAddresses().stream().anyMatch(address ->
                 Ipv4.isIphoneHotspot(address.getAddress().getHostAddress(), address.getPrefixLength()));
     }
 

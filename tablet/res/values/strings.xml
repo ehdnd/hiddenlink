@@ -202,7 +202,7 @@
     <string name="permission_type_code">코드 입력</string>
     <string name="permission_code_hint">숫자 6자리</string>
     <string name="permission_wifi_needed">태블릿을 Wi-Fi에 연결해 주세요</string>
-    <string name="permission_wifi_needed_guide">무선 디버깅은 태블릿이 일반 Wi-Fi에 연결되어 있을 때만 켜집니다. 주변에 Wi-Fi가 없으면 아이폰의 개인용 핫스팟을 잠깐 켜서 연결하세요. 권한을 받으면 앱이 아이폰 핫스팟에서 바로 끊고 저장된 네트워크에서도 지웁니다. 그동안의 접속 시간과 용량은 태블릿의 Wi-Fi 사용량에 남습니다. 남기지 않으려면 연결하지 말고 PC로 받으세요.</string>
+    <string name="permission_wifi_needed_guide">무선 디버깅은 태블릿이 일반 Wi-Fi에 연결되어 있을 때만 켜집니다. 주변에 Wi-Fi가 없으면 아이폰의 개인용 핫스팟을 잠깐 켜서 연결하세요. 그동안 다른 앱의 인터넷은 막아 두고, 권한을 받으면 아이폰 핫스팟에서 바로 끊고 저장된 네트워크에서도 지웁니다. 접속 시간과 적은 용량은 태블릿의 Wi-Fi 사용량에 남습니다. 남기지 않으려면 연결하지 말고 PC로 받으세요.</string>
     <string name="permission_working">권한을 받는 중입니다</string>
     <string name="permission_working_guide">무선 디버깅을 허용할지 묻는 창이 나오면 ‘이 네트워크에서 항상 허용’에 체크하고 ‘허용’을 누르세요.</string>
     <string name="permission_borrowed">숨김 Wi-Fi 권한을 받았습니다</string>

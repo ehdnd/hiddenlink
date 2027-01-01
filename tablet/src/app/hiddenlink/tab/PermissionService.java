@@ -6,18 +6,17 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
-import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
+import android.net.VpnService;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
 import android.os.UserManager;
 import android.provider.Settings;
@@ -33,8 +32,10 @@ import java.util.function.IntConsumer;
  *
  * 처음에는 사용자가 설정 앱에서 페어링 코드 창을 열고, 거기 나온 코드를 이 서비스의 알림에 적는다. 다른 앱으로
  * 넘어가면 코드 창이 닫혀 버려서 알림으로 받는다. 한 번 페어링하면 그 뒤로는 혼자서 빌릴 수 있다.
+ *
+ * VpnService인 까닭은 {@link HotspotGuard} 하나다. 탭의 앱들이 쓰는 VPN은 {@link LinkService}가 연다.
  */
-public final class PermissionService extends Service {
+public final class PermissionService extends VpnService {
     /** 어디까지 왔는가. */
     enum Stage {
         IDLE(R.string.permission_idle, R.string.permission_idle_guide),
@@ -92,6 +93,13 @@ public final class PermissionService extends Service {
     /** 탭을 다시 켠 뒤처럼 이 앱의 화면을 보고 있지 않으면 그 물음에 늦게 답할 수 있다. */
     private static final long UNATTENDED_TIMEOUT_MS = 600_000;
     private static final long RETRY_MS = 1_000;
+    /**
+     * 이때까지 무선 디버깅을 찾지 못하거나 권한을 빌리지 못하면 {@link HotspotGuard}를 푼다. 막아 둔 탓에 안 되는 기기가
+     * 있더라도 그 뒤로는 되게 한다.
+     */
+    private static final long GUARD_MS = 30_000;
+    /** 사용자가 설정 앱에서 코드 창까지 찾아가거나, 받지 못한 까닭을 읽고 다시 해야 할 때. */
+    private static final long GUARD_BY_USER_MS = 120_000;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     // 아래 셋은 메인 스레드에서만 쓴다.
@@ -105,8 +113,10 @@ public final class PermissionService extends Service {
     private int connectPort;
     private final Runnable retry = this::borrow;
     private final Runnable deadline = () -> finish(Stage.FAILED);
+    private final Runnable dropGuard = this::closeGuard;
     private boolean pairing; // 사용자가 설정 앱에서 페어링하고 있다. 아니면 혼자서 빌리는 중이다.
     private WifiWatch wifiWatch;
+    private HotspotGuard guard;
     private int lastStartId; // 마지막으로 받은 명령. 아직 하나도 받지 못했으면 0이다
 
     static Stage stage() {
@@ -170,6 +180,15 @@ public final class PermissionService extends Service {
     /** 사용자가 페어링하고 있는가. */
     static boolean isPairing() {
         return running != null && running.pairing;
+    }
+
+    /** 사용자가 권한 화면을 닫았다. 페어링은 그만두지만, 혼자서 빌리는 일은 화면이 없어도 계속한다. */
+    static void onScreenClosed(Context context) {
+        if (isPairing()) {
+            cancel(context);
+        } else if (running != null && stage.isOver()) {
+            running.closeGuard(); // 다시 하지 않고 아이폰 핫스팟으로 인터넷을 쓰려는 것일 수 있다.
+        }
     }
 
     /** 받던 것을 그만두고, 받으라는 알림도 거둔다. */
@@ -318,19 +337,13 @@ public final class PermissionService extends Service {
     }
 
     @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
-
-    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         lastStartId = startId;
         switch (intent.getAction()) {
-            case ACTION_PAIR -> waitForCodeWindow();
+            case ACTION_PAIR -> watchWifi(true);
             case ACTION_CODE -> pair(typedCode(intent));
             case ACTION_ALONE -> {
-                cleanUp();
-                watchWifi();
+                watchWifi(false);
                 if (!SystemPermission.isMissing(this)) { // 시작하는 사이에 PC에서 받았다.
                     finish(Stage.BORROWED);
                 }
@@ -340,9 +353,16 @@ public final class PermissionService extends Service {
         return START_NOT_STICKY;
     }
 
+    /** 다른 VPN이 켜졌다. 그 VPN을 끄면서까지 막지는 않는다. 어느 스레드에서든 불릴 수 있다. */
+    @Override
+    public void onRevoke() {
+        MAIN.post(this::closeGuard);
+    }
+
     @Override
     public void onDestroy() {
-        cleanUp();
+        stopWatching();
+        closeGuard();
         running = null;
         if (!stage.isOver()) { // 시스템이 서비스를 끝냈으면 하던 일은 더 진행되지 않는다.
             publish(Stage.IDLE);
@@ -355,12 +375,37 @@ public final class PermissionService extends Service {
         return typed == null ? "" : typed.getCharSequence(KEY_CODE, "").toString().strip();
     }
 
+    /**
+     * 시스템은 Wi-Fi가 끊기거나 바뀌면 무선 디버깅을 끈다. 그래서 새로 연결될 때마다 처음부터 다시 한다.
+     *
+     * @param pairing 사용자가 설정 앱에서 페어링하는가. 아니면 혼자서 빌린다.
+     */
+    private void watchWifi(boolean pairing) {
+        stopWatching();
+        this.pairing = pairing;
+        show(Stage.WIFI_NEEDED);
+        if (guard == null) { // 앞서 받지 못하고 끝났을 때 막아 둔 것이 있으면 이어서 쓴다.
+            guard = new HotspotGuard(this);
+        }
+        wifiWatch = new WifiWatch(this, connected -> {
+            stopWork();
+            if (!connected) {
+                show(Stage.WIFI_NEEDED);
+            } else if (pairing) {
+                waitForCodeWindow();
+            } else {
+                turnOnWirelessDebugging();
+            }
+        });
+    }
+
     // 처음: 페어링
 
     private void waitForCodeWindow() {
-        pairing = true;
         show(Stage.CODE_WINDOW_NEEDED);
+        limitGuard(GUARD_BY_USER_MS);
         searchFor(OwnAdb.PAIRING, port -> {
+            MAIN.removeCallbacks(dropGuard, this); // 막은 채로도 되는 기기다.
             pairingPort = port;
             if (stage == Stage.CODE_WINDOW_NEEDED) {
                 show(Stage.CODE_NEEDED);
@@ -381,19 +426,6 @@ public final class PermissionService extends Service {
 
     // 그다음부터: 혼자서
 
-    /** 시스템은 Wi-Fi가 끊기거나 바뀌면 무선 디버깅을 끈다. 그래서 새로 연결될 때마다 처음부터 다시 한다. */
-    private void watchWifi() {
-        show(Stage.WIFI_NEEDED);
-        wifiWatch = new WifiWatch(this, connected -> {
-            stopWork();
-            if (connected) {
-                turnOnWirelessDebugging();
-            } else {
-                show(Stage.WIFI_NEEDED);
-            }
-        });
-    }
-
     private void turnOnWirelessDebugging() {
         keepPairing(this); // 켤 때 오래된 페어링이 지워진다.
         if (Settings.Global.getInt(getContentResolver(), WIRELESS_DEBUGGING, 0) == 0) {
@@ -411,6 +443,7 @@ public final class PermissionService extends Service {
     private void connect() {
         show(Stage.WORKING);
         limitWork();
+        limitGuard(GUARD_MS);
         searchFor(OwnAdb.CONNECT, port -> {
             connectPort = port;
             borrow();
@@ -422,6 +455,18 @@ public final class PermissionService extends Service {
         MAIN.removeCallbacks(deadline, this);
         MAIN.postDelayed(deadline, this,
                 pairing || listener != null ? CONNECT_TIMEOUT_MS : UNATTENDED_TIMEOUT_MS);
+    }
+
+    private void limitGuard(long delayMs) {
+        MAIN.removeCallbacks(dropGuard, this);
+        MAIN.postDelayed(dropGuard, this, delayMs);
+    }
+
+    private void closeGuard() {
+        if (guard != null) {
+            guard.close();
+            guard = null;
+        }
     }
 
     /** 성공하면 {@link #onBorrowed}가 불리고 셸 명령은 끝나지 않는다. 명령이 끝났으면 빌리지 못한 것이다. */
@@ -458,7 +503,12 @@ public final class PermissionService extends Service {
     // 끝내기
 
     private void finish(Stage last) {
-        cleanUp();
+        stopWatching();
+        if (last == Stage.FORGOTTEN || last == Stage.TAKEN) { // 사용자가 아이폰 핫스팟에 붙은 채로 다시 할 것이다.
+            limitGuard(GUARD_BY_USER_MS);
+        } else {
+            closeGuard();
+        }
         publish(last);
         // 시작 명령이 오는 중이면 끝내지 않고 그 명령을 마저 받는다. startForegroundService로 시작한 서비스를
         // startForeground도 부르기 전에 끝내면 시스템이 앱을 죽인다.
@@ -467,6 +517,7 @@ public final class PermissionService extends Service {
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         boolean unnoticed = !pairing && listener == null;
+        pairing = false; // guard가 막고 있는 동안에는 시스템이 이 서비스를 끝내지 않는다.
         if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.TAKEN || last == Stage.FAILED)) {
             remind(this, last == Stage.TAKEN);
         }
@@ -478,7 +529,7 @@ public final class PermissionService extends Service {
         adb.cancel();
     }
 
-    private void cleanUp() {
+    private void stopWatching() {
         stopWork();
         if (wifiWatch != null) {
             wifiWatch.close();

@@ -100,8 +100,8 @@ public final class PermissionActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (isFinishing() && PermissionService.isPairing()) { // 혼자서 빌리는 일은 화면이 없어도 계속한다.
-            PermissionService.cancel(this);
+        if (isFinishing()) {
+            PermissionService.onScreenClosed(this);
         }
         super.onDestroy();
     }
@@ -137,8 +137,11 @@ public final class PermissionActivity extends Activity {
         } else if (!onWifi) { // Wi-Fi에 붙어 있는 시간을 줄이려고 준비가 다 된 뒤에 시킨다.
             adviseWifi();
         } else {
-            String next = getString(stage.guide);
-            advise(stage.title, stage.isOver()
+            // 코드 창을 아직 열지 않았으면, 다음에 할 일만 적힌 알림과 달리 이 화면은 처음부터 다 알려 준다.
+            PermissionService.Stage shown = stage == PermissionService.Stage.CODE_WINDOW_NEEDED
+                    ? PermissionService.Stage.IDLE : stage;
+            String next = getString(shown.guide);
+            advise(shown.title, shown.isOver()
                             ? next + "\n" + getString(R.string.permission_pairing_steps) : next,
                     R.string.permission_open_debugging, wirelessDebuggingScreen());
         }
@@ -182,8 +185,10 @@ public final class PermissionActivity extends Activity {
     }
 
     private void open(Intent screen) {
-        if (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS.equals(screen.getAction())
-                && PermissionService.stage().isOver()) {
+        // 아이폰 핫스팟에 붙는 순간부터 다른 앱을 막을 수 있게, 무선 디버깅보다 먼저 여는 Wi-Fi 설정에서 시작한다.
+        if (PermissionService.stage().isOver()
+                && (Settings.ACTION_WIFI_SETTINGS.equals(screen.getAction())
+                || Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS.equals(screen.getAction()))) {
             PermissionService.startPairing(this);
         }
         // 권한을 받으면 이 앱을 앞으로 가져온다. 그때 설정 화면이 이 앱 위에 남지 않게 따로 연다.
