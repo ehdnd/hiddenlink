@@ -30,7 +30,7 @@
 
 ### 방법 가. 앱으로 설치하기
 
-App Store에 없는 앱이라 컴퓨터로 직접 넣어야 합니다. 탈옥이 아니라 Apple이 개발용으로 열어 둔 방법입니다. 화면을 꺼도 이어지도록 만들었지만, 실제 아이폰에서 얼마나 오래 이어지는지는 아직 확인하지 못했습니다.
+App Store에 없는 앱이라 컴퓨터로 직접 넣어야 합니다. 탈옥이 아니라 Apple이 개발용으로 열어 둔 방법입니다. 화면을 꺼도 이어집니다. 실제 아이폰을 잠가 두고 30분쯤까지 확인했고, 더 오래 이어지는지는 아직 모릅니다.
 
 1. [성공한 빌드 목록](../../../actions/workflows/iphone.yml?query=branch%3Amain+is%3Asuccess)에서 맨 위 실행을 열고 `hiddenlink-ipa`를 받아 압축을 풉니다. 7일마다 다시 쓰는 파일이니 지우지 마세요.
 2. 컴퓨터에 [Sideloadly](https://sideloadly.io)를 설치합니다. Windows라면 **iTunes**도 필요한데, Microsoft Store가 아니라 Apple 홈페이지에서 받은 것이어야 합니다.
