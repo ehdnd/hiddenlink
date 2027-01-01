@@ -102,6 +102,8 @@ final class Egress {
     }
 
     static func reply(for error: NWError, on path: NWPath?) -> SocksReply {
+        // iOS가 주소를 바꾸어 준 연결은, 상대까지 가서 거절당했어도 길이 없다고 되어 있다.
+        if error == .posix(.ECONNREFUSED) { return .refused }
         if path?.status == .unsatisfied { return .networkUnreachable }
         switch error {
         case .posix(let code): return SocksReply(code)
