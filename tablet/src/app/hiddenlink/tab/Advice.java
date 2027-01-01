@@ -27,21 +27,36 @@ record Advice(int title, int guide, Action action, boolean actionFirst) {
         return new Advice(title, guide, action, false);
     }
 
-    static Advice of(LinkStatus status) {
+    /** @param why 아이폰을 찾지 못한 까닭. {@link StatusHub#why} 참고. */
+    static Advice of(LinkStatus status, String why) {
         return switch (status.headline()) {
             case STOPPED -> tell(R.string.stopped, R.string.stopped_guide);
             case FAILED -> of(status.problem());
             case WIFI_STARTING -> tell(R.string.wifi_starting, R.string.please_wait);
             case HOTSPOT_OFF -> first(Action.OPEN_HOTSPOT_SETTINGS, R.string.hotspot_off,
                     status.vpn() ? R.string.hotspot_lost_guide : R.string.hotspot_off_guide);
-            case SEARCHING -> tell(R.string.searching, R.string.searching_guide);
+            case SEARCHING -> missing(false, why);
             case CODE_NEEDED -> first(Action.ENTER_CODE,
                     R.string.code_needed, R.string.code_needed_guide);
             case CHECKING_CODE -> tell(R.string.checking_code, R.string.please_wait);
             case NO_CELLULAR -> tell(R.string.no_cellular, R.string.no_cellular_guide);
             case CONNECTING -> tell(R.string.connecting, R.string.please_wait);
             case CONNECTED -> tell(R.string.connected, R.string.connected_guide);
-            case LOST -> tell(R.string.lost, R.string.lost_guide);
+            case LOST -> missing(true, why);
+        };
+    }
+
+    /** 아이폰을 찾지 못하고 있을 때. lost는 이어져 있다가 끊긴 것인가. */
+    private static Advice missing(boolean lost, String why) {
+        return switch (why) {
+            case "refused" -> lost ? tell(R.string.phone_app_closed, R.string.phone_app_closed_guide)
+                    : tell(R.string.phone_app_off, R.string.phone_app_off_guide);
+            case "silent", "closed" -> tell(
+                    R.string.phone_app_stuck, R.string.phone_app_stuck_guide);
+            case "blocked" -> tell(
+                    R.string.phone_blocks_codes, R.string.phone_blocks_codes_guide);
+            default -> lost ? tell(R.string.lost, R.string.lost_guide)
+                    : tell(R.string.searching, R.string.searching_guide);
         };
     }
 

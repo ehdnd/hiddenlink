@@ -164,6 +164,17 @@ public final class LinkService extends VpnService {
         });
     }
 
+    /** 아이폰을 찾지 못한 까닭. LINK 스레드에서 부른다. */
+    void publishWhy(String why) {
+        main.post(() -> {
+            LinkStatus status = StatusHub.current();
+            if (StatusHub.publishWhy(why) && status.running()) {
+                getSystemService(NotificationManager.class)
+                        .notify(NOTIFICATION_ID, notification(status));
+            }
+        });
+    }
+
     private void showOtherWifi(NotificationManager notifications, LinkStatus status) {
         // 연결이 끝난 뒤의 안내는 앱의 화면이 열려 있으면 거기 나온 것으로 됐다.
         if (status.otherWifi() == LinkStatus.OtherWifi.NONE
@@ -179,7 +190,7 @@ public final class LinkService extends VpnService {
         boolean running = status.running();
         Advice advice = Advice.of(status.otherWifi());
         int title = running ? advice.title()
-                : status.problem() == null ? R.string.link_ended : Advice.of(status).title();
+                : status.problem() == null ? R.string.link_ended : Advice.of(status, "").title();
         String guide = getString(advice.guide());
         return new Notification.Builder(this, running ? CHANNEL_OTHER_WIFI : CHANNEL)
                 .setSmallIcon(R.drawable.ic_link)
@@ -194,7 +205,7 @@ public final class LinkService extends VpnService {
     }
 
     private Notification notification(LinkStatus status) {
-        Advice advice = Advice.of(status);
+        Advice advice = Advice.of(status, StatusHub.why());
         String guide = getString(advice.guide());
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE);
