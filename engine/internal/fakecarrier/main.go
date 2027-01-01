@@ -189,21 +189,23 @@ func lookUp(query []byte) []byte {
 	const aaaa = 28
 	reply := fakephone.Answer(query)
 	record := len(reply) - 16 // where the only record begins
+	addresses, lifetime := [][]byte{reply[record+12:]}, byte(60)
 	if binary.BigEndian.Uint16(reply[record-4:]) != aaaa {
-		reply[7] = 0
-		return reply[:record]
-	}
-	address := own.Addr().As16()
-	copy(address[12:], reply[record+12:])
-	lifetime := byte(60)
-	if bytes.Contains(bytes.ToLower(query), []byte("\x08ipv4only\x04arpa\x00")) {
+		addresses = nil
+	} else if bytes.Contains(bytes.ToLower(query), []byte("\x08ipv4only\x04arpa\x00")) {
 		log.Print("question for the prefix")
 		if isSilent.Load() {
 			return nil
 		}
-		copy(address[12:], []byte{192, 0, 0, 170})
-		lifetime = 1 // The phone asks again soon.
+		// The phone asks again soon.
+		addresses, lifetime = [][]byte{{192, 0, 0, 170}, {192, 0, 0, 171}}, 1
 	}
-	reply = append(reply[:record], 0xc0, 12, 0, aaaa, 0, 1, 0, 0, 0, lifetime, 0, 16)
-	return append(reply, address[:]...)
+	reply = reply[:record:record]
+	reply[7] = byte(len(addresses))
+	prefix := own.Addr().As16()
+	for _, v4 := range addresses {
+		reply = append(reply, 0xc0, 12, 0, aaaa, 0, 1, 0, 0, 0, lifetime, 0, 16)
+		reply = append(append(reply, prefix[:12]...), v4...)
+	}
+	return reply
 }
