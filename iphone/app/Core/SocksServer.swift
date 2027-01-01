@@ -23,8 +23,8 @@ final class SocksServer: @unchecked Sendable {
     private var cellular = ServerStatus.Cellular.unavailable
     private var cellularPath: NWPath?
     private var hasVpn = false
-    /// 정말 답을 받은 방법의 이름.
-    private var provenWay: String?
+    /// 정말 답을 받은 방법.
+    private var provenWay: CellularWay?
     private var failedTrials = 0
     private var isTrying = false
     /// 셀룰러가 정말 바뀔 때마다 커진다. 그전에 시작한 시험의 결과는 버린다.
@@ -206,38 +206,34 @@ final class SocksServer: @unchecked Sendable {
         }
 
         let found = CellularInterface.all(alias: configuration.cellularAlias).filter(\.hasRoute)
-        let isStillThere = provenWay == CellularWay.system.name ? isOffered : found.contains { $0.name == provenWay }
-        if provenWay != nil && !isStillThere {
-            provenWay = nil
+        let offered = isOffered ? path.availableInterfaces.filter { $0.type == .cellular } : []
+        var ways: [CellularWay] = offered.prefix(1).map { .offered($0) }
+        if isOffered { ways.append(.system) }
+        ways += found.filter { $0.name != offered.first?.name }.compactMap { $0.nwInterface.map { .found($0) } }
+        if let provenWay, !ways.contains(provenWay) {
+            self.provenWay = nil
             nextTrial = nil
         }
 
-        let way: CellularWay
-        let name: String?
-        var udpInterface: Int?
-        if let direct = found.first(where: { $0.name == provenWay }) ?? (isOffered ? nil : found.first) {
-            way = CellularWay(interface: direct.nwInterface)
-            name = direct.name
-            udpInterface = direct.index
+        let way = provenWay ?? ways.first ?? .system
+        let interface = way.interface ?? offered.first
+        var name = interface?.name
+        if case .found = way {
+            cellular = provenWay == nil ? .unavailable : .detour
         } else {
-            let offered = path.availableInterfaces.filter { $0.type == .cellular }
-            way = .system
-            name = (offered.first { $0.name == outgoing } ?? offered.first)?.name
-            udpInterface = offered.first?.index
+            cellular = !isOffered ? .unavailable : provenWay == nil && failedTrials > 0 ? .silent : .available
+            // 시스템이 권하는 차례만 달라졌으면 바뀌었다고 하지 않는다.
+            if offered.contains(where: { $0.name == outgoing }) { name = outgoing }
         }
-        if !found.contains(where: { $0.index == udpInterface && $0.hasIPv4 }) { udpInterface = nil }
+        let udpInterface = found.first { $0.index == interface?.index && $0.hasIPv4 }?.index
         use(way, through: name, udpInterface: udpInterface == provenUdpInterface ? udpInterface : nil)
-        if let provenWay {
-            cellular = provenWay == CellularWay.system.name ? .available : .detour
-        } else {
-            cellular = !isOffered ? .unavailable : failedTrials > 0 ? .silent : .available
-        }
         egress.isUp = isOffered || provenWay != nil
-        tryWays((isOffered ? [.system] : []) + found.compactMap { $0.nwInterface.map { CellularWay(interface: $0) } })
+        tryWays(ways)
         if let udpInterface { tryUdp(through: udpInterface) }
     }
 
     private func forgetTrials() {
+        egress.cellularDidChange()
         networkNumber += 1
         failedTrials = 0
         nextTrial = nil
@@ -267,20 +263,20 @@ final class SocksServer: @unchecked Sendable {
         isTrying = true
         let tested = provenWay
         let number = networkNumber
-        CellularCheck.firstWorking(of: tested == nil ? ways : ways.filter { $0.name == tested }, on: queue) { [weak self] name in
+        CellularCheck.firstWorking(of: tested.map { [$0] } ?? ways, nat64: egress.nat64, on: queue) { [weak self] way in
             guard let self else { return }
             self.isTrying = false
             guard self.timer != nil else { return }
             guard number == self.networkNumber else { return self.checkCellular() }
-            if let name {
-                self.provenWay = name
+            if let way {
+                self.provenWay = way
                 self.failedTrials = 0
             } else {
                 self.failedTrials += 1
                 // 큰 파일을 올리는 동안에는 답이 늦을 수 있어서 한 번은 봐준다.
                 if self.failedTrials > 1 { self.provenWay = nil }
             }
-            self.nextTrial = .now + .seconds(name != nil ? 60 : self.failedTrials > 10 ? 30 : 5)
+            self.nextTrial = .now + .seconds(way != nil ? 60 : self.failedTrials > 10 ? 30 : 5)
             self.checkCellular()
             self.publish(.now)
         }

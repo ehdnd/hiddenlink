@@ -127,7 +127,8 @@ final class UdpRelay: @unchecked Sendable {
     }
 
     private func openFlow(to remote: Destination) -> Flow? {
-        guard let connection = egress.udpConnection(to: remote) else { return nil }
+        guard let route = egress.routes(to: remote).first else { return nil }
+        let connection = egress.udpConnection(by: route)
         if flows.count >= Self.maximumFlows,
            let oldest = flows.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
             drop(oldest.key)
@@ -137,7 +138,7 @@ final class UdpRelay: @unchecked Sendable {
         connection.stateUpdateHandler = { [weak self, weak flow] state in
             guard let self, let flow, self.flows[remote] === flow else { return }
             switch state {
-            case .waiting(let error) where self.egress.mayRecover(flow.connection, to: remote, from: error):
+            case .waiting(let error) where self.egress.mayRecover(flow.connection, by: route, from: error):
                 break
             case .waiting, .failed:
                 self.drop(remote)
