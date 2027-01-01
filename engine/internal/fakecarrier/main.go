@@ -19,6 +19,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -51,7 +52,13 @@ var (
 	isSilent atomic.Bool
 )
 
+var life = byte(1)
+
 func main() {
+	if len(os.Args) > 1 {
+		n, _ := strconv.Atoi(os.Args[1])
+		life = byte(n)
+	}
 	fd, name, err := openInterface()
 	if err != nil {
 		log.Fatal(err)
@@ -198,7 +205,7 @@ func lookUp(query []byte) []byte {
 			return nil
 		}
 		// The phone asks again soon.
-		addresses, lifetime = [][]byte{{192, 0, 0, 170}, {192, 0, 0, 171}}, 1
+		addresses, lifetime = [][]byte{{192, 0, 0, 170}, {192, 0, 0, 171}}, life
 	}
 	reply = reply[:record:record]
 	reply[7] = byte(len(addresses))
