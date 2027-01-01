@@ -19,6 +19,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
@@ -207,11 +208,12 @@ public final class PermissionService extends Service {
         }
     }
 
-    /** 이 설정을 못 바꾸게 막은 기기에서는 예외가 난다. 그래도 앱은 돌아가야 한다. */
+    /** 이 설정을 못 바꾸게 막은 기기에서는 예외가 나거나 아무 말 없이 그대로다. 그래도 앱은 돌아가야 한다. */
     private static boolean changeSetting(Context context, String name, int value) {
         try {
             Settings.Global.putInt(context.getContentResolver(), name, value);
-            return true;
+            return !context.getSystemService(UserManager.class)
+                    .hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES);
         } catch (SecurityException e) {
             Log.w(TAG, "시스템 설정을 바꾸지 못함: " + name, e);
             return false;
