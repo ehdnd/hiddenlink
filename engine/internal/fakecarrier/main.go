@@ -5,8 +5,10 @@
 // NAT64 and a small internet. It needs root.
 //
 // It prints the name of the interface and then reads orders until its input
-// ends: "silent" and "talking" decide whether the resolver answers the question
-// for ipv4only.arpa, from which a phone learns the prefix of the NAT64 (RFC 7050).
+// ends. After "silent" the resolver leaves the question for ipv4only.arpa
+// unanswered, from which a phone learns the prefix of the NAT64 (RFC 7050), and
+// after "talking" it answers again. After "unusual" the NAT64 no longer knows the
+// well-known prefix.
 package main
 
 import (
@@ -47,8 +49,8 @@ var (
 	wellKnown = netip.MustParsePrefix("64:ff9b::/96")
 	// This address refuses all connections. All others echo, or answer DNS
 	// queries on port 53.
-	refusing = netip.MustParseAddr("203.0.113.1")
-	isSilent atomic.Bool
+	refusing            = netip.MustParseAddr("203.0.113.1")
+	isSilent, isUnusual atomic.Bool
 )
 
 func main() {
@@ -75,7 +77,12 @@ func main() {
 
 	for orders := bufio.NewScanner(os.Stdin); orders.Scan(); {
 		log.Print("order ", orders.Text())
-		isSilent.Store(orders.Text() == "silent")
+		switch orders.Text() {
+		case "silent", "talking":
+			isSilent.Store(orders.Text() == "silent")
+		case "unusual":
+			isUnusual.Store(true)
+		}
 	}
 }
 
@@ -126,14 +133,14 @@ func receive(fd int, link *channel.Endpoint) {
 // original undoes what the phone did to an IPv4 address.
 func original(address tcpip.Address) (v4 netip.Addr, ok bool) {
 	v6 := netip.AddrFrom16(address.As16())
-	return netip.AddrFrom4([4]byte(v6.AsSlice()[12:])), own.Contains(v6) || wellKnown.Contains(v6)
+	return netip.AddrFrom4([4]byte(v6.AsSlice()[12:])), own.Contains(v6) || wellKnown.Contains(v6) && !isUnusual.Load()
 }
 
 func serveTCP(r *tcp.ForwarderRequest) {
 	target, port := r.ID().LocalAddress, r.ID().LocalPort
 	log.Printf("tcp [%v]:%d", target, port)
 	if v4, ok := original(target); !ok || v4 == refusing {
-		r.Complete(true)
+		r.Complete(ok) // packets to nowhere vanish
 		return
 	}
 	var queue waiter.Queue
@@ -189,21 +196,23 @@ func lookUp(query []byte) []byte {
 	const aaaa = 28
 	reply := fakephone.Answer(query)
 	record := len(reply) - 16 // where the only record begins
+	addresses, lifetime := [][]byte{reply[record+12:]}, byte(60)
 	if binary.BigEndian.Uint16(reply[record-4:]) != aaaa {
-		reply[7] = 0
-		return reply[:record]
-	}
-	address := own.Addr().As16()
-	copy(address[12:], reply[record+12:])
-	lifetime := byte(60)
-	if bytes.Contains(bytes.ToLower(query), []byte("\x08ipv4only\x04arpa\x00")) {
+		addresses = nil
+	} else if bytes.Contains(bytes.ToLower(query), []byte("\x08ipv4only\x04arpa\x00")) {
 		log.Print("question for the prefix")
 		if isSilent.Load() {
 			return nil
 		}
-		copy(address[12:], []byte{192, 0, 0, 170})
-		lifetime = 1 // The phone asks again soon.
+		// The phone asks again soon.
+		addresses, lifetime = [][]byte{{192, 0, 0, 170}, {192, 0, 0, 171}}, 1
 	}
-	reply = append(reply[:record], 0xc0, 12, 0, aaaa, 0, 1, 0, 0, 0, lifetime, 0, 16)
-	return append(reply, address[:]...)
+	reply = reply[:record:record]
+	reply[7] = byte(len(addresses))
+	prefix := own.Addr().As16()
+	for _, v4 := range addresses {
+		reply = append(reply, 0xc0, 12, 0, aaaa, 0, 1, 0, 0, 0, lifetime, 0, 16)
+		reply = append(append(reply, prefix[:12]...), v4...)
+	}
+	return reply
 }

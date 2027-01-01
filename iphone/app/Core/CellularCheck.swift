@@ -6,12 +6,18 @@ import CoreTelephony
 
 /// 셀룰러로 정말 나갈 수 있는지 여러 길과 상대로 해 보고 글로 정리한다. 주소와 연결 코드는 적지 않는다.
 final class CellularCheck: @unchecked Sendable {
+    /// 통한 방법.
+    struct Finding {
+        var way: CellularWay
+        /// 이름으로만 통했는지. 탭은 IPv4 주소로만 나가므로 나은 것이 없을 때만 쓴다.
+        var isByNameOnly: Bool
+        /// 그때 iOS가 IPv4 주소를 바꾼 대역.
+        var nat64: Nat64?
+    }
+
     /// 이 상대가 답하면 인터넷이 된다고 볼지.
     private enum Proof {
-        case none
-        /// 탭은 IPv4 주소로만 나가는데, 이름으로는 되고 IPv4 주소로는 안 되는 길도 있다. 나은 것이 없을 때만 된다고 본다.
-        case weak
-        case strong
+        case none, byNameOnly, full
     }
 
     private struct Target {
@@ -48,13 +54,13 @@ final class CellularCheck: @unchecked Sendable {
     private static func targets(_ nat64: Nat64) -> [Target] {
         let translated = IPv6Address(Data(nat64.translate([8, 8, 8, 8])))!
         return [
-            Target(name: "DNS 1.1.1.1", host: "1.1.1.1", port: 53, makeParameters: { .tcp }, question: framedQuery, proof: .strong),
-            Target(name: "DNS 8.8.8.8", host: "8.8.8.8", port: 53, makeParameters: { .tcp }, question: framedQuery, proof: .strong),
-            Target(name: "DNS \(translated)", host: .ipv6(translated), port: 53, makeParameters: { .tcp }, question: framedQuery, proof: .strong),
+            Target(name: "DNS 1.1.1.1", host: "1.1.1.1", port: 53, makeParameters: { .tcp }, question: framedQuery, proof: .full),
+            Target(name: "DNS 8.8.8.8", host: "8.8.8.8", port: 53, makeParameters: { .tcp }, question: framedQuery, proof: .full),
+            Target(name: "DNS \(translated)", host: .ipv6(translated), port: 53, makeParameters: { .tcp }, question: framedQuery, proof: .full),
             Target(name: "DNS 1.1.1.1 UDP", host: "1.1.1.1", port: 53, makeParameters: { .udp }, question: query),
             Target(name: "DNS 8.8.8.8 UDP", host: "8.8.8.8", port: 53, makeParameters: { .udp }, question: query),
             Target(name: "1.1.1.1:443", host: "1.1.1.1", port: 443, makeParameters: { .tcp }),
-            Target(name: "captive.apple.com:80", host: "captive.apple.com", port: 80, makeParameters: { .tcp }, question: Data("GET / HTTP/1.0\r\nHost: captive.apple.com\r\n\r\n".utf8), proof: .weak),
+            Target(name: "captive.apple.com:80", host: "captive.apple.com", port: 80, makeParameters: { .tcp }, question: Data("GET / HTTP/1.0\r\nHost: captive.apple.com\r\n\r\n".utf8), proof: .byNameOnly),
         ]
     }
     private static let limit = 6.0
@@ -77,11 +83,11 @@ final class CellularCheck: @unchecked Sendable {
     /// 방법마다 정말 답이 오는지 보고, 답한 방법을 큐에서 한 번 넘긴다. 앞의 방법에 1초씩 먼저 기회를 준다.
     /// 아무도 답하지 않으면 nil이다.
     static func firstWorking(of ways: [CellularWay], nat64: Nat64, on queue: DispatchQueue,
-                             completion: @escaping (CellularWay?) -> Void) {
+                             completion: @escaping (Finding?) -> Void) {
         var attempts: [Attempt] = []
         var unanswered = 0
         var isOver = false
-        var lastResort: CellularWay?
+        var lastResort: Finding?
         for (number, way) in ways.enumerated() {
             for target in targets(nat64) where target.proof != .none {
                 let attempt = Attempt(target.connection(by: way), question: target.question)
@@ -91,12 +97,13 @@ final class CellularCheck: @unchecked Sendable {
                     guard !isOver else { return }
                     attempt.run(on: queue, limit: limit) { (_: String, isWorking: Bool) in
                         unanswered -= 1
-                        if isWorking { lastResort = lastResort ?? way }
-                        let isProven = isWorking && target.proof == .strong
-                        guard !isOver, isProven || unanswered == 0 else { return }
+                        let finding = isWorking ? Finding(way: way, isByNameOnly: target.proof == .byNameOnly, nat64: attempt.nat64) : nil
+                        lastResort = lastResort ?? finding
+                        let isGood = finding?.isByNameOnly == false
+                        guard !isOver, isGood || unanswered == 0 else { return }
                         isOver = true
                         attempts.forEach { $0.cancel() }
-                        completion(isProven ? way : lastResort)
+                        completion(isGood ? finding : lastResort)
                     }
                 }
             }
@@ -187,6 +194,7 @@ private final class Attempt: @unchecked Sendable {
     private var note = "답 없음"
     /// 한 번이라도 iOS가 길이 없다고 했는지. 그래도 이어질 수 있다.
     private var hasWaited = false
+    private(set) var nat64: Nat64?
     private var onEnd: ((String, Bool) -> Void)?
 
     init(_ connection: NWConnection, question: Data?) {
@@ -223,11 +231,11 @@ private final class Attempt: @unchecked Sendable {
 
     private func succeed() {
         let time = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
-        var result = "됨 \(time)ms"
-        // 통신사가 바꾸어 준 주소를 보면 그 대역을 알 수 있다.
-        if case .hostPort(.ipv4, _) = connection.endpoint,
-           case .hostPort(.ipv6(let translated), _)? = connection.currentPath?.remoteEndpoint { result += ", \(translated)" }
-        end(isWorking: true, result + (hasWaited ? ", 처음에는 \(note)" : ""))
+        var detail = hasWaited ? ", 처음에는 \(note)" : ""
+        nat64 = Nat64(learnedFrom: connection)
+        // iOS는 주소를 바꾸기 전에 늘 길이 없다고 한다. 그보다는 어떻게 바꾸었는지가 쓸모 있다.
+        if nat64 != nil, case .hostPort(.ipv6(let translated), _)? = connection.currentPath?.remoteEndpoint { detail = ", \(translated)" }
+        end(isWorking: true, "됨 \(time)ms" + detail)
     }
 
     /// 결과를 알리지 않고 그만둔다.

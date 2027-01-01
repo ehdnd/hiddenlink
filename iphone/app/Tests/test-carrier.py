@@ -70,14 +70,15 @@ class Carrier:
 
 
 @contextlib.contextmanager
-def carrier(program, order):
+def carrier(program, *orders):
     """The system takes the interface for a network that it uses only when asked to, as a phone on Wi-Fi does."""
     command = ["sudo", program]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
         service = "State:/Network/Service/fakecarrier"
         try:
             it = Carrier(process)
-            it.order(order)
+            for order in orders:
+                it.order(order)
             subprocess.run(["sudo", "ifconfig", it.interface, "inet6", "2001:db8:64::2", "prefixlen", "64", "up"], check=True)
             subprocess.run(["sudo", "scutil"], check=True, text=True, input=f"""
                 d.init
@@ -177,9 +178,20 @@ def test_a_carrier_that_does_not_tell(program):
         assert results["8.8.8.8"].startswith("안 됨") and results["64:ff9b::808:808"].startswith("됨"), results
 
 
+def test_a_carrier_without_the_well_known_prefix(program):
+    """The server has learned the prefix while it looked for a way out, before the tablet came."""
+    with carrier(program, "talking", "unusual") as it, server(it.interface):
+        it.order("silent")
+        wait_until(lambda: check(it.interface)["8.8.8.8"].startswith("안 됨"), lambda: "the system still knows", 60)
+        took = time_to_reach_somebody()
+        assert AT_ONCE < took < AFTER_A_MOMENT, f"took {took:.2f} s"
+        expect_the_rest_to_work_at_once()
+        assert set(it.seen()) == {OWN}, it.seen()
+
+
 def main():
     failures = 0
-    for test in (test_a_carrier_that_tells, test_a_carrier_that_does_not_tell):
+    for test in (test_a_carrier_that_tells, test_a_carrier_that_does_not_tell, test_a_carrier_without_the_well_known_prefix):
         try:
             test(sys.argv[1])
             print(f"ok     {test.__name__}", flush=True)
