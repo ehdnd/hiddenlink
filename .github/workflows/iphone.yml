@@ -48,6 +48,17 @@ jobs:
       - run: iphone/app/build-cli.sh
       - run: cd engine && go build -o "$RUNNER_TEMP/carrier" ./internal/fakecarrier
       - run: python3 iphone/app/Tests/test-carrier.py "$RUNNER_TEMP/carrier"
+  old:
+    name: 2.0은 어떤가
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: git fetch -q --depth 1 origin b3a1abb5aafa8c32df9578d6b421b8cdcfec95ee && rm -rf iphone/app/Core && git checkout FETCH_HEAD -- iphone/app/Core && iphone/app/build-cli.sh
+      - run: cd engine && go build -o "$RUNNER_TEMP/carrier" ./internal/fakecarrier
+      - run: python3 iphone/app/Tests/test-carrier.py "$RUNNER_TEMP/carrier" || echo "2.0은 통과하지 못한다"
   app:
     name: 설치 파일과 시뮬레이터
     runs-on: macos-latest
