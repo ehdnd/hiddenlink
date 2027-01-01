@@ -39,7 +39,8 @@ var (
 )
 
 func main() {
-	rate := flag.String("rate", "5Mbps", "of the interface, 0 for no limit")
+	rate := flag.Float64("rate", 5, "Mbit/s that the radio takes from the interface, 0 for no limit")
+	ring := flag.Int("ring", 16<<10, "bytes that wait in the radio, behind the queues of the system")
 	window := flag.Int("window", 1<<20, "receive buffer of the tablet")
 	n := flag.Int("n", 8, "downloads")
 	seconds := flag.Int("t", 20, "seconds")
@@ -53,8 +54,8 @@ func main() {
 		log.Fatal(err)
 	}
 	run("ifconfig", name, phone.String(), tablet.String(), "mtu", fmt.Sprint(mtu), "up")
-	if *rate != "0" {
-		fmt.Print(run("ifconfig", name, "tbr", *rate))
+	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, *ring); err != nil {
+		log.Print("ring: ", err)
 	}
 
 	link := channel.New(4096, mtu, "")
@@ -74,7 +75,7 @@ func main() {
 	moderate := tcpip.TCPModerateReceiveBufferOption(false)
 	s.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate)
 	go send(link, fd, *trip)
-	go receive(fd, link, *trip)
+	go receive(fd, link, *trip, *rate)
 
 	listener, err := net.Listen("tcp4", phone.String()+":7891")
 	if err != nil {
@@ -142,8 +143,8 @@ func main() {
 		}
 		return waits[int(p*float64(len(waits)-1))].Milliseconds()
 	}
-	fmt.Printf("RESULT rate %-7s n %-2d window %4d KB: %6.1f Mbit/s, new requests: %d of %d failed, median %d ms, p95 %d, max %d\n",
-		*rate, *n, *window>>10, speed, failed, failed+len(waits), at(0.5), at(0.95), at(1))
+	fmt.Printf("RESULT rate %-4g ring %3d KB n %-2d window %4d KB: %6.1f Mbit/s, new requests: %d of %d failed, median %d ms, p95 %d, max %d\n",
+		*rate, *ring>>10, *n, *window>>10, speed, failed, failed+len(waits), at(0.5), at(0.95), at(1))
 	if *verbose {
 		fmt.Print(run("netstat", "-I", name, "-qq"))
 		fmt.Print(run("ifconfig", "-v", name))
@@ -224,7 +225,7 @@ func send(link *channel.Endpoint, fd int, trip time.Duration) {
 	}
 }
 
-func receive(fd int, link *channel.Endpoint, trip time.Duration) {
+func receive(fd int, link *channel.Endpoint, trip time.Duration, rate float64) {
 	type late struct {
 		at time.Time
 		b  []byte
@@ -239,10 +240,18 @@ func receive(fd int, link *channel.Endpoint, trip time.Duration) {
 		}
 	}()
 	b := make([]byte, 65536)
+	var free time.Time // when the radio has sent what it has taken
 	for {
 		n, err := unix.Read(fd, b)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if rate > 0 {
+			if now := time.Now(); free.Before(now.Add(-5 * time.Millisecond)) {
+				free = now.Add(-5 * time.Millisecond)
+			}
+			free = free.Add(time.Duration(float64(n-4) * 8 / rate * 1000))
+			time.Sleep(time.Until(free))
 		}
 		if n > 4 && b[3] == unix.AF_INET {
 			queue <- late{time.Now().Add(trip), bytes.Clone(b[4:n])}
