@@ -161,7 +161,7 @@ final class AppModel: ObservableObject {
     /// 셀룰러가 사라져도 바로 돌아오면 말하지 않는다.
     private func watchCellular(from old: ServerStatus, to status: ServerStatus) {
         if status.hasLostCellular(since: old) {
-            surroundings.hasJustLostCellular = true
+            surroundings.loseCellular()
             losing?.cancel()
             losing = later(1.2) { $0.surroundings.hasJustLostCellular = false }
         } else if surroundings.hasJustLostCellular && status.cellular != .unavailable {

@@ -33,6 +33,12 @@ struct Surroundings: Equatable {
     var hasJustLostCellular = false
     /// false면 화면을 떠나는 순간 iOS가 서버를 멈출 수 있다.
     var worksInBackground = true
+
+    /// 한 번 잡혔던 셀룰러이므로 막 켠 때의 기다림도 끝난 것이다. 그대로 두면 켠 직후에 글이 앞뒤로 오간다.
+    mutating func loseCellular() {
+        isSettling = false
+        hasJustLostCellular = true
+    }
 }
 
 extension ServerStatus {

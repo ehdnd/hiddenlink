@@ -91,7 +91,7 @@ struct CordShape: Equatable {
     private static let tied: CGFloat = 0.66
     private static let turn = CGFloat.pi * 2
     /// 묶인 끝에서 이 iPhone의 일이 막힌 자리까지. 빠진 가닥이 끄기를 지나 할 일 버튼 위로 내려온다.
-    /// 폭의 몫으로 두면 작은 화면에서는 끄기 위로 내려온다. 116을 넘으면 묶은 띠 옆에 겹치고 남은 부스러기가 보인다.
+    /// 폭의 몫으로 두면 가로 화면에서는 그 버튼을 지나 내려온다. 116을 넘으면 묶은 띠 옆에 겹치고 남은 부스러기가 보인다.
     private static let here: CGFloat = 114
     /// 땋인 무늬는 이만큼마다 위아래만 뒤집혀 되풀이된다.
     private static let weave = wave / 6
@@ -117,6 +117,7 @@ struct CordShape: Equatable {
 
     /// 다 움직인 뒤의 모습. 물결은 풀린 가닥이 위, 가운데, 아래 차례로 갈라지는 자리 가운데 phase에서 가장 가까운 곳에 놓는다.
     /// 갈라지는 자리는 here에서 무늬의 간격만큼씩만 옮긴다. 그러면 묶인 끝의 모습이 늘 같다.
+    /// 다 이어지면 갈라지는 자리가 없으므로 그 간격마다 놓을 수 있다.
     func pose(_ cord: Cord, near phase: CGFloat) -> CordPose {
         let here = Self.here / natural
         var pose: CordPose
@@ -130,8 +131,9 @@ struct CordShape: Equatable {
             pose = CordPose(front: here + ((0.8 - here) / weave).rounded() * weave, fallen: 1, paired: 1)
         case .whole: pose = CordPose(front: 1.25)
         }
-        let off = 1 / 3 - pose.front * natural / Self.wave - phase
-        pose.phase = cord == .whole ? phase : phase + off - off.rounded()
+        let off = (cord == .whole ? Self.phase : 1 / 3 - pose.front * natural / Self.wave) - phase
+        let step = cord == .whole ? Self.weave / Self.wave : 1
+        pose.phase = phase + off - (off / step).rounded() * step
         return pose
     }
 

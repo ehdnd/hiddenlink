@@ -427,6 +427,12 @@ func testGlance() {
     see("연결됨", "다른 앱을 써도 됨, 이 앱을 종료하면 끊김", .whole, [.turnOff])
     status.tablet = .absent
     see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
+    // 켜자마자 잡혔다가 사라져도 ‘켜는 중’으로 돌아가지 않는다.
+    around.isSettling = true
+    around.loseCellular()
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
+    around.hasJustLostCellular = false
+    see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드, VPN 확인", .stuck, [.turnOff, .check])
     let all: [ServerStatus.Cellular] = [.available, .detour, .silent, .unavailable, .denied]
     for old in all {
         for new in all {
@@ -504,6 +510,7 @@ func testCord() {
                 expect(first.x == CordShape.start && abs(first.y - middle) <= middle - shape.band.from.y, true, "세 가닥은 묶은 띠 안에서 시작한다")
                 let isOutside = last.x > width + CordShape.thickness, isInside = last.x + half < width - beyond - 15
                 expect(strand < leaving ? isOutside : isInside, true, "\(what) \(last)")
+                expect(CordPiece.inOrder([curve]).flatMap(\.ends).sorted { $0.x < $1.x } == [first, last], true, "\(what): 두 끝은 둥글다")
             }
             let ends = curves.dropFirst(leaving).map { $0.points.last!.y }
             expect(zip(ends, ends.dropFirst()).allSatisfy { $0 + 10 < $1 }, true, "\(what): 풀린 끝은 떨어져 있다, \(ends)")
@@ -512,6 +519,12 @@ func testCord() {
             expect(crumbs(curves), [], "\(what): 묶은 띠 옆의 부스러기")
         }
 
+        // 꺼지면 거의 풀려 있고, 이 iPhone에서 막힌 자리는 기다리는 자리 그대로이고, 코드는 태블릿 쪽이고, 다 이어지면 화면 밖이다.
+        func front(_ cord: Cord) -> CGFloat { shape.pose(cord, near: CordShape.phase).front }
+        let splits = Cord.allCases.map { (front($0) * (width - beyond - 67)).rounded() }
+        expect(Array(splits.prefix(4)), [30, 114, 114, 114], "\(width): 갈라지는 자리")
+        expect(front(.code) > 0.7 && front(.code) < 0.9 && front(.whole) >= shape.edge, true, "\(width): \(splits)")
+
         func place(_ curve: CordCurve, _ x: CGFloat) -> (y: CGFloat, isOver: Bool)? {
             guard let step = curve.points.firstIndex(where: { $0.x > x }), step > 0 else { return nil }
             let (from, to) = (curve.points[step - 1], curve.points[step])
@@ -519,15 +532,17 @@ func testCord() {
         }
 
         // 묶인 끝의 모습은 늘 같다. 무늬가 위아래로 뒤집힌 것도 같은 모습이다.
-        func tiedEnd(_ cord: Cord, _ way: CGFloat = 1) -> [CGFloat] {
-            let curves = curves(cord, shape)
+        func tiedEnd(_ cord: Cord, near phase: CGFloat = CordShape.phase, _ way: CGFloat = 1) -> [CGFloat] {
+            let curves = shape.curves(shape.pose(cord, near: phase))
             return stride(from: CordShape.start, to: CordShape.start + 30, by: 3).flatMap { x in
                 curves.map { way * (place($0, x)!.y - middle) }.sorted()
             }
         }
         for cord in Cord.allCases {
-            let isSame = [1, -1].contains { zip(tiedEnd(.ready), tiedEnd(cord, $0)).allSatisfy { abs($0 - $1) < 0.2 } }
-            expect(isSame, true, "\(width) \(cord): 묶인 끝")
+            for phase in stride(from: CGFloat(-0.5), to: 0.5, by: 0.11) {
+                let isSame = [1, -1].contains { zip(tiedEnd(.ready), tiedEnd(cord, near: phase, $0)).allSatisfy { abs($0 - $1) < 0.2 } }
+                expect(isSame, true, "\(width) \(cord) \(phase): 묶인 끝")
+            }
         }
 
         // 어느 가닥이나 다른 가닥을 만날 때마다 위로, 아래로 번갈아 지나간다. 셋이 둘로 줄어드는 자리에서도 그렇다.
@@ -564,10 +579,10 @@ func testCord() {
 
     // 어느 모습에서 어느 모습으로 가도 틀을 벗어나지 않고, 가던 길에 마음을 바꿔도 보이는 곳이 튀지 않는다.
     let shape = CordShape(width: 393, middle: middle), start = Date()
-    func isSame(_ one: [CordCurve], _ other: [CordCurve]) -> Bool {
+    func isSame(_ one: [CordCurve], _ other: [CordCurve], upTo width: CGFloat = 393) -> Bool {
         zip(one, other).allSatisfy { one, other in
             one.points == other.points || [(one, other), (other, one)].allSatisfy { one, other in
-                one.points.allSatisfy { $0.x > shape.width || distance($0, other.points).length < 0.1 }
+                one.points.allSatisfy { $0.x > width || distance($0, other.points).length < 0.1 }
             }
         }
     }
@@ -581,12 +596,16 @@ func testCord() {
             for time in stride(from: 0, to: CordMotion.duration, by: 0.02) {
                 let curves = motion.curves(in: shape, at: start + time)
                 expect(reach(curves) <= middle, true, "\(from) → \(to) \(time) \(reach(curves))")
+                // 태블릿까지 가 있던 가닥은 움직이는 동안에도 가 있다.
+                let gone = curves.filter { $0.points.last!.x > shape.width }.count, ends = [leaving[from]!, leaving[to]!].sorted()
+                expect((ends[0]...ends[1]).contains(gone), true, "\(from) → \(to) \(time): 나가 있는 가닥 \(gone)")
                 // 화면 끝으로 나가거나 거기서 들어오는 동안에도 빠진 가닥은 빠진 채다.
                 if from == .whole || to == .whole { expect(hangs(curves), hangs(rest) || hangs(aim), "\(from) → \(to) \(time)") }
                 // 태블릿이 오거나 떠나는 동안에는 두 가닥이 꼬이거나 풀리기만 한다.
                 if Set([from, to]) == [.stuck, .stuckWithTablet] { checkPicture(curves, shape.width, "\(from) → \(to) \(time)") }
             }
-            expect(abs(shape.pose(to, near: 0.9).phase - 0.9) <= 0.5, true, "땋인 물결은 반 물결보다 많이 밀리지 않는다: \(to)")
+            // 땋인 물결은 되도록 조금만 밀린다. 이어지는 동안에는 무늬 반 칸까지다.
+            expect(abs(shape.pose(to, near: 0.5).phase - 0.5) <= (to == .whole ? 1 / 12 : 0.5), true, "\(to): 물결이 많이 밀린다")
             for (time, next) in zip([0.04, 0.12, 0.2, 0.28, 0.36, 0.48], Cord.allCases) where next != to {
                 let motion = CordMotion(from), now = start + time
                 motion.move(to: to, in: shape, at: start)
@@ -604,6 +623,9 @@ func testCord() {
             for to in Cord.allCases where to != from {
                 let motion = CordMotion(from)
                 motion.move(to: to, in: shape, at: start)
+                let (first, last) = (motion.curves(in: shape, at: start), motion.curves(in: shape, at: start + 0.5599))
+                expect(isSame(curves(from, shape), first, upTo: width), true, "\(width) \(from) → \(to): 처음")
+                expect(isSame(last, motion.curves(in: shape, at: .distantFuture), upTo: width), true, "\(width) \(from) → \(to): 끝")
                 for time in stride(from: 0, to: CordMotion.duration, by: to == .whole ? 0.01 : 0.05) {
                     let points = motion.curves(in: shape, at: start + time).flatMap(\.points)
                     let isInside = points.allSatisfy { $0.x.isFinite && abs($0.y - middle) + half <= middle }
