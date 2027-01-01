@@ -49,6 +49,7 @@ attach() { # <초> <명령…>: 앱이 셸에 붙으려 할 때까지 기다린�
 }
 COMMAND="adb shell am instrument -w $PKG/.SystemPermission"
 run_on_pc() { $COMMAND >/dev/null 2>&1 & PC=$!; } # PC에서 권한을 받는 명령
+turn_on_screen_reader() { adb shell settings put secure enabled_accessibility_services $OTHER_VPN/.ScreenReader; } # TalkBack 노릇
 screen_reader_on() { adb shell dumpsys accessibility | grep 'Bound services:{Service' >/dev/null; }
 hotspots() { # 지금 켜져 있는 AP의 기록. 이미 꺼진 AP의 기록은 Graveyard 아래에 있다
   adb shell dumpsys wifi >"$SHOTS/wifi.txt"
@@ -478,9 +479,12 @@ if [ "$SDK" -ge 36 ]; then
 
   step '전에 페어링한 탭에서 PC로 권한 받기'
   adb shell svc wifi disable; adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
-  adb shell settings put secure enabled_accessibility_services $OTHER_VPN/.ScreenReader # 사용자가 켜 둔 TalkBack 노릇
-  check '접근성 서비스가 켜짐' wait_for 15 screen_reader_on
-  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '접근성 서비스가 꺼지지 않음' screen_reader_on
+  turn_on_screen_reader; check '접근성 서비스가 켜짐' wait_for 15 screen_reader_on
+  # 1.4까지의 앱처럼 빌렸다가 케이블을 뽑으면 접근성 서비스가 멈추고, 그 앱을 끝내고 다시 켜도 멈춰 있다
+  check '다른 앱이 권한을 빌림' take_permission
+  adb shell "pkill -f '[B]orrower'"; adb shell am force-stop $OTHER_VPN; turn_on_screen_reader; sleep 5
+  screen_reader_on && echo '접근성 서비스가 멈추지 않았음. 이 Android에서는 다음 확인이 쉬워짐'
+  attach 25 run_on_pc; check '권한을 빌림' borrowed; check '접근성 서비스가 움직임' wait_for 10 screen_reader_on
   adb shell settings delete secure enabled_accessibility_services >/dev/null; check '앱이 다시 열림' see '^연결 시작$' 15
   sleep 3; check '권한이 필요하다는 알림이 남지 않음' eval '! adb shell dumpsys notification --noredact | grep "NotificationRecord.*pkg=$PKG" | grep "id=[23] "'
   link_phone; tap '^연결 시작$' 10; check '연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
