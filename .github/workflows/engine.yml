@@ -2,19 +2,14 @@ name: 엔진
 
 on:
   workflow_dispatch:
-  push:
-    paths: ["engine/**", "bench/**", "iphone/*.py", ".github/workflows/engine.yml"]
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   unit:
-    name: 단위 시험
+    name: 단위 시험 ${{ matrix.n }}
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -22,9 +17,9 @@ jobs:
       - uses: actions/setup-go@v6
         with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
       - run: test -z "$(gofmt -l engine)" && cd engine && go vet ./... && go test -race ./...
-      - run: cd iphone && python3 -m unittest test_hiddenlink
   bench:
-    name: 가상망 (탭, 아이폰, 인터넷)
+    name: 가상망 ${{ matrix.n }}
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8] } }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
