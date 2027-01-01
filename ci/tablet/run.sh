@@ -225,6 +225,22 @@ ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이
 adb shell svc wifi enable
 wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저절로 붙지 않는 판(15)이 있다
 check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
+# ---- 실험: 시스템이 TCP 버퍼를 언제 얼마로 정하는가 ----
+rmem() { echo "버퍼 [$1] $(adb shell su 0 cat /proc/sys/net/ipv4/tcp_rmem | tr -d '\r' | tr '\t' ' ') | $(adb shell dumpsys connectivity | grep -m1 'Active default network' | tr -d '\r')"; }
+off_wifi() { ! on_wifi; }
+if [ "$ROOT" ]; then
+  echo "커널 $(adb shell uname -r | tr -d '\r'), rmem_max $(adb shell su 0 cat /proc/sys/net/core/rmem_max | tr -d '\r')"
+  adb shell su 0 getprop | grep -i 'tcp' | head; adb logcat -G 16M
+  rmem '처음: Wi-Fi와 셀룰러'
+  adb shell svc wifi disable; wait_for 20 off_wifi; sleep 8; rmem 'Wi-Fi를 끔: 셀룰러만'
+  adb shell svc data disable; wait_for 20 no_other_internet; rmem '셀룰러도 끔: 바로'; sleep 8; rmem '셀룰러도 끔: 8초 뒤'; sleep 15; rmem '셀룰러도 끔: 23초 뒤'
+  adb shell svc wifi enable; wait_for 40 on_wifi; sleep 5; rmem 'Wi-Fi만'
+  adb shell svc wifi disable; wait_for 20 no_other_internet; rmem 'Wi-Fi만 있다가 끔: 바로'; sleep 8; rmem 'Wi-Fi만 있다가 끔: 8초 뒤'
+  adb logcat -d -v time -s ConnectivityService:V netd:V Netd:V | grep -iE 'tcp|new default network|RWmem' | cut -c1-230 | tail -40
+  adb shell dumpsys connectivity | grep -i 'tcp.*buf\|TcpBuffer' | grep -o -i 'TcpBufferSizes: [0-9,]*' | sort | uniq -c
+  adb shell svc wifi enable; wait_for 40 on_wifi
+fi
+# ---- 여기까지 ----
 python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있지만, 무선 디버깅을 켜고 끈 뒤에는 사라진 때가 있어 다시 잇는다
@@ -279,6 +295,13 @@ check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
+if [ "$ROOT" ]; then # 실험: 셀룰러는 꺼진 채이고, 숨김 Wi-Fi를 켜느라 일반 Wi-Fi도 끊겼다
+  rmem '숨김 Wi-Fi와 VPN만'; adb shell 'sleep 8 | nc 1.1.1.1 80' >/dev/null & sleep 2
+  echo "엔진의 연결: $(adb shell su 0 ss -tmn dport = :7890 | grep -o 'rb[0-9]*' | sort | uniq -c | tr '\n' ' ')"
+  sleep 20; rmem '숨김 Wi-Fi와 VPN만: 20초 뒤'
+  adb logcat -d -v time -s ConnectivityService:V | grep -iE 'tcp|new default network' | cut -c1-230 | tail -12
+fi
+finish
 step '탭의 인터넷'
 netstats; WIFI_USED=$(used 1); VPN_USED=$(used 17); echo "지금까지 기록된 양: Wi-Fi $WIFI_USED, VPN $VPN_USED"
 check 'VPN이 열림' vpn
