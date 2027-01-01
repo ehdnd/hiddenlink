@@ -7,7 +7,7 @@ let options = LaunchOptions(Array(CommandLine.arguments.dropFirst()))
 guard options.rejected.isEmpty else {
     let usage = """
         잘못된 인자: \(options.rejected.joined(separator: " "))
-        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0] [--tethering | --wifi] [--link bridge100] [--check]
+        사용법: hiddenlink-cli [--port 7890] [--code 123456] [--egress cellular|any] [--cellular en0 [--offered]] [--tethering | --wifi] [--link bridge100] [--check]
 
         """
     FileHandle.standardError.write(Data(usage.utf8))
@@ -27,6 +27,7 @@ configuration.port = options.port ?? configuration.port
 configuration.entrance = options.tethering ? .tethering : options.wifi ? .wifiAndCable : .anywhere
 configuration.cellularOnly = !options.anyEgress
 configuration.cellularAlias = options.cellularAlias
+configuration.isAliasOffered = options.offered
 configuration.linkAlias = options.linkAlias
 
 setvbuf(stdout, nil, _IOLBF, 0)

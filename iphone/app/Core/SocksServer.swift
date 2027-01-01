@@ -25,6 +25,7 @@ final class SocksServer: @unchecked Sendable {
     private var hasVpn = false
     /// 정말 답을 받은 방법.
     private var proven: CellularCheck.Finding?
+    private var isOnline: Bool { proven?.servesTablet == true }
     private var failedTrials = 0
     private var isTrying = false
     /// 셀룰러가 정말 바뀔 때마다 커진다. 그전에 시작한 시험의 결과는 버린다.
@@ -33,6 +34,8 @@ final class SocksServer: @unchecked Sendable {
     private var outgoing: String?
     /// 다음에 시험할 때. nil이면 바로 한다.
     private var nextTrial: ContinuousClock.Instant?
+    /// 쓰던 방법이 안 되어 다시 고른 뒤로 이때까지는 더 나은 방법이 있어도 돌아가지 않는다. 되다 말다 하는 것일 수 있다.
+    private var stayUntil: ContinuousClock.Instant?
     /// 직접 연 UDP 소켓으로 답을 받은 인터페이스.
     private var provenUdpInterface: Int?
     private var failedUdpTrials = 0
@@ -188,7 +191,7 @@ final class SocksServer: @unchecked Sendable {
     private func checkCellular() {
         guard let path = cellularPath else { return }
         hasVpn = InterfaceAddress.vpnName() != nil
-        let isOffered = path.status != .unsatisfied
+        let isOffered = path.status != .unsatisfied || configuration.isAliasOffered
         guard configuration.cellularOnly else {
             // 시뮬레이터는 IPv4가 되는데도 둘 다 없다고 한다.
             let hasIPv4 = path.supportsIPv4 || !path.supportsIPv6
@@ -207,11 +210,13 @@ final class SocksServer: @unchecked Sendable {
         }
 
         let found = CellularInterface.all(alias: configuration.cellularAlias).filter(\.hasRoute)
-        let offered = isOffered ? path.availableInterfaces.filter { $0.type == .cellular } : []
+        let offered = configuration.isAliasOffered ? found.compactMap(\.nwInterface)
+            : isOffered ? path.availableInterfaces.filter { $0.type == .cellular } : []
         var ways: [CellularWay] = offered.prefix(1).map { .offered($0) }
         if isOffered { ways.append(.system) }
         ways += found.filter { $0.name != offered.first?.name }.compactMap { $0.nwInterface.map { .found($0) } }
-        if let way = proven?.way, !ways.contains(way) {
+        // 잠든 셀룰러는 인터페이스가 없다고 나올 수도 있다. 그때마다 다시 시험하면 셀룰러가 쉬지 못한다.
+        if let way = proven?.way, !ways.contains(way), path.status != .requiresConnection {
             proven = nil
             nextTrial = nil
         }
@@ -220,9 +225,9 @@ final class SocksServer: @unchecked Sendable {
         let interface = way.interface ?? offered.first
         var name = interface?.name
         if case .found = way {
-            cellular = proven == nil ? .unavailable : .detour
+            cellular = isOnline ? .detour : proven == nil ? .unavailable : .silent
         } else {
-            cellular = !isOffered ? .unavailable : proven == nil && failedTrials > 0 ? .silent : .available
+            cellular = !isOffered ? .unavailable : !isOnline && failedTrials > 0 ? .silent : .available
             // 시스템이 권하는 차례만 달라졌으면 바뀌었다고 하지 않는다.
             if offered.contains(where: { $0.name == outgoing }) { name = outgoing }
         }
@@ -238,8 +243,10 @@ final class SocksServer: @unchecked Sendable {
     private func forgetTrials() {
         egress.cellularDidChange()
         networkNumber += 1
+        isTrying = false
         failedTrials = 0
         nextTrial = nil
+        stayUntil = nil
         udpTrial?.cancel()
         udpTrial = nil
         failedUdpTrials = 0
@@ -259,30 +266,39 @@ final class SocksServer: @unchecked Sendable {
     }
 
     /// 통하는 방법이 있으면 탭이 쓰는 동안 1분마다 다시 보고, 없으면 바로 모두 해 본다.
-    /// 탭이 없을 때는 다시 보지 않는다. 시험이 셀룰러를 깨우면 배터리가 닳는다.
+    /// 탭이 없을 때는 다시 보지 않는다. 시험이 셀룰러를 깨우면 배터리가 닳는다. 다만 이름으로만 통하면 iOS가 통신사의 대역을
+    /// 곧 알아낼 수도 있어서 몇 번 더 본다.
     private func tryWays(_ ways: [CellularWay]) {
         let now = ContinuousClock.now
-        guard !isTrying, !ways.isEmpty, nextTrial.map({ now >= $0 }) ?? true else { return }
-        if proven != nil && published.tablet != .connected { return }
+        let wasOnline = isOnline, isStuck = egress.needsTrial && wasOnline
+        guard !isTrying, !ways.isEmpty, isStuck || nextTrial.map({ now >= $0 }) ?? true else { return }
+        if proven != nil && (wasOnline || failedTrials > 10) && published.tablet != .connected { return }
         isTrying = true
+        egress.needsTrial = false
         // 앞에 있는 방법일수록 낫다. 제대로 통하는 것이 있으면 그보다 못한 것은 해 보지 않는다.
-        let last = proven.flatMap { $0.isByNameOnly ? nil : ways.firstIndex(of: $0.way) }
+        var candidates = ways
+        if wasOnline, !isStuck, let way = proven?.way, let last = ways.firstIndex(of: way) {
+            let isStaying = stayUntil.map { now < $0 } ?? false
+            candidates = isStaying ? [way] : Array(ways[...last])
+        }
         let number = networkNumber
-        CellularCheck.firstWorking(of: last.map { Array(ways[...$0]) } ?? ways, nat64: egress.nat64, on: queue) { [weak self] finding in
-            guard let self else { return }
+        CellularCheck.firstWorking(of: candidates, nat64: egress.nat64, on: queue) { [weak self] finding in
+            guard let self, number == self.networkNumber else { return }
             self.isTrying = false
-            guard self.timer != nil else { return }
-            guard number == self.networkNumber else { return self.checkCellular() }
-            if let finding {
+            let isOnline = finding?.servesTablet == true
+            self.failedTrials = isOnline ? 0 : self.failedTrials + 1
+            self.nextTrial = .now + .seconds(isOnline ? 60 : self.failedTrials > 10 ? 30 : 5)
+            if isOnline || !wasOnline {
+                // 쓰던 것도 되는데 더 나은 것을 찾았으면 이어져 있는 연결은 그대로 둔다.
+                if wasOnline, let name = finding?.way.interface?.name { self.outgoing = name }
                 self.proven = finding
-                self.egress.nat64 = finding.nat64 ?? self.egress.nat64
-                self.failedTrials = 0
-            } else {
-                self.failedTrials += 1
+                finding.map(self.egress.follow)
+            } else if self.failedTrials > 1 {
                 // 큰 파일을 올리는 동안에는 답이 늦을 수 있어서 한 번은 봐준다.
-                if self.failedTrials > 1 { self.proven = nil }
+                self.proven = nil
+                self.nextTrial = nil
+                self.stayUntil = .now + .seconds(600)
             }
-            self.nextTrial = .now + .seconds(finding != nil ? 60 : self.failedTrials > 10 ? 30 : 5)
             self.checkCellular()
             self.publish(.now)
         }

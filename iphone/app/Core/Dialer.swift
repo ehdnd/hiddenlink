@@ -16,7 +16,6 @@ final class Dialer: @unchecked Sendable {
     private let onEnd: (Outcome) -> Void
     private var routes: [Egress.Route]
     private var attempts: [NWConnection] = []
-    private var isWaiting = false
     private var isOver = false
 
     /// 허용하지 않는 목적지면 nil.
@@ -30,18 +29,14 @@ final class Dialer: @unchecked Sendable {
 
     func start() {
         let first = routes.removeFirst()
-        // 바꾼 주소에는 iOS가 길이 있다고 하므로, 대역이 틀렸어도 알려 주지 않는다.
-        if first.isTranslated { tryOthersLater() }
+        // 직접 바꾼 주소에는 iOS가 길이 있다고 하므로, 대역이 틀렸어도 알려 주지 않는다.
+        if first.method.nat64 != nil { tryOthersSoon() }
         attempt(first)
     }
 
     func cancel() {
         isOver = true
-        for connection in attempts {
-            connection.stateUpdateHandler = nil
-            connection.cancel()
-        }
-        attempts = []
+        attempts.forEach(drop)
     }
 
     private func attempt(_ route: Egress.Route) {
@@ -53,31 +48,43 @@ final class Dialer: @unchecked Sendable {
         connection.start(queue: queue)
     }
 
+    private func drop(_ connection: NWConnection) {
+        attempts.removeAll { $0 === connection }
+        connection.stateUpdateHandler = nil
+        connection.cancel()
+    }
+
     private func didChange(_ connection: NWConnection, by route: Egress.Route, to state: NWConnection.State) {
+        guard !isOver else { return }
         switch state {
         case .ready:
             egress.didConnect(connection, by: route)
             attempts.removeAll { $0 === connection }
             end(.connected(connection))
         case .waiting(let error) where egress.mayRecover(connection, by: route, from: error):
-            tryOthersLater()
+            tryOthersSoon()
         case .waiting(let error), .failed(let error):
             // 거절이나 경로 없음은 .failed가 아니라 .waiting으로 온다. 나아지기를 기다리지 않는다.
-            // 다만 짐작한 대역으로 보낸 것이면 상대가 준 답이 아닐 수 있다.
-            if !route.isTranslated || egress.isTranslating {
-                end(.failed(Egress.reply(for: error, on: connection.currentPath)))
-            }
+            let reply = Egress.reply(for: error, on: connection.currentPath)
+            guard !egress.didFail(by: route, with: error) else { return end(.failed(reply)) }
+            drop(connection)
+            tryOthers()
+            if attempts.isEmpty { end(.failed(reply)) }
         default:
             break
         }
     }
 
-    private func tryOthersLater() {
-        guard !isWaiting else { return }
-        isWaiting = true
+    private func tryOthers() {
+        let others = routes
+        routes = []
+        others.forEach(attempt)
+    }
+
+    private func tryOthersSoon() {
         queue.asyncAfter(deadline: .now() + Self.patience) { [weak self] in
             guard let self, !self.isOver else { return }
-            self.routes.forEach(self.attempt)
+            self.tryOthers()
         }
     }
 

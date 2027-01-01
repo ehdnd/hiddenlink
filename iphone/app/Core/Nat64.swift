@@ -23,6 +23,9 @@ struct Nat64: Hashable {
         self = found
     }
 
+    /// 이 통신사에서 해 볼 대역들. 다른 통신사로 옮겨 왔을 수도 있어서, 배운 것이 있어도 표준 대역을 빼지 않는다.
+    var guesses: [Nat64] { self == .wellKnown ? [self] : [self, .wellKnown] }
+
     func translate(_ address: [UInt8]) -> [UInt8] {
         var translated = network
         // 아홉째 바이트는 늘 비워 둔다.
