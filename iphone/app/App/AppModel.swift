@@ -136,6 +136,8 @@ final class AppModel: ObservableObject {
         isOn = false
         settling?.cancel()
         losing?.cancel()
+        // 서버가 멈췄다는 소식을 기다리지 않는다. 그사이 옛 상태가 다른 말로 잠깐 보인다.
+        status = ServerStatus()
         surroundings = Surroundings()
         server.stop()
         keepAlive.stop()
@@ -156,7 +158,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 이어져 있는 동안 셀룰러가 사라져도 바로 돌아오면 말하지 않는다.
+    /// 셀룰러가 사라져도 바로 돌아오면 말하지 않는다.
     private func watchCellular(from old: ServerStatus, to status: ServerStatus) {
         if status.hasLostCellular(since: old) {
             surroundings.hasJustLostCellular = true
@@ -169,9 +171,10 @@ final class AppModel: ObservableObject {
     }
 
     private func statusDidChange(to status: ServerStatus) {
+        // 끈 뒤에 늦게 온 소식은 버린다.
+        guard isOn else { return }
         watchCellular(from: self.status, to: status)
         self.status = status
-        guard isOn else { return }
         let wasLost = tabletWatch.isLost
         tabletWatch.see(status)
         guard tabletWatch.isLost != wasLost else { return }

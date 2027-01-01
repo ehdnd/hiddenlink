@@ -22,7 +22,7 @@ struct CordPose {
     /// 묶인 끝에서 어디까지 땋여 있는지. 1보다 크면 화면 밖까지다.
     var front: CGFloat
     /// 땋인 물결이 밀린 정도.
-    var phase: CGFloat = 0.35
+    var phase = CordShape.phase
     /// 한 가닥이 빠져 내려온 정도.
     var fallen: CGFloat = 0
     /// 나머지 두 가닥이 꼬여서 화면 밖의 태블릿까지 간 정도.
@@ -91,8 +91,12 @@ struct CordShape: Equatable {
     private static let tied: CGFloat = 0.66
     private static let turn = CGFloat.pi * 2
     /// 묶인 끝에서 이 iPhone의 일이 막힌 자리까지. 빠진 가닥이 끄기를 지나 할 일 버튼 위로 내려온다.
-    /// 폭의 몫으로 두면 작은 화면에서는 끄기 위로 내려온다.
-    private static let here: CGFloat = 118
+    /// 폭의 몫으로 두면 작은 화면에서는 끄기 위로 내려온다. 116을 넘으면 묶은 띠 옆에 겹치고 남은 부스러기가 보인다.
+    private static let here: CGFloat = 114
+    /// 땋인 무늬는 이만큼마다 위아래만 뒤집혀 되풀이된다.
+    private static let weave = wave / 6
+    /// here에서 가닥이 위, 가운데, 아래 차례로 갈라지는 물결.
+    static let phase = 1 / 3 - here / wave
     /// 빠진 가닥은 물결의 가장 낮은 곳까지 나아간 뒤, 둥글게 돌아 곧게 내려온다.
     private static let ahead: CGFloat = 7, bend: CGFloat = 16, fallen = ahead + bend * turn / 4 + 9
 
@@ -112,14 +116,18 @@ struct CordShape: Equatable {
     var edge: CGFloat { (width - Self.start) / natural }
 
     /// 다 움직인 뒤의 모습. 물결은 풀린 가닥이 위, 가운데, 아래 차례로 갈라지는 자리 가운데 phase에서 가장 가까운 곳에 놓는다.
+    /// 갈라지는 자리는 here에서 무늬의 간격만큼씩만 옮긴다. 그러면 묶인 끝의 모습이 늘 같다.
     func pose(_ cord: Cord, near phase: CGFloat) -> CordPose {
+        let here = Self.here / natural
         var pose: CordPose
         switch cord {
-        case .loose: pose = CordPose(front: 0.1)
-        case .ready: pose = CordPose(front: Self.here / natural)
-        case .stuck: pose = CordPose(front: Self.here / natural, fallen: 1)
-        case .stuckWithTablet: pose = CordPose(front: Self.here / natural, fallen: 1, paired: 1)
-        case .code: pose = CordPose(front: 0.8, fallen: 1, paired: 1)
+        case .loose: pose = CordPose(front: here - Self.wave / natural)
+        case .ready: pose = CordPose(front: here)
+        case .stuck: pose = CordPose(front: here, fallen: 1)
+        case .stuckWithTablet: pose = CordPose(front: here, fallen: 1, paired: 1)
+        case .code:
+            let weave = Self.weave / natural
+            pose = CordPose(front: here + ((0.8 - here) / weave).rounded() * weave, fallen: 1, paired: 1)
         case .whole: pose = CordPose(front: 1.25)
         }
         let off = 1 / 3 - pose.front * natural / Self.wave - phase
@@ -143,7 +151,7 @@ struct CordShape: Equatable {
             for step in 0...steps {
                 let distance = (split + tail) * CGFloat(step) / CGFloat(steps), past = distance - split
                 var x = distance, y = Self.swing * sin(angle(distance)), height = sin(2 * angle(distance))
-                if past > 0 {
+                if past > 0 && tail > 0 {
                     // 빠지는 가닥은 풀려 있던 자리의 점이 내려올 자리의 같은 몫의 점으로 옮겨 간다.
                     let before = strand == 2 ? past / tail * loose : past, after = past / tail * Self.fallen
                     let parted = Self.ease(before / 34), leaving = Self.ease(after / 14)
@@ -157,10 +165,11 @@ struct CordShape: Equatable {
                     }
                     if strand == 2 && pose.fallen > 0.3 {
                         if leaving >= 0.5 { height = 3 }
-                    } else if strand != 2 && pose.paired > 0.5 {
+                    } else if strand != 2 && pose.paired > 0.85 {
                         if past >= 1 { height = twist.height }
                     } else if parted >= 0.4 {
-                        height = before < 70 ? (strand == 1 ? -1 : 0.5) : -2 - CGFloat(strand) * 0.1
+                        // 덜 꼬인 동안에는 한 가닥이 늘 위에 있다. 맞닿기만 한 자리에서 위아래를 바꾸면 그 자리가 잘려 보인다.
+                        height = before < 70 || pose.paired > 0 ? (strand == 1 ? -1 : 0.5) : -2 - CGFloat(strand) * 0.1
                     }
                 }
                 let tied = Self.mix(Self.tied, 1, Self.ease(distance / 30))

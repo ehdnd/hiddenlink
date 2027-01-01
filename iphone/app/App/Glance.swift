@@ -29,7 +29,7 @@ struct Glance: Equatable {
 struct Surroundings: Equatable {
     /// 막 켜서 셀룰러를 아직 다 보지 못했다.
     var isSettling = false
-    /// 이어져 있는데 셀룰러가 막 사라졌다. 바로 돌아올 수도 있어서 아직 말하지 않는다.
+    /// 쓸 수 있던 셀룰러가 막 사라졌다. 바로 돌아올 수도 있어서 아직 말하지 않는다.
     var hasJustLostCellular = false
     /// false면 화면을 떠나는 순간 iOS가 서버를 멈출 수 있다.
     var worksInBackground = true
@@ -52,15 +52,18 @@ extension ServerStatus {
         case .opening:
             return Glance(cord: .ready, title: "켜는 중", actions: [.turnOff])
         case .failed(.EADDRINUSE):
-            return Glance(cord: .stuck, title: "다른 앱과 포트 겹침", detail: "a-Shell이나 프록시 앱 종료", actions: [.turnOff])
+            return Glance(cord: stuck, title: "다른 앱과 포트 겹침", detail: "a-Shell이나 프록시 앱 종료", actions: [.turnOff])
         case .failed:
-            return Glance(cord: .stuck, title: "태블릿을 받을 수 없음", detail: "껐다 켜기", actions: [.turnOff])
+            return Glance(cord: stuck, title: "태블릿을 받을 수 없음", detail: "껐다 켜기", actions: [.turnOff])
         case .open:
             // 태블릿이 코드를 묻고 있으면 셀룰러에 문제가 있어도 코드부터 보여 준다.
             return codeGlance ?? cellularGlance(surroundings)
                 ?? (tablet == .connected ? connected(surroundings) : waiting)
         }
     }
+
+    /// 이 iPhone에서 막혔을 때의 줄. 나머지 두 가닥은 와 있는 태블릿까지 간다.
+    private var stuck: Cord { tablet == .absent ? .stuck : .stuckWithTablet }
 
     /// 처음 설정은 태블릿이 이끈다. 이 iPhone은 케이블이 꽂혔는지도, Wi-Fi가 태블릿의 것인지도 모르므로 이어질 두 길을 늘 말한다.
     private var waiting: Glance {
@@ -81,34 +84,32 @@ extension ServerStatus {
             // 틀렸다는 말은 코드를 넣는 태블릿이 한다.
             return Glance(cord: .code, title: "", detail: "태블릿에 입력", showsCode: true, actions: [.turnOff])
         case .tooManyWrongCodes:
-            return Glance(cord: .stuckWithTablet, title: "여러 번 틀림", actions: [.turnOff, .makeNewCode])
+            return Glance(cord: stuck, title: "여러 번 틀림", actions: [.turnOff, .makeNewCode])
         case .absent, .connected:
             return nil
         }
     }
 
     private func cellularGlance(_ surroundings: Surroundings) -> Glance? {
-        let cord = tablet == .connected ? Cord.stuckWithTablet : .stuck
         switch cellular {
         case .available, .detour:
             return nil
         case .denied:
-            return Glance(cord: cord, title: "이 앱의 셀룰러 꺼짐", actions: [.turnOff, .openSettings])
+            return Glance(cord: stuck, title: "이 앱의 셀룰러 꺼짐", actions: [.turnOff, .openSettings])
         case .unavailable, .silent:
             if surroundings.isSettling { return Glance(cord: .ready, title: "켜는 중", actions: [.turnOff]) }
             if cellular == .silent {
-                return Glance(cord: cord, title: "셀룰러 응답 없음", detail: "신호 확인", actions: [.turnOff, .check])
+                return Glance(cord: stuck, title: "셀룰러 응답 없음", detail: "신호 확인", actions: [.turnOff, .check])
             }
             if surroundings.hasJustLostCellular { return nil }
-            return Glance(cord: cord, title: "셀룰러 없음", detail: "셀룰러 데이터, 에어플레인 모드\(hasVpn ? ", VPN" : "") 확인",
+            return Glance(cord: stuck, title: "셀룰러 없음", detail: "셀룰러 데이터, 에어플레인 모드\(hasVpn ? ", VPN" : "") 확인",
                           actions: [.turnOff, .check])
         }
     }
 
-    /// 태블릿과 이어져 있는 동안 셀룰러만 사라졌다.
+    /// 쓸 수 있던 셀룰러가 사라졌다.
     func hasLostCellular(since old: ServerStatus) -> Bool {
-        tablet == .connected && old.tablet == .connected && cellular == .unavailable
-            && (old.cellular == .available || old.cellular == .detour)
+        cellular == .unavailable && (old.cellular == .available || old.cellular == .detour)
     }
 
     // MARK: 설정 화면

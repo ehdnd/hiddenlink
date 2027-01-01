@@ -30,6 +30,14 @@ snap() { # snap <이름> <실행 인자>...
   done
   echo "$name 화면을 찍지 못함"; SNAPS=1
 }
+film() { # film <이름> <명령>   명령이 도는 동안의 화면을 찍는다. 줄이 움직이는 것은 사진으로는 보이지 않는다.
+  local file="$SHOTS/$1.mp4" log pid; log=$(mktemp)
+  xcrun simctl io "$DEVICE" recordVideo --codec h264 --force "$file" 2>"$log" & pid=$!
+  for _ in $(seq 20); do grep -qi started "$log" && break; sleep 0.5; done
+  eval "$2"; kill -INT $pid
+  for _ in $(seq 20); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done; kill -9 $pid 2>/dev/null
+  echo "@@SHOT $1.mp4"; base64 -b 1000 -i "$file"; echo '@@END'
+}
 SNAPS=0
 for state in off waiting noaddress busy code blocked denied vpn silent lost connected call; do snap "show-$state" -show $state; done
 snap show-settings -show connected -settings
@@ -46,6 +54,15 @@ for _ in $(seq 20); do nc -z 127.0.0.1 7890 && break; sleep 1; done
 sleep 2; shot waiting
 python3 Tests/test-server.py --code 123456; RESULT=$?
 shot connected
+# 태블릿이 코드를 묻고, 맞는 코드를 내거나 계속 틀리는 동안 줄이 움직이는 것을 찍는다.
+ask() { curl -sS -m 10 -o /dev/null --socks5-hostname "tab:$1@127.0.0.1:7890" https://www.apple.com/library/test/success.html 2>/dev/null; }
+for name in motion-connected motion-blocked; do
+  xcrun simctl terminate "$DEVICE" $PHONE
+  xcrun simctl launch "$DEVICE" $PHONE -autostart -egress any -port 7890 -code 123456
+  for _ in $(seq 20); do nc -z 127.0.0.1 7890 && break; sleep 1; done
+  sleep 3; [ $name = motion-connected ] && codes=123456 || codes=$(seq 654321 654332)
+  film $name 'sleep 1; ask 654321; sleep 3; for code in $codes; do ask $code; done; sleep 3'
+done
 xcrun simctl terminate "$DEVICE" $PHONE
 # 케이블로 온 접속은 이 iPhone에 주소가 없어도, 설정을 바꾸지 않아도 받는다. 셀룰러 자리는 en0이 대신한다.
 xcrun simctl launch "$DEVICE" $PHONE -autostart -link none -cellular en0 -port 7890 -code 123456; sleep 6; shot cable-waiting

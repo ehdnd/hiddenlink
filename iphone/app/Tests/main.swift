@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(CoreGraphics)
+// macOS에서는 CGPoint끼리 견주는 것이 여기에 있다.
+import CoreGraphics
+#endif
 
 var checks = 0
 var failures = 0
@@ -345,6 +349,12 @@ func testGlance() {
         status.listener = .failed(code)
         see("태블릿을 받을 수 없음", "껐다 켜기", .stuck, [.turnOff])
     }
+    // 새로 받지는 못해도 와 있던 태블릿은 그대로 있을 수 있다.
+    status.tablet = .connected
+    see("태블릿을 받을 수 없음", "껐다 켜기", .stuckWithTablet, [.turnOff])
+    status.listener = .failed(.EADDRINUSE)
+    see("다른 앱과 포트 겹침", "a-Shell이나 프록시 앱 종료", .stuckWithTablet, [.turnOff])
+    status.tablet = .absent
 
     // 케이블로는 언제나 받으므로 Wi-Fi가 없는 것은 문제가 아니다. 붙어 있어도 태블릿의 것인지 모른다. 늘 이어질 두 길을 말한다.
     status.cellular = .available
@@ -359,10 +369,16 @@ func testGlance() {
     see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
     expect(status.linkText, "192.168.0.5")
 
-    status.cellular = .unavailable
+    // 막 켠 동안에는 더 기다려 본다. 이 앱의 셀룰러를 꺼 둔 것은 기다려도 그대로다.
     around.isSettling = true
-    see("켜는 중", nil, .ready, [.turnOff])
+    for cellular in [ServerStatus.Cellular.unavailable, .silent] {
+        status.cellular = cellular
+        see("켜는 중", nil, .ready, [.turnOff])
+    }
+    status.cellular = .denied
+    see("이 앱의 셀룰러 꺼짐", nil, .stuck, [.turnOff, .openSettings])
     around.isSettling = false
+    status.cellular = .unavailable
     see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드 확인", .stuck, [.turnOff, .check])
     status.hasVpn = true
     see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드, VPN 확인", .stuck, [.turnOff, .check])
@@ -373,9 +389,18 @@ func testGlance() {
     // 태블릿이 와 있으면 나머지 두 가닥은 태블릿까지 간다.
     status.tablet = .connected
     see("이 앱의 셀룰러 꺼짐", nil, .stuckWithTablet, [.turnOff, .openSettings])
+    status.cellular = .unavailable
+    see("셀룰러 없음", "셀룰러 데이터, 에어플레인 모드, VPN 확인", .stuckWithTablet, [.turnOff, .check])
     // 셀룰러에 문제가 있어도 태블릿이 묻는 코드를 가리지 않는다.
-    status.tablet = .withoutCode
-    see("", "태블릿에 입력", .code, [.turnOff], code: true)
+    for cellular in [ServerStatus.Cellular.unavailable, .silent, .denied] {
+        status.cellular = cellular
+        for tablet in [ServerStatus.Tablet.withoutCode, .wrongCode] {
+            status.tablet = tablet
+            see("", "태블릿에 입력", .code, [.turnOff], code: true)
+        }
+        status.tablet = .tooManyWrongCodes
+        see("여러 번 틀림", nil, .stuckWithTablet, [.turnOff, .makeNewCode])
+    }
 
     status.cellular = .available
     status.tablet = .tooManyWrongCodes
@@ -393,23 +418,45 @@ func testGlance() {
     see("셀룰러 응답 없음", "신호 확인\n지금은 이 화면 켜 두기", .stuckWithTablet, [.turnOff, .check])
     around.worksInBackground = true
 
-    // 이어져 있는 동안 셀룰러가 막 사라졌으면 아직 말하지 않는다. 응답 없음은 벌써 기다려 본 것이고, 꺼짐은 사용자가 한 일이다.
+    // 셀룰러가 막 사라졌으면 아직 말하지 않는다. 응답 없음은 벌써 기다려 본 것이고, 꺼짐은 사용자가 한 일이다.
     around.hasJustLostCellular = true
-    for (cellular, title) in [(.unavailable, "연결됨"), (.silent, "셀룰러 응답 없음"), (.denied, "이 앱의 셀룰러 꺼짐")]
-        as [(ServerStatus.Cellular, String)] {
-        status.cellular = cellular
-        expect(status.glance(in: around).title, title)
+    see("셀룰러 응답 없음", "신호 확인", .stuckWithTablet, [.turnOff, .check])
+    status.cellular = .denied
+    see("이 앱의 셀룰러 꺼짐", nil, .stuckWithTablet, [.turnOff, .openSettings])
+    status.cellular = .unavailable
+    see("연결됨", "다른 앱을 써도 됨, 이 앱을 종료하면 끊김", .whole, [.turnOff])
+    status.tablet = .absent
+    see("태블릿 기다리는 중", "태블릿 Wi-Fi나 케이블로 연결", .ready, [.turnOff])
+    let all: [ServerStatus.Cellular] = [.available, .detour, .silent, .unavailable, .denied]
+    for old in all {
+        for new in all {
+            var before = ServerStatus(), after = ServerStatus()
+            (before.cellular, after.cellular) = (old, new)
+            expect(after.hasLostCellular(since: before), [.available, .detour].contains(old) && new == .unavailable, "\(old) → \(new)")
+        }
     }
-    func loses(_ old: ServerStatus.Cellular, _ new: ServerStatus.Cellular, _ tablets: ServerStatus.Tablet...) -> Bool {
-        var before = ServerStatus(), after = ServerStatus()
-        (before.cellular, after.cellular) = (old, new)
-        (before.tablet, after.tablet) = (tablets[0], tablets[1])
-        return after.hasLostCellular(since: before)
+
+    // 어떤 상황이 겹쳐도 줄이 글과 다른 말을 하지 않는다.
+    for listener in [ServerStatus.Listener.stopped, .opening, .open, .failed(.EADDRINUSE), .failed(nil)] {
+        for cellular in all {
+            for tablet in [ServerStatus.Tablet.absent, .withoutCode, .wrongCode, .tooManyWrongCodes, .connected] {
+                for (isSettling, hasJustLost) in [(false, false), (true, false), (false, true), (true, true)] {
+                    var status = ServerStatus()
+                    (status.listener, status.cellular, status.tablet) = (listener, cellular, tablet)
+                    let glance = status.glance(in: Surroundings(isSettling: isSettling, hasJustLostCellular: hasJustLost))
+                    let what = "\(listener) \(cellular) \(tablet) \(isSettling) \(hasJustLost): \(glance)"
+                    let isCalm = ["꺼짐", "켜는 중", "태블릿 기다리는 중", "연결됨"].contains(glance.title)
+                    expect([.stuck, .stuckWithTablet, .code].contains(glance.cord), !isCalm, what)
+                    expect(glance.cord == .loose, glance.title == "꺼짐", what)
+                    expect(glance.cord == .whole, glance.title == "연결됨", what)
+                    expect(glance.cord == .code, glance.showsCode, what)
+                    if glance.cord == .stuck { expect(tablet, .absent, what) }
+                    if [.stuckWithTablet, .code, .whole].contains(glance.cord) { expect(tablet != .absent, true, what) }
+                    expect(glance.actions.first, listener == .stopped ? .turnOn : .turnOff, what)
+                }
+            }
+        }
     }
-    expect([loses(.available, .unavailable, .connected, .connected), loses(.detour, .unavailable, .connected, .connected)], [true, true])
-    expect([loses(.unavailable, .unavailable, .connected, .connected), loses(.available, .denied, .connected, .connected),
-            loses(.available, .silent, .connected, .connected), loses(.available, .unavailable, .absent, .absent),
-            loses(.available, .unavailable, .withoutCode, .connected)], [false, false, false, false, false])
     status.upPerSecond = 1200
     status.downPerSecond = 3_400_000
     expect(status.downText, "3.4MB/초")
@@ -440,7 +487,7 @@ func distance(_ point: CGPoint, _ line: [CGPoint]) -> (length: CGFloat, isPast: 
 
 func testCord() {
     let middle = CordShape.height / 2, half = CordShape.thickness / 2
-    func curves(_ cord: Cord, _ shape: CordShape) -> [CordCurve] { shape.curves(shape.pose(cord, near: 0.35)) }
+    func curves(_ cord: Cord, _ shape: CordShape) -> [CordCurve] { shape.curves(shape.pose(cord, near: CordShape.phase)) }
     func reach(_ curves: [CordCurve]) -> CGFloat { curves.flatMap { $0.points.map { abs($0.y - middle) } }.max()! + half }
     /// 한 가닥이 빠져 곧게 내려와 있다.
     func hangs(_ curves: [CordCurve]) -> Bool { curves[2].points.suffix(4).allSatisfy { $0.x == curves[2].points.last!.x } }
@@ -462,22 +509,35 @@ func testCord() {
             expect(zip(ends, ends.dropFirst()).allSatisfy { $0 + 10 < $1 }, true, "\(what): 풀린 끝은 떨어져 있다, \(ends)")
             expect(hangs(curves), [.stuck, .stuckWithTablet, .code].contains(cord), what)
             checkPicture(curves, width, what)
+            expect(crumbs(curves), [], "\(what): 묶은 띠 옆의 부스러기")
+        }
+
+        func place(_ curve: CordCurve, _ x: CGFloat) -> (y: CGFloat, isOver: Bool)? {
+            guard let step = curve.points.firstIndex(where: { $0.x > x }), step > 0 else { return nil }
+            let (from, to) = (curve.points[step - 1], curve.points[step])
+            return (CordShape.mix(from.y, to.y, (x - from.x) / (to.x - from.x)), curve.isOver(step - 1))
+        }
+
+        // 묶인 끝의 모습은 늘 같다. 무늬가 위아래로 뒤집힌 것도 같은 모습이다.
+        func tiedEnd(_ cord: Cord, _ way: CGFloat = 1) -> [CGFloat] {
+            let curves = curves(cord, shape)
+            return stride(from: CordShape.start, to: CordShape.start + 30, by: 3).flatMap { x in
+                curves.map { way * (place($0, x)!.y - middle) }.sorted()
+            }
+        }
+        for cord in Cord.allCases {
+            let isSame = [1, -1].contains { zip(tiedEnd(.ready), tiedEnd(cord, $0)).allSatisfy { abs($0 - $1) < 0.2 } }
+            expect(isSame, true, "\(width) \(cord): 묶인 끝")
         }
 
         // 어느 가닥이나 다른 가닥을 만날 때마다 위로, 아래로 번갈아 지나간다. 셋이 둘로 줄어드는 자리에서도 그렇다.
         for cord in [Cord.stuckWithTablet, .code, .whole] {
             let curves = curves(cord, shape)
-            func place(_ strand: Int, _ x: CGFloat) -> (y: CGFloat, isOver: Bool)? {
-                let points = curves[strand].points
-                guard let step = points.firstIndex(where: { $0.x > x }), step > 0 else { return nil }
-                let share = (x - points[step - 1].x) / (points[step].x - points[step - 1].x)
-                return (CordShape.mix(points[step - 1].y, points[step].y, share), curves[strand].isOver(step - 1))
-            }
             var turns: [[Bool]] = [[], [], []]
             for x in stride(from: CordShape.start, to: width, by: 1) {
                 for (one, other) in [(0, 1), (1, 2), (0, 2)] {
-                    guard let a = place(one, x), let b = place(other, x), let c = place(one, x + 1), let d = place(other, x + 1),
-                          (a.y < b.y) != (c.y < d.y) else { continue }
+                    guard let a = place(curves[one], x), let b = place(curves[other], x), let c = place(curves[one], x + 1),
+                          let d = place(curves[other], x + 1), (a.y < b.y) != (c.y < d.y) else { continue }
                     turns[one].append(a.isOver)
                     turns[other].append(b.isOver)
                 }
@@ -516,13 +576,15 @@ func testCord() {
             let motion = CordMotion(from), rest = curves(from, shape), aim = curves(to, shape)
             motion.move(to: to, in: shape, at: start)
             expect(isSame(rest, motion.curves(in: shape, at: start)), true, "\(from) → \(to)")
-            let (last, still) = (motion.curves(in: shape, at: start + 0.5599), motion.curves(in: shape, at: .distantFuture))
-            expect(isSame(last, still), true, "\(from) → \(to)")
+            let (last, done) = (motion.curves(in: shape, at: start + 0.5599), motion.curves(in: shape, at: .distantFuture))
+            expect(isSame(last, done), true, "\(from) → \(to)")
             for time in stride(from: 0, to: CordMotion.duration, by: 0.02) {
                 let curves = motion.curves(in: shape, at: start + time)
                 expect(reach(curves) <= middle, true, "\(from) → \(to) \(time) \(reach(curves))")
                 // 화면 끝으로 나가거나 거기서 들어오는 동안에도 빠진 가닥은 빠진 채다.
                 if from == .whole || to == .whole { expect(hangs(curves), hangs(rest) || hangs(aim), "\(from) → \(to) \(time)") }
+                // 태블릿이 오거나 떠나는 동안에는 두 가닥이 꼬이거나 풀리기만 한다.
+                if Set([from, to]) == [.stuck, .stuckWithTablet] { checkPicture(curves, shape.width, "\(from) → \(to) \(time)") }
             }
             expect(abs(shape.pose(to, near: 0.9).phase - 0.9) <= 0.5, true, "땋인 물결은 반 물결보다 많이 밀리지 않는다: \(to)")
             for (time, next) in zip([0.04, 0.12, 0.2, 0.28, 0.36, 0.48], Cord.allCases) where next != to {
@@ -535,19 +597,60 @@ func testCord() {
         }
     }
 
-    /// CordView가 그리는 대로 그려 놓고 본다. 위로 지나가는 가닥은 끊기지 않고, 그 밑으로 지나가는 가닥과는 어디서나 틈이 있다.
-    func checkPicture(_ curves: [CordCurve], _ width: CGFloat, _ what: String) {
-        let pieces = CordPiece.inOrder(curves)
-        func covers(_ line: [CGPoint], _ width: CGFloat, _ point: CGPoint) -> Bool {
-            let away = distance(point, line)
-            return !away.isPast && away.length < width / 2
-        }
-        func isInked(_ point: CGPoint) -> Bool {
-            pieces.reduce(false) { isInked, piece in
-                covers(piece.joined, CordShape.thickness, point)
-                    || isInked && !(piece.height > 0 && covers(piece.line, CordShape.thickness + CordShape.gap, point))
+    // 가로 화면에서는 줄이 다 이어질 때 풀린 데가 하나도 남지 않는 순간이 있다. 그때도 모든 점이 틀 안에 있다.
+    for (width, beyond) in [(736, 0), (793, 59)] as [(CGFloat, CGFloat)] {
+        let shape = CordShape(width: width, middle: middle, beyond: beyond)
+        for from in Cord.allCases {
+            for to in Cord.allCases where to != from {
+                let motion = CordMotion(from)
+                motion.move(to: to, in: shape, at: start)
+                for time in stride(from: 0, to: CordMotion.duration, by: to == .whole ? 0.01 : 0.05) {
+                    let points = motion.curves(in: shape, at: start + time).flatMap(\.points)
+                    let isInside = points.allSatisfy { $0.x.isFinite && abs($0.y - middle) + half <= middle }
+                    expect(isInside, true, "\(width) \(from) → \(to) \(time)")
+                }
             }
         }
+    }
+
+    func covers(_ line: [CGPoint], _ width: CGFloat, _ point: CGPoint) -> Bool {
+        let away = distance(point, line)
+        return !away.isPast && away.length < width / 2
+    }
+
+    /// CordView가 그리는 차례대로 그리고 나면 그 점에 먹이 남는지.
+    func isInked(_ point: CGPoint, by pieces: [CordPiece]) -> Bool {
+        pieces.reduce(false) { isInked, piece in
+            covers(piece.joined, CordShape.thickness, point)
+                || isInked && !(piece.height > 0 && covers(piece.line, CordShape.thickness + CordShape.gap, point))
+        }
+    }
+
+    /// 묶은 띠 바로 옆에서 가닥들이 겹치고 남은 작은 조각들의 넓이. 반 포인트짜리 칸으로 본다.
+    func crumbs(_ curves: [CordCurve]) -> [Int] {
+        let left = CordShape.start + half + CordShape.gap, columns = 30, rows = 72
+        let pieces = CordPiece.inOrder(curves).filter { $0.line[0].x < left + CGFloat(columns) / 2 + 5 }
+        var inked = Set((0..<columns * rows).filter { cell in
+            isInked(CGPoint(x: left + CGFloat(cell % columns) / 2, y: middle + CGFloat(cell / columns - rows / 2) / 2), by: pieces)
+        })
+        var sizes: [Int] = []
+        while let first = inked.popFirst() {
+            var left = [first], cells: [Int] = []
+            while let cell = left.popLast() {
+                cells.append(cell)
+                let column = cell % columns
+                for next in [cell - columns, cell + columns, column > 0 ? cell - 1 : -1, column + 1 < columns ? cell + 1 : -1]
+                where inked.remove(next) != nil { left.append(next) }
+            }
+            // 오른쪽으로 더 이어지는 것은 가닥이다.
+            if cells.count < 48 && !cells.contains(where: { $0 % columns == columns - 1 }) { sizes.append(cells.count) }
+        }
+        return sizes
+    }
+
+    /// 위로 지나가는 가닥은 끊기지 않고, 그 밑으로 지나가는 가닥과는 어디서나 틈이 있다.
+    func checkPicture(_ curves: [CordCurve], _ width: CGFloat, _ what: String) {
+        let pieces = CordPiece.inOrder(curves)
         var gaps = 0, broken = 0, filled = 0
         for (strand, curve) in curves.enumerated() {
             let others = curves.indices.filter { $0 != strand }.map { curves[$0] }
@@ -559,16 +662,29 @@ func testCord() {
                     let point = CGPoint(x: CordShape.mix(from.x, to.x, share), y: CordShape.mix(from.y, to.y, share))
                     if curve.isOver(step - 1) {
                         // 위아래가 바뀌는 칸은 보지 않는다.
-                        broken += isInked(point) || !curve.isOver(step) ? 0 : 1
+                        broken += isInked(point, by: pieces) || !curve.isOver(step) ? 0 : 1
                     } else if isNear(point, CordShape.thickness + CordShape.gap - 0.6) && !isNear(point, CordShape.thickness + 0.6) {
                         gaps += 1
-                        filled += isInked(point) ? 1 : 0
+                        filled += isInked(point, by: pieces) ? 1 : 0
                     }
                 }
             }
         }
         expect([broken, filled], [0, 0], "\(what): 끊긴 곳과 메워진 틈")
-        expect(gaps > 20, true, "\(what): 틈 \(gaps)곳")
+        // 맞닿은 두 가닥이 둘 다 아래로 지나가면 틈이 없어 한 덩어리가 된다. 위아래가 바뀌는 자리에서만 잠깐 그렇다.
+        var longest: CGFloat = 0
+        for (one, other) in [(0, 1), (1, 2), (0, 2)] {
+            let under = CordPiece.inOrder([curves[other]]).filter { $0.height < 0 }.map(\.line)
+            var length: CGFloat = 0
+            for step in 1..<curves[one].points.count where curves[one].points[step].x < width {
+                let (from, to) = (curves[one].points[step - 1], curves[one].points[step])
+                let isMerged = !curves[one].isOver(step) && under.contains { covers($0, CordShape.thickness * 2, to) }
+                length = isMerged ? length + hypot(to.x - from.x, to.y - from.y) : 0
+                longest = max(longest, length)
+            }
+        }
+        expect(longest < 8, true, "\(what): 맞붙은 길이 \(longest)")
+        expect(gaps > 10, true, "\(what): 틈 \(gaps)곳")
     }
 }
 
