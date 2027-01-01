@@ -2,9 +2,8 @@
 # 실험: 아이폰 핫스팟에 붙은 동안 다른 앱을 막은 채로 권한을 받을 수 있는가, 그동안 다른 앱은 얼마나 쓰는가,
 # 두 앱이 따로 페어링하면 먼저 한 페어링이 남는가. 이 실험판의 앱은 에뮬레이터의 Wi-Fi(10.0.2.x)를 아이폰 핫스팟으로 본다.
 set -uo pipefail
-cd "$(dirname "$0")" || exit 1
-FUNCTIONS="${RUNNER_TEMP:-/tmp}/functions.sh"
-sed '/^echo "\$(adb shell getprop ro.build.fingerprint)/,$d' run.sh >"$FUNCTIONS"
+FUNCTIONS="${RUNNER_TEMP:-/tmp}/functions.sh" # goes to the folder of this script itself
+sed '/^echo "\$(adb shell getprop ro.build.fingerprint)/,$d' "$(dirname "$0")/run.sh" >"$FUNCTIONS"
 # shellcheck disable=SC1090
 . "$FUNCTIONS" "$@"
 
