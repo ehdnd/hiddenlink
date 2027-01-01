@@ -225,21 +225,24 @@ ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이
 adb shell svc wifi enable
 wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저절로 붙지 않는 판(15)이 있다
 check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
-# ---- 실험: 시스템이 TCP 버퍼를 언제 얼마로 정하는가 ----
+# ---- 실험 2: 켠 뒤로 네트워크에 한 번도 붙지 않았을 때 시스템이 정하는 TCP 버퍼 ----
 rmem() { echo "버퍼 [$1] $(adb shell su 0 cat /proc/sys/net/ipv4/tcp_rmem | tr -d '\r' | tr '\t' ' ') | $(adb shell dumpsys connectivity | grep -m1 'Active default network' | tr -d '\r')"; }
-off_wifi() { ! on_wifi; }
+fresh() { # 앱과 같은 권한 없는 사용자가 연 새 소켓의 버퍼. toybox nc가 연 연결을 본다
+  adb shell 'sleep 6 | nc 127.0.0.1 7890' >/dev/null & sleep 2
+  echo "새 연결의 버퍼: $(adb shell su 0 ss -tmn dport = :7890 | grep -o 'rb[0-9]*' | sort | uniq -c | tr '\n' ' ')"
+}
 if [ "$ROOT" ]; then
-  echo "커널 $(adb shell uname -r | tr -d '\r'), rmem_max $(adb shell su 0 cat /proc/sys/net/core/rmem_max | tr -d '\r')"
-  adb shell su 0 getprop | grep -i 'tcp' | head; adb logcat -G 16M
-  rmem '처음: Wi-Fi와 셀룰러'
-  adb shell svc wifi disable; wait_for 20 off_wifi; sleep 8; rmem 'Wi-Fi를 끔: 셀룰러만'
-  adb shell svc data disable; wait_for 20 no_other_internet; rmem '셀룰러도 끔: 바로'; sleep 8; rmem '셀룰러도 끔: 8초 뒤'; sleep 15; rmem '셀룰러도 끔: 23초 뒤'
-  adb shell svc wifi enable; wait_for 40 on_wifi; sleep 5; rmem 'Wi-Fi만'
-  adb shell svc wifi disable; wait_for 20 no_other_internet; rmem 'Wi-Fi만 있다가 끔: 바로'; sleep 8; rmem 'Wi-Fi만 있다가 끔: 8초 뒤'
-  adb logcat -d -v time -s ConnectivityService:V netd:V Netd:V | grep -iE 'tcp|new default network|RWmem' | cut -c1-230 | tail -40
-  adb shell dumpsys connectivity | grep -i 'tcp.*buf\|TcpBuffer' | grep -o -i 'TcpBufferSizes: [0-9,]*' | sort | uniq -c
-  adb shell svc wifi enable; wait_for 40 on_wifi
+  echo "커널 $(adb shell uname -r | tr -d '\r'), 메모리 $(adb shell head -1 /proc/meminfo | tr -s ' ' | tr -d '\r')"
+  rmem '처음'; adb shell svc data disable; adb shell svc wifi disable; wait_for 20 no_other_internet; sleep 3; rmem '모두 끔'
+  adb reboot; sleep 5; timeout 180 adb wait-for-device
+  wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'; sleep 15
+  adb logcat -G 16M; rmem '모두 끈 채로 다시 켬'; adb shell ip -4 -o addr | cut -c1-80
+  adb reverse tcp:7890 tcp:7890 >/dev/null; python3 -m http.server 7890 >/dev/null 2>&1 & sleep 1; fresh; kill $!; wait $! 2>/dev/null
+  adb logcat -d -v time -s ConnectivityService:V netd:V Netd:V | grep -iE 'tcp|new default network|RWmem' | cut -c1-230 | tail -8
+  adb shell su 0 grep -rn 'tcp_rmem\|tcp.buffersize' /system/etc/init /vendor/etc/init /init.rc /system/etc/init.rc 2>/dev/null | cut -c1-200 | head
+  adb shell svc wifi enable; wait_for 40 on_wifi; sleep 3; rmem 'Wi-Fi를 켬'
 fi
+exit 0
 # ---- 여기까지 ----
 python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
