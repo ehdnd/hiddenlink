@@ -28,8 +28,6 @@ final class ApShutdown {
         closedMs = nowMs;
     }
 
-    boolean on() { return on; }
-
     boolean isGoingOn(long nowMs) {
         return on && nowMs - closedMs < LIMIT_MS;
     }

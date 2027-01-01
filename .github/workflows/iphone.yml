@@ -1,0 +1,25 @@
+name: 아이폰 앱
+
+on:
+  push:
+    paths: ["ci/iphone/**", "iphone/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: 가짜 통신사 ${{ matrix.scenario }}
+    runs-on: macos-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [normal, late, late-arpa, none-arpa, scoped]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - run: ci/iphone/probe/run.sh ${{ matrix.scenario }}
