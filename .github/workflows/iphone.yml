@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [normal, late, late-arpa, none-arpa, scoped]
+        scenario: [ways, ways-silent]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

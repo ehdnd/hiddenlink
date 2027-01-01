@@ -4,9 +4,9 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 W=$(mktemp -d); SCENARIO=$1
 (cd engine && go build -o "$W/carrier" ./internal/fakecarrier) || exit 1
-xcrun --sdk macosx swiftc -swift-version 5 -O ci/iphone/probe/probe.swift -o "$W/probe" || exit 1
+for tool in probe ways; do xcrun --sdk macosx swiftc -swift-version 5 -O ci/iphone/probe/$tool.swift -o "$W/$tool" || exit 1; done
 sw_vers | tr '\n' ' '; echo
-sudo pkill -f nothing-of-that-name; mkfifo "$W/commands"
+mkfifo "$W/commands"
 carrier() { # carrier <처음 명령...>
   sudo "$W/carrier" silent=9.9.9.9 "$@" <"$W/commands" >"$W/name" 2>"$W/carrier.log" & exec 9>"$W/commands"
   for _ in {1..50}; do [ -s "$W/name" ] && break; sleep 0.1; done
@@ -48,6 +48,13 @@ none-arpa) # 처음 20초 동안 ipv4only.arpa가 없다고 한다
   carrier "arpa none"; service cell "$IF" Last; (sleep 20; say "arpa on") & sleep 1; "$W/probe" "$IF" 75 6 12; state "끝" ;;
 scoped) # 시스템이 이 네트워크를 길로 치지 않는다 (순위 Scoped)
   carrier; service cell "$IF" Scoped; sleep 3; state "3초 뒤"; "$W/probe" "$IF" 25 6 5; state "끝" ;;
+ways) # 인터페이스의 종류만 정했을 때와 인터페이스를 못 박았을 때
+  carrier; service cell "$IF" Last; sleep 3; state "3초 뒤"; "$W/ways" "$IF" 2 12; state "끝" ;;
+ways-silent) # 기본 네트워크의 이름 서버가 답하지 않는다. 답하지 않는 태블릿의 Wi-Fi에 붙은 것과 같다
+  carrier; service cell "$IF" Last; sleep 2
+  scutil --dns | head -20; echo "block drop out quick on en0 inet proto { udp tcp } from any to ! 8.8.8.8 port 53" | sudo pfctl -q -Ef - ; sudo pfctl -sr
+  dscacheutil -flushcache; sudo killall -HUP mDNSResponder; sleep 1
+  "$W/ways" "$IF" 2 20; sudo pfctl -q -d; state "끝" ;;
 esac
 echo "=== 통신사의 기록"; cut -c1-160 "$W/carrier.log" | head -150
 echo "=== 시스템의 기록"
