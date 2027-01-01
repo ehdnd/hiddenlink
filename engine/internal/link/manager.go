@@ -390,15 +390,22 @@ func (m *Manager) check(ctx context.Context, in input, s *session, serverDoubted
 	}
 }
 
+// login checks that the server still lets us in. On a weak link the answer may
+// wait behind the data of other connections for too long, but then that data
+// shows that the server is there.
 func (m *Manager) login(ctx context.Context, s *session) error {
+	received := m.Received()
 	err := s.server.Login(ctx, knownTimeout)
 	settle(m.serverDoubt)
+	if m.Received() != received && !errors.Is(err, socks.ErrAuth) {
+		return nil
+	}
 	return err
 }
 
 // probe checks whether the internet can be reached.
 func (m *Manager) probe(ctx context.Context, in input, s *session) error {
-	uploaded := m.Uploaded()
+	received, uploaded := m.Received(), m.Uploaded()
 	rtt, err := probeInternet(ctx, s.server, in.Resolvers)
 	s.probed = time.Now()
 	settle(m.internetDoubt)
@@ -413,8 +420,8 @@ func (m *Manager) probe(ctx context.Context, in input, s *session) error {
 	}
 	if s.online && !errors.Is(err, socks.NetworkUnreachable) {
 		m.Returned()
-		if m.Uploaded()-uploaded >= busyUplink {
-			return nil // a long upload fills a weak uplink, and the probe waits behind it
+		if m.Received() != received || m.Uploaded()-uploaded >= busyUplink {
+			return nil // the probe waits behind other data on a weak link
 		}
 	}
 	s.online = false
