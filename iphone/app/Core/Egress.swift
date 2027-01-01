@@ -20,6 +20,8 @@ final class Egress {
     var isUp = false
     /// nil이면 어디로든 내보낸다. 시험할 때만 그렇게 한다.
     var way: CellularWay?
+    /// way로 곧 이어지지 않는 연결은 이것으로도 해 본다.
+    var secondWay: CellularWay?
     /// 통신사의 주소 변환 대역. 이어진 연결에서 배우기 전에는 흔한 것으로 짐작한다.
     private(set) var nat64 = Nat64.wellKnown
     /// 마지막으로 이어진 IPv4 연결이 직접 바꾼 주소로 이어졌는지. 그렇다면 iOS는 아직 대역을 알아내지 못하고 있다.
@@ -51,8 +53,7 @@ final class Egress {
         if let translated {
             routes.insert(Route(way: way, host: translated, port: port, isTranslated: true), at: isTranslating ? 0 : 1)
         }
-        // 잠든 셀룰러는 시스템이 고르게 해야 깨어날 수도 있다.
-        if case .offered? = way { routes.append(Route(way: .system, host: host, port: port, isTranslated: false)) }
+        if let secondWay { routes.append(Route(way: secondWay, host: host, port: port, isTranslated: false)) }
         return routes
     }
 
@@ -102,6 +103,8 @@ final class Egress {
     }
 
     static func reply(for error: NWError, on path: NWPath?) -> SocksReply {
+        // iOS가 주소를 바꾸어 준 연결은, 상대까지 가서 거절당했어도 길이 없다고 되어 있다.
+        if error == .posix(.ECONNREFUSED) { return .refused }
         if path?.status == .unsatisfied { return .networkUnreachable }
         switch error {
         case .posix(let code): return SocksReply(code)
