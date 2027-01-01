@@ -145,14 +145,6 @@ turn_on_hotspot() { # 사용자가 시스템 설정에서 켜는 핫스팟. 에�
   return 1
 }
 sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
-wide_buffers() { # 시스템이 받는 버퍼를 작게 주면 엔진이 아이폰으로 가는 연결에 더 크게 잡는가
-  local kernel limit mine
-  adb shell 'sleep 8 | nc 1.1.1.1 80' >/dev/null & sleep 2 # 열려 있는 연결 하나
-  kernel=$(adb shell uname -r | tr -d '\r'); limit=$(adb shell su 0 cat /proc/sys/net/ipv4/tcp_rmem | tr -d '\r' | awk '{ print $3 }')
-  mine=$(adb shell su 0 ss -tmn dport = :7890 | grep -o 'rb[0-9]*' | tr -d rb | sort -n | tail -1)
-  echo "커널 $kernel, 시스템은 $limit바이트까지, 엔진의 연결은 ${mine:-모름}"
-  [ "$limit" -ge 131072 ] || [ "$(printf '5.15\n%s\n' "$kernel" | sort -V | head -1)" != 5.15 ] || [ "${mine:-0}" -ge 262144 ]
-}
 send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
   wait_for 20 ap_ready || { echo '탭이 만든 Wi-Fi에 주소가 없음'; return 1; }
   local ap before; ap=$(ap_name); before=$(sent "$ap")
@@ -292,7 +284,6 @@ adb shell svc data disable
 check '남은 것은 VPN뿐' wait_for 15 no_other_internet
 check '웹 요청' fetch 1.1.1.1 / 301
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
-[ -z "$ROOT" ] || check '연결마다 한 번에 더 많이 받음' wide_buffers
 check '화면을 떠났다가 와도 연결되어 있음' eval 'leave_and_return; see "^연결되었습니다$" 10'
 
 step '아이폰의 히든링크를 껐다가 켰을 때'

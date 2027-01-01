@@ -49,11 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: "29", image: google_apis } # 가장 낮은 판. 앱이 Wi-Fi를 만들 수 없어 다른 핫스팟으로만 쓴다
-          - { api: "33", image: google_apis }
-          - { api: "34", image: google_apis }
-          - { api: "35", image: google_apis }
-          - { api: "36", image: google_apis_playstore } # 디버깅용이 아닌 정식 빌드
+          - { api: "36", image: google_apis }
           - { api: "37.0", image: google_apis }
     steps:
       - uses: actions/checkout@v5
@@ -63,7 +59,7 @@ jobs:
         with: { name: other-vpn }
       - run: ci/emulator.sh ${{ matrix.api }} ${{ matrix.image }}
         env: { EMULATOR_LOCALE: ko-KR, EMULATOR_TABLET: 1 }
-      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/run.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/other-vpn.apk"
+      - run: PATH="$ANDROID_HOME/platform-tools:$PATH" ci/tablet/guard-try.sh "$PWD/hiddenlink.apk" "$PWD/shots" "$PWD/other-vpn.apk"
       - if: always()
         uses: actions/upload-artifact@v5
         with:

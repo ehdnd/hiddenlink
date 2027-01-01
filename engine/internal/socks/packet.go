@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"hiddenlink/engine/internal/window"
 )
 
 // UDPMode is the way datagrams travel to a server.
@@ -83,7 +81,7 @@ func newUoTConn(conn net.Conn, first netip.AddrPort) *uotConn {
 	const manyDestinations = 0
 	return &uotConn{
 		Conn:   conn,
-		r:      bufio.NewReaderSize(window.Follow(conn), 16<<10),
+		r:      bufio.NewReaderSize(conn, 16<<10),
 		header: appendAddr([]byte{manyDestinations}, first),
 	}
 }

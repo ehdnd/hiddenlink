@@ -29,8 +29,6 @@ up() {
     ip netns exec $ns sysctl -qw net.ipv4.ip_forward=0 net.ipv4.conf.{all,default}.rp_filter=0
     ip -n $ns link set lo up
   done
-  # The receive buffers that Android gives a device that has nothing but a VPN.
-  ip netns exec tab sysctl -qw net.ipv4.tcp_rmem="4096 87380 110208"
 
   ip link add ap0 netns tab type veth peer name en0 netns ios
   ip -n tab addr add 192.168.49.1/24 dev ap0
