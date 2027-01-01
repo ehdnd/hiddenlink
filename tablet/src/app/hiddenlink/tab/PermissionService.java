@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
@@ -97,8 +98,8 @@ public final class PermissionService extends VpnService {
      * 있더라도 그 뒤로는 되게 한다.
      */
     private static final long GUARD_MS = 30_000;
-    /** 사용자가 설정 앱에서 코드 창까지 찾아가야 할 때. */
-    private static final long GUARD_PAIRING_MS = 60_000;
+    /** 사용자가 설정 앱에서 코드 창까지 찾아가거나, 받지 못한 까닭을 읽고 다시 해야 할 때. */
+    private static final long GUARD_BY_USER_MS = 120_000;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     // 아래 셋은 메인 스레드에서만 쓴다.
@@ -181,6 +182,15 @@ public final class PermissionService extends VpnService {
         return running != null && running.pairing;
     }
 
+    /** 사용자가 권한 화면을 닫았다. 페어링은 그만두지만, 혼자서 빌리는 일은 화면이 없어도 계속한다. */
+    static void onScreenClosed(Context context) {
+        if (isPairing()) {
+            cancel(context);
+        } else if (running != null && stage.isOver()) {
+            running.closeGuard(); // 다시 하지 않고 아이폰 핫스팟으로 인터넷을 쓰려는 것일 수 있다.
+        }
+    }
+
     /** 받던 것을 그만두고, 받으라는 알림도 거둔다. */
     static void cancel(Context context) {
         context.getSystemService(NotificationManager.class).cancel(REMINDER_NOTIFICATION_ID);
@@ -217,11 +227,12 @@ public final class PermissionService extends VpnService {
         }
     }
 
-    /** 이 설정을 못 바꾸게 막은 기기에서는 예외가 난다. 그래도 앱은 돌아가야 한다. */
+    /** 이 설정을 못 바꾸게 막은 기기에서는 예외가 나거나 아무 말 없이 그대로다. 그래도 앱은 돌아가야 한다. */
     private static boolean changeSetting(Context context, String name, int value) {
         try {
             Settings.Global.putInt(context.getContentResolver(), name, value);
-            return true;
+            return !context.getSystemService(UserManager.class)
+                    .hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES);
         } catch (SecurityException e) {
             Log.w(TAG, "시스템 설정을 바꾸지 못함: " + name, e);
             return false;
@@ -350,7 +361,8 @@ public final class PermissionService extends VpnService {
 
     @Override
     public void onDestroy() {
-        cleanUp();
+        stopWatching();
+        closeGuard();
         running = null;
         if (!stage.isOver()) { // 시스템이 서비스를 끝냈으면 하던 일은 더 진행되지 않는다.
             publish(Stage.IDLE);
@@ -369,10 +381,12 @@ public final class PermissionService extends VpnService {
      * @param pairing 사용자가 설정 앱에서 페어링하는가. 아니면 혼자서 빌린다.
      */
     private void watchWifi(boolean pairing) {
-        cleanUp();
+        stopWatching();
         this.pairing = pairing;
         show(Stage.WIFI_NEEDED);
-        guard = new HotspotGuard(this);
+        if (guard == null) { // 앞서 받지 못하고 끝났을 때 막아 둔 것이 있으면 이어서 쓴다.
+            guard = new HotspotGuard(this);
+        }
         wifiWatch = new WifiWatch(this, connected -> {
             stopWork();
             if (!connected) {
@@ -389,9 +403,9 @@ public final class PermissionService extends VpnService {
 
     private void waitForCodeWindow() {
         show(Stage.CODE_WINDOW_NEEDED);
-        limitGuard(GUARD_PAIRING_MS);
+        limitGuard(GUARD_BY_USER_MS);
         searchFor(OwnAdb.PAIRING, port -> {
-            MAIN.removeCallbacks(dropGuard, this); // 막은 채로도 된다.
+            MAIN.removeCallbacks(dropGuard, this); // 막은 채로도 되는 기기다.
             pairingPort = port;
             if (stage == Stage.CODE_WINDOW_NEEDED) {
                 show(Stage.CODE_NEEDED);
@@ -489,7 +503,12 @@ public final class PermissionService extends VpnService {
     // 끝내기
 
     private void finish(Stage last) {
-        cleanUp();
+        stopWatching();
+        if (last == Stage.FORGOTTEN || last == Stage.TAKEN) { // 사용자가 아이폰 핫스팟에 붙은 채로 다시 할 것이다.
+            limitGuard(GUARD_BY_USER_MS);
+        } else {
+            closeGuard();
+        }
         publish(last);
         // 시작 명령이 오는 중이면 끝내지 않고 그 명령을 마저 받는다. startForegroundService로 시작한 서비스를
         // startForeground도 부르기 전에 끝내면 시스템이 앱을 죽인다.
@@ -498,7 +517,7 @@ public final class PermissionService extends VpnService {
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         boolean unnoticed = !pairing && listener == null;
-        pairing = false; // 시스템이 VPN을 마저 닫을 때까지 이 서비스는 잠깐 더 남는다.
+        pairing = false; // guard가 막고 있는 동안에는 시스템이 이 서비스를 끝내지 않는다.
         if (unnoticed && (last == Stage.FORGOTTEN || last == Stage.TAKEN || last == Stage.FAILED)) {
             remind(this, last == Stage.TAKEN);
         }
@@ -510,13 +529,12 @@ public final class PermissionService extends VpnService {
         adb.cancel();
     }
 
-    private void cleanUp() {
+    private void stopWatching() {
         stopWork();
         if (wifiWatch != null) {
             wifiWatch.close();
             wifiWatch = null;
         }
-        closeGuard();
         turnOffOwnDebugging(this);
     }
 

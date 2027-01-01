@@ -110,7 +110,7 @@ type_text() { # 한 글자씩 넣고 확인한다. 에뮬레이터가 글자를 
   done
 }
 http() { # <호스트> <경로>. 안드로이드에 curl이 없는 판이 있어 nc로 한다
-  adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w 20 $1 80"
+  adb shell "(printf 'GET $2 HTTP/1.0\r\nHost: $1\r\n\r\n'; sleep ${3:-3}) | nc -w ${PATIENCE:-20} $1 80"
 }
 fetch_directly() { http "$1" "$2" | head -1 | grep " $3 "; }
 fetch() { vpn && fetch_directly "$@"; } # VPN이 없어도 탭의 일반 Wi-Fi로는 되므로 VPN부터 본다
@@ -154,6 +154,11 @@ send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내
 not_recorded() { # WIFI_USED를 적어 둔 뒤로 Wi-Fi 사용량이 늘지 않았는가
   netstats; echo "기록된 Wi-Fi 사용량: $WIFI_USED → $(used 1)"; [ "$(used 1)" = "$WIFI_USED" ]
 }
+# 아이폰 핫스팟이 탭에 주는 주소를 에뮬레이터의 Wi-Fi에 붙였다 뗀다
+join_iphone() { adb shell su 0 ip addr add 172.20.10.2/28 dev wlan0; }
+leave_iphone() { adb shell su 0 ip addr del 172.20.10.2/28 dev wlan0; }
+guarded() { adb shell ip -4 -o addr show up | grep ' 192\.0\.2\.1' >/dev/null; } # 그동안 다른 앱을 막는 VPN이 열려 있는가
+GUARD='다른 앱의 인터넷을 막음'
 broke() { # 앱이 죽었거나 응답하지 않은 기록. 탭을 다시 켜거나 앱을 지워도 남는다
   { for kind in crash native_crash anr; do adb shell dumpsys dropbox --print data_app_$kind; done; adb logcat -b crash -d; } |
     grep -A 25 "Process: $PKG"
@@ -185,7 +190,12 @@ get_permission() {
   check '개발자 옵션을 켜라고 안내함' see '^개발자 옵션을 켜 주세요$' 10; shot permission-developer
   adb shell settings put global development_settings_enabled 1 # 빌드번호를 일곱 번 누른 것
   check '나갔다가 다시 엶' leave_and_return; sleep 2; check '앱이 그대로 앞에 있음' in_front; shot permission-pairing
+  [ -z "$ROOT" ] || { join_iphone; check '비교: 아직은 다른 앱도 인터넷을 씀' fetch_directly 1.1.1.1 / 301; }
   check '무선 디버깅 안내' tap '^무선 디버깅 열기$' 20
+  if [ "$ROOT" ]; then
+    check '아이폰 핫스팟이면 다른 앱을 막음' wait_for 10 guarded
+    check '다른 앱은 인터넷을 쓰지 못함' eval 'PATIENCE=5 not fetch_directly 1.1.1.1 / 301'
+  fi
   check '설정이 무선 디버깅 자리에서 열림' find_wireless_debugging; sleep 1; shot developer-options
   step '숨김 Wi-Fi 권한: 무선 디버깅'
   tap "$WIRELESS" 10; sleep 2; shot wireless-off
@@ -199,6 +209,10 @@ get_permission() {
   check '알림의 코드 입력 버튼' tap '^코드 입력$' 0; sleep 1
   type_text 000000; adb shell input keyevent 66
   check '틀린 코드라고 알림' wait_for 10 see '^코드가 맞지 않습니다$' 0; shot wrong-code
+  if [ "$ROOT" ]; then # 붙은 채로 권한을 받으면 앱이 이 Wi-Fi를 지운다. 그것은 뒤에서 본다
+    check '아직 막고 있음' guarded; leave_iphone; check '아이폰 핫스팟에서 떠나면 풀어 줌' wait_for 10 not guarded
+    check '다른 앱이 다시 인터넷을 씀' fetch_directly 1.1.1.1 / 301
+  fi
   $UI expand '^코드가 맞지 않습니다$'; sleep 1
   check '코드를 다시 입력할 수 있음' tap '^코드 입력$' 0; sleep 1
   type_text "${code:-0}"; shot typed; adb shell input keyevent 66
@@ -469,12 +483,23 @@ if [ "$SDK" -ge 36 ]; then
   link_phone; tap '^연결 시작$' 10; check '받은 권한으로 연결됨' see '^연결되었습니다$' 40; check '여전히 숨김' hidden
 
   if [ "$ROOT" ]; then
-    step '아이폰 핫스팟에 붙어서 권한 받기'
+    step '아이폰 핫스팟에 붙었는데 무선 디버깅이 이 앱을 잊었을 때'
+    KEY=/data/data/$PKG/no_backup/adb_key KEPT=/data/local/tmp/adb_key
     tap '^연결 끊기$' 10; check '꺼졌다고 나옴' see '^꺼져 있습니다$' 15
     adb shell am force-stop $PKG; check '권한이 사라짐' wait_for 5 not borrowed
-    check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
-    adb shell su 0 ip addr add 172.20.10.2/28 dev wlan0 # 아이폰 핫스팟이 탭에 주는 주소
+    adb shell "su 0 sh -c 'cp $KEY $KEPT && echo >$KEY'" # 망가진 키는 앱이 새로 만든다. 무선 디버깅은 새 키를 모른다
+    check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi; join_iphone
+    open_app; check '다시 받으라고 알림' wait_for 60 noticed '숨김 Wi-Fi 권한이 필요합니다'
+    check '사용자가 다시 할 동안 다른 앱을 막고 있음' guarded
+    tap '^연결 시작$' 10; check '화면에 까닭이 나옴' see '^다시 페어링해 주세요$' 30; shot forgotten
+    check '아직 막고 있음' guarded
+    adb shell input keyevent BACK; check '화면을 닫으면 풀어 줌' wait_for 10 not guarded
+    adb shell am force-stop $PKG; adb shell "su 0 sh -c 'cat $KEPT >$KEY; rm $KEPT'"
+
+    step '아이폰 핫스팟에 붙어서 권한 받기'
+    check '탭이 Wi-Fi에 연결되어 있음' on_wifi; before=$(last_log HiddenLink "$GUARD")
     open_app; check '권한을 혼자 다시 빌림' wait_for 60 borrowed
+    check '그동안 다른 앱을 막음' has_new_log HiddenLink "$GUARD" "$before"; check '받은 뒤에는 풀어 줌' wait_for 5 not guarded
     check '바로 그 Wi-Fi에서 끊김' wait_for 3 not on_wifi; shot left-iphone
     check '저장된 네트워크에서도 지워짐' not saved_wifi
     sleep 20; check '다시 붙지 않음' not on_wifi

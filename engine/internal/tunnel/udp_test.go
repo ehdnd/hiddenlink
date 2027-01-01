@@ -247,10 +247,17 @@ func (b *bed) pause() time.Duration {
 	return 0
 }
 
+// setLongPause comes before newBed, so that the tunnel has ended when the old
+// value returns.
+func setLongPause(t *testing.T, pause time.Duration) {
+	old := longPause
+	t.Cleanup(func() { longPause = old })
+	longPause = pause
+}
+
 // A call must not wait for about as long again as the phone was away.
 func TestCallGoesOn(t *testing.T) {
-	defer func(pause time.Duration) { longPause = pause }(longPause)
-	longPause = 300 * time.Millisecond
+	setLongPause(t, 300*time.Millisecond)
 	b := newBed(t, socks.UDPOverTCP)
 	answered := b.talk("192.0.2.1:443")
 	b.turnRadio(false)
@@ -272,8 +279,7 @@ func TestCallGoesOn(t *testing.T) {
 // A game may not survive a new address, so the old connection is better if it
 // goes on soon enough.
 func TestShortBreakKeepsTheAddress(t *testing.T) {
-	defer func(pause time.Duration) { longPause = pause }(longPause)
-	longPause = 300 * time.Millisecond
+	setLongPause(t, 300*time.Millisecond)
 	b := newBed(t, socks.UDPOverTCP)
 	answered := b.talk("192.0.2.1:443")
 	session := func() (s *session) {

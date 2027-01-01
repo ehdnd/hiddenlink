@@ -59,25 +59,25 @@ public class EngineProtocolTest {
             Event event = EngineProtocol.parse("{\"t\":\"state\",\"state\":\"" + state[0]
                     + "\",\"addr\":\"\",\"udp\":\"none\",\"rtt_ms\":0,\"msg\":\"\"}");
             assertEquals(new Event.State(new PhoneState(PhoneState.Kind.valueOf(state[1]), "",
-                    false), "", ""), event);
+                    false, ""), ""), event);
         }
     }
 
     @Test
     public void readsAddressAndUdpSupport() throws JSONException {
-        PhoneState withUdp = new PhoneState(PhoneState.Kind.UP, "192.168.49.50", true);
-        assertEquals(new Event.State(withUdp, "", ""),
+        PhoneState withUdp = new PhoneState(PhoneState.Kind.UP, "192.168.49.50", true, "");
+        assertEquals(new Event.State(withUdp, ""),
                 EngineProtocol.parse("{\"t\":\"state\",\"state\":\"up\","
                         + "\"addr\":\"192.168.49.50:7890\",\"udp\":\"uot\",\"rtt_ms\":42}"));
-        assertEquals(new Event.State(withUdp, "", ""),
+        assertEquals(new Event.State(withUdp, ""),
                 EngineProtocol.parse("{\"t\":\"state\",\"state\":\"up\","
                         + "\"addr\":\"192.168.49.50\",\"udp\":\"assoc\"}"));
     }
 
     @Test
     public void readsWhyThereIsNoPhone() throws JSONException {
-        PhoneState searching = new PhoneState(PhoneState.Kind.SEARCHING, "", false);
-        assertEquals(new Event.State(searching, "refused", "nothing listens on port 7890"),
+        PhoneState searching = new PhoneState(PhoneState.Kind.SEARCHING, "", false, "refused");
+        assertEquals(new Event.State(searching, "nothing listens on port 7890"),
                 EngineProtocol.parse("{\"t\":\"state\",\"state\":\"searching\",\"udp\":\"none\","
                         + "\"why\":\"refused\",\"msg\":\"nothing listens on port 7890\"}"));
     }

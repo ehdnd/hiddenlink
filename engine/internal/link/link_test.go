@@ -398,6 +398,41 @@ func TestReasonGoesAway(t *testing.T) {
 	})
 }
 
+// lateDialer makes one host answer late.
+type lateDialer struct {
+	*fakephone.Net
+	addr  string
+	delay *atomic.Int64
+}
+
+func (d lateDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if addr == d.addr {
+		select {
+		case <-time.After(time.Duration(d.delay.Load())):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return d.Net.DialContext(ctx, network, addr)
+}
+
+// The reason must not come and go because packets get lost on a weak link.
+func TestReasonStays(t *testing.T) {
+	run(t, func(b *bench) {
+		var delay atomic.Int64
+		b.Dialer = lateDialer{b.net, phoneAddr, &delay}
+		b.net.Listen(phoneAddr, nil)
+		b.Configure(config("123456"))
+		b.SetNets(ap)
+		b.expect(Searching)
+		if s := b.expect(Searching); s.Why != Refused {
+			b.Fatalf("got %+v", s)
+		}
+		delay.Store(int64(1100 * time.Millisecond)) // the system tries a second time after a second
+		b.expectNothing(time.Minute)
+	})
+}
+
 // The user sees that the app on the phone is off, and starts it.
 func TestAppStarts(t *testing.T) {
 	run(t, func(b *bench) {
@@ -405,10 +440,36 @@ func TestAppStarts(t *testing.T) {
 		b.Configure(config("123456"))
 		b.SetNets(ap)
 		b.expect(Searching, Searching)
-		b.expectNothing(time.Minute + 300*time.Millisecond)
+		b.expectNothing(57*time.Second + 300*time.Millisecond) // between two rounds
 		b.net.Listen(phoneAddr, newPhone("123456").ServeConn)
 		b.expectWithin(watchPause, Up)
 	})
+}
+
+// Another device on the Wi-Fi tells nothing about a phone that is away, and must
+// not keep us from looking out for it.
+func TestNeighbour(t *testing.T) {
+	for name, serve := range map[string]func(net.Conn){
+		"closed port":  nil,
+		"silent":       func(conn net.Conn) { io.Copy(io.Discard, conn) },
+		"blocks codes": refuseCodes,
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, func(b *bench) {
+				p := newPhone("123456")
+				b.net.Listen("192.168.49.7:7890", serve)
+				b.bringUp(phoneAddr, p)
+				b.net.Remove(phoneAddr)
+				b.expect(Searching)
+				if s := b.expect(Searching); s.Why != "" {
+					b.Errorf("says %q", s.Why)
+				}
+				b.expectNothing(57*time.Second + 300*time.Millisecond)
+				b.net.Listen(phoneAddr, p.ServeConn)
+				b.expectWithin(watchPause, Up)
+			})
+		})
+	}
 }
 
 // Something that takes connections but does not serve must not make the search
@@ -820,6 +881,65 @@ func TestUploadThatFillsTheUplink(t *testing.T) {
 		if b.returns.Load() == 0 {
 			b.Error("the phone may have been away while the probe failed, but nobody heard of it")
 		}
+		stop()
+		b.expectWithin(internetInterval+checkInterval, NoInternet)
+	})
+}
+
+// Nothing new gets through in time while many downloads fill a weak link.
+func TestDownloadsThatFillTheDownlink(t *testing.T) {
+	for name, failure := range map[string]error{
+		"no answer":    os.ErrDeadlineExceeded,
+		"no way there": socks.NetworkUnreachable,
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, func(b *bench) {
+				b.bringUp(phoneAddr, newPhone("123456"))
+				b.net.Remove(phoneAddr)
+				downloading, stop := context.WithCancel(b.Context())
+				go func() {
+					for downloading.Err() == nil {
+						b.received.Add(8000)
+						b.doubt(failure)
+						time.Sleep(time.Second)
+					}
+				}()
+				b.expectNothing(5 * time.Minute)
+				if b.returns.Load() == 0 {
+					b.Error("the phone may have been away while the check failed, but nobody heard of it")
+				}
+				stop()
+				// The next check still hears of the data, and the one after it has two attempts.
+				b.expectWithin(2*checkInterval+2*knownTimeout+recheckInterval, Searching)
+			})
+		})
+	}
+}
+
+// The phone answers, but what it asks on the internet waits behind the downloads.
+func TestDownloadsThatDelayTheProbe(t *testing.T) {
+	run(t, func(b *bench) {
+		var full atomic.Bool
+		p := newPhone("123456")
+		p.Dial = func(target netip.AddrPort) (net.Conn, error) {
+			if !full.Load() {
+				return fakephone.DialDNS(target)
+			}
+			near, far := net.Pipe()
+			go io.Copy(io.Discard, far)
+			return near, nil
+		}
+		b.bringUp(phoneAddr, p)
+		full.Store(true)
+		downloading, stop := context.WithCancel(b.Context())
+		go func() {
+			for downloading.Err() == nil {
+				b.received.Add(8000)
+				b.doubt(socks.NetworkUnreachable)
+				time.Sleep(time.Second)
+			}
+		}()
+		b.expectNothing(5 * time.Minute)
 		stop()
 		b.expectWithin(internetInterval+checkInterval, NoInternet)
 	})

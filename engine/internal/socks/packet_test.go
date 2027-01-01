@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestDatagrams(t *testing.T) {
@@ -168,5 +170,24 @@ func TestAssociateWireFormat(t *testing.T) {
 	close(hangUp)
 	if _, _, err := conn.Receive(); err == nil {
 		t.Error("the association outlived its control connection")
+	}
+}
+
+func TestPause(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		info unix.TCPInfo // Rto in microseconds, Last_data_sent in milliseconds
+		want time.Duration
+	}{
+		{"everything has arrived", unix.TCPInfo{Backoff: 0, Rto: 204_000, Last_data_sent: 9000}, 0},
+		{"the first attempt is on its way", unix.TCPInfo{Unacked: 1, Rto: 204_000, Last_data_sent: 20}, 0},
+		{"just sent again", unix.TCPInfo{Unacked: 1, Backoff: 4, Rto: 3_264_000}, 3264 * time.Millisecond},
+		{"sent again a while ago", unix.TCPInfo{Unacked: 1, Backoff: 4, Rto: 3_264_000, Last_data_sent: 3000}, 264 * time.Millisecond},
+		{"stuck in our own queue", unix.TCPInfo{Unacked: 1, Backoff: 4, Rto: 3_264_000, Last_data_sent: 4000}, 2528 * time.Millisecond},
+		{"overdue", unix.TCPInfo{Unacked: 1, Backoff: 4, Rto: 3_264_000, Last_data_sent: 9000}, 0},
+	} {
+		if got := pause(&test.info); got != test.want {
+			t.Errorf("%s: %v, want %v", test.name, got, test.want)
+		}
 	}
 }

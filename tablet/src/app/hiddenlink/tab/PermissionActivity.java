@@ -100,8 +100,8 @@ public final class PermissionActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (isFinishing() && PermissionService.isPairing()) { // 혼자서 빌리는 일은 화면이 없어도 계속한다.
-            PermissionService.cancel(this);
+        if (isFinishing()) {
+            PermissionService.onScreenClosed(this);
         }
         super.onDestroy();
     }

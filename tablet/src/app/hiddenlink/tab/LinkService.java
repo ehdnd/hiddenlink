@@ -155,22 +155,11 @@ public final class LinkService extends VpnService {
             LinkStatus before = StatusHub.current();
             StatusHub.publish(status);
             NotificationManager notifications = getSystemService(NotificationManager.class);
-            if (status.headline() != before.headline() && status.running()) {
+            if (status.running() && !Advice.of(status).equals(Advice.of(before))) {
                 notifications.notify(NOTIFICATION_ID, notification(status));
             }
             if (status.otherWifi() != before.otherWifi()) {
                 showOtherWifi(notifications, status);
-            }
-        });
-    }
-
-    /** 아이폰을 찾지 못한 까닭. LINK 스레드에서 부른다. */
-    void publishWhy(String why) {
-        main.post(() -> {
-            LinkStatus status = StatusHub.current();
-            if (StatusHub.publishWhy(why) && status.running()) {
-                getSystemService(NotificationManager.class)
-                        .notify(NOTIFICATION_ID, notification(status));
             }
         });
     }
@@ -190,7 +179,7 @@ public final class LinkService extends VpnService {
         boolean running = status.running();
         Advice advice = Advice.of(status.otherWifi());
         int title = running ? advice.title()
-                : status.problem() == null ? R.string.link_ended : Advice.of(status, "").title();
+                : status.problem() == null ? R.string.link_ended : Advice.of(status).title();
         String guide = getString(advice.guide());
         return new Notification.Builder(this, running ? CHANNEL_OTHER_WIFI : CHANNEL)
                 .setSmallIcon(R.drawable.ic_link)
@@ -205,7 +194,7 @@ public final class LinkService extends VpnService {
     }
 
     private Notification notification(LinkStatus status) {
-        Advice advice = Advice.of(status, StatusHub.why());
+        Advice advice = Advice.of(status);
         String guide = getString(advice.guide());
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 MainActivity.opening(this), PendingIntent.FLAG_IMMUTABLE);

@@ -156,10 +156,21 @@ func (c *uotConn) Pause() time.Duration {
 	raw.Control(func(fd uintptr) {
 		info, _ = unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
 	})
-	if info == nil || info.Unacked == 0 || info.Backoff == 0 {
+	if info == nil {
 		return 0
 	}
-	return max(0, time.Duration(info.Rto)*time.Microsecond-time.Duration(info.Last_data_sent)*time.Millisecond)
+	return pause(info)
+}
+
+func pause(info *unix.TCPInfo) time.Duration {
+	if info.Unacked == 0 || info.Backoff == 0 {
+		return 0
+	}
+	rto, last := time.Duration(info.Rto)*time.Microsecond, time.Duration(info.Last_data_sent)*time.Millisecond
+	if last > rto {
+		rto *= 2 // the last attempts did not even leave our own queue, but have doubled the time as well
+	}
+	return max(0, rto-last)
 }
 
 // associateConn is a UDP ASSOCIATE. It lives as long as its control connection.
