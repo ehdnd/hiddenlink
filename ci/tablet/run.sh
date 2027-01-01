@@ -86,7 +86,7 @@ start_and_lose_empty_vpn() { # 빼앗기 전에 숨김 Wi-Fi가 켜져 앱이 �
   done; return 1
 }
 start_without_phone() { adb reverse --remove tcp:7890; tap '^연결 시작$' 10; } # 아이폰이 아직 오지 않은 것
-waiting() { see '^아이폰을 기다리는 중입니다$' "$1"; }
+waiting() { see '^아이폰에서 히든링크를 켜 주세요$' "$1"; } # 아이폰 자리에서 아무것도 듣지 않으므로 앱이 꺼진 것으로 보인다
 save_wifi_mode() { # 저장된 연결 방식을 바꿔 적는다. 파일을 새로 만들면 앱이 읽을 수 없으므로 내용만 바꾼다
   local file=/data/data/$PKG/shared_prefs/settings.xml
   adb shell "su 0 sh -c 'x=\$(sed \"s/BUILT_IN/$1/\" $file); echo \"\$x\" >$file; grep $1 $file'"
@@ -286,6 +286,11 @@ check '웹 요청' fetch 1.1.1.1 / 301
 check '이름으로 된 웹 요청' fetch connectivitycheck.gstatic.com /generate_204 204
 check '화면을 떠났다가 와도 연결되어 있음' eval 'leave_and_return; see "^연결되었습니다$" 10'
 
+step '아이폰의 히든링크를 껐다가 켰을 때'
+adb reverse --remove tcp:7890; check '꺼졌다고 나옴' see '^아이폰의 히든링크가 꺼졌습니다$' 40; shot phone-app-closed
+check '알림도 같은 말을 함' noticed '아이폰의 히든링크가 꺼졌습니다'
+link_phone; check '다시 켜면 이어짐' see '^연결되었습니다$' 20; check '웹 요청' fetch 1.1.1.1 / 301
+
 step '탭의 Wi-Fi 사용량'
 netstats; echo "내려받은 뒤 기록된 양: Wi-Fi $(used 1), VPN $(used 17)"
 check '쓴 만큼 사용량이 기록되기는 함' [ "$(used 17)" != "$VPN_USED" ]
@@ -332,7 +337,7 @@ step '탭의 Wi-Fi를 끈 채로'
 adb shell svc wifi disable; check 'Wi-Fi가 꺼짐' wait_for 10 not on_wifi
 check '켜져 있다는 안내가 화면에서 바로 사라짐' eval 'see "^꺼져 있습니다$" 5 && not see "$LEFT_ON" 0'
 netstats; WIFI_USED=$(used 1); adb reverse --remove tcp:7890 # 아이폰이 아직 오지 않은 것
-tap '^연결 시작$' 10; check '숨김 Wi-Fi가 켜지고 아이폰을 기다림' see '^아이폰을 기다리는 중입니다$' 30
+tap '^연결 시작$' 10; check '숨김 Wi-Fi가 켜지고 아이폰을 기다림' waiting 30
 [ -z "$ROOT" ] || check '숨김 Wi-Fi로 실제로 내보냄' send_over_ap
 check '아이폰을 기다리는 동안에도 Wi-Fi 사용량은 그대로임' not_recorded
 link_phone; check '연결됨' see '^연결되었습니다$' 40
