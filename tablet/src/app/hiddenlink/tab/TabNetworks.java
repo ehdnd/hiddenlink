@@ -85,6 +85,7 @@ final class TabNetworks {
         List<Network> wifis = otherWifis(connectivity);
         LinkProperties link = wifis.size() == 1 ? connectivity.getLinkProperties(wifis.get(0)) : null;
         return link != null && link.getLinkAddresses().stream().anyMatch(address ->
+                address.getAddress().getHostAddress().startsWith("10.0.2.") || // 실험: 에뮬레이터의 Wi-Fi를 아이폰으로 본다
                 Ipv4.isIphoneHotspot(address.getAddress().getHostAddress(), address.getPrefixLength()));
     }
 
