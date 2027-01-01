@@ -5,8 +5,10 @@
 // NAT64 and a small internet. It needs root.
 //
 // It prints the name of the interface and then reads orders until its input
-// ends: "silent" and "talking" decide whether the resolver answers the question
-// for ipv4only.arpa, from which a phone learns the prefix of the NAT64 (RFC 7050).
+// ends. After "silent" the resolver leaves the question for ipv4only.arpa
+// unanswered, from which a phone learns the prefix of the NAT64 (RFC 7050), and
+// after "talking" it answers again. After "unusual" the NAT64 no longer knows the
+// well-known prefix.
 package main
 
 import (
@@ -47,8 +49,8 @@ var (
 	wellKnown = netip.MustParsePrefix("64:ff9b::/96")
 	// This address refuses all connections. All others echo, or answer DNS
 	// queries on port 53.
-	refusing = netip.MustParseAddr("203.0.113.1")
-	isSilent atomic.Bool
+	refusing            = netip.MustParseAddr("203.0.113.1")
+	isSilent, isUnusual atomic.Bool
 )
 
 func main() {
@@ -75,7 +77,12 @@ func main() {
 
 	for orders := bufio.NewScanner(os.Stdin); orders.Scan(); {
 		log.Print("order ", orders.Text())
-		isSilent.Store(orders.Text() == "silent")
+		switch orders.Text() {
+		case "silent", "talking":
+			isSilent.Store(orders.Text() == "silent")
+		case "unusual":
+			isUnusual.Store(true)
+		}
 	}
 }
 
@@ -126,14 +133,14 @@ func receive(fd int, link *channel.Endpoint) {
 // original undoes what the phone did to an IPv4 address.
 func original(address tcpip.Address) (v4 netip.Addr, ok bool) {
 	v6 := netip.AddrFrom16(address.As16())
-	return netip.AddrFrom4([4]byte(v6.AsSlice()[12:])), own.Contains(v6) || wellKnown.Contains(v6)
+	return netip.AddrFrom4([4]byte(v6.AsSlice()[12:])), own.Contains(v6) || wellKnown.Contains(v6) && !isUnusual.Load()
 }
 
 func serveTCP(r *tcp.ForwarderRequest) {
 	target, port := r.ID().LocalAddress, r.ID().LocalPort
 	log.Printf("tcp [%v]:%d", target, port)
 	if v4, ok := original(target); !ok || v4 == refusing {
-		r.Complete(true)
+		r.Complete(ok) // packets to nowhere vanish
 		return
 	}
 	var queue waiter.Queue

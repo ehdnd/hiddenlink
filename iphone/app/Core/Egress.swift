@@ -22,8 +22,8 @@ final class Egress {
     var way: CellularWay?
     /// way로 곧 이어지지 않는 연결은 이것으로도 해 본다.
     var secondWay: CellularWay?
-    /// 통신사의 주소 변환 대역. 이어진 연결에서 배우기 전에는 흔한 것으로 짐작한다.
-    private(set) var nat64 = Nat64.wellKnown
+    /// 통신사의 주소 변환 대역. 배우기 전에는 흔한 것으로 짐작한다.
+    var nat64 = Nat64.wellKnown
     /// 마지막으로 이어진 IPv4 연결이 직접 바꾼 주소로 이어졌는지. 그렇다면 iOS는 아직 대역을 알아내지 못하고 있다.
     private(set) var isTranslating = false
 
@@ -90,11 +90,9 @@ final class Egress {
     /// 어느 길로 이어졌는지 보고 다음 연결이 먼저 갈 길을 정한다.
     func didConnect(_ connection: NWConnection, by route: Route) {
         if route.isTranslated { isTranslating = true }
-        guard case .ipv4(let address) = route.host else { return }
+        guard case .ipv4 = route.host else { return }
         isTranslating = false
-        if case .hostPort(.ipv6(let translated), _)? = connection.currentPath?.remoteEndpoint {
-            nat64 = Nat64(from: Array(translated.rawValue), for: Array(address.rawValue)) ?? nat64
-        }
+        nat64 = Nat64(learnedFrom: connection) ?? nat64
     }
 
     /// 셀룰러가 바뀌면 부른다. 대역은 통신사가 잘 바꾸지 않으므로 짐작으로 남겨 둔다.
@@ -117,6 +115,15 @@ final class Egress {
         route.way?.apply(to: parameters)
         parameters.preferNoProxies = true
         return NWConnection(host: route.host, port: route.port, using: parameters)
+    }
+}
+
+extension Nat64 {
+    /// iOS가 IPv4 주소를 바꾸어 이어 준 연결에서 대역을 배운다. 그런 연결이 아니면 nil.
+    init?(learnedFrom connection: NWConnection) {
+        guard case .hostPort(.ipv4(let address), _) = connection.endpoint,
+              case .hostPort(.ipv6(let translated), _)? = connection.currentPath?.remoteEndpoint else { return nil }
+        self.init(from: Array(translated.rawValue), for: Array(address.rawValue))
     }
 }
 

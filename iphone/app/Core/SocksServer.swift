@@ -24,7 +24,7 @@ final class SocksServer: @unchecked Sendable {
     private var cellularPath: NWPath?
     private var hasVpn = false
     /// 정말 답을 받은 방법.
-    private var provenWay: CellularWay?
+    private var proven: CellularCheck.Finding?
     private var failedTrials = 0
     private var isTrying = false
     /// 셀룰러가 정말 바뀔 때마다 커진다. 그전에 시작한 시험의 결과는 버린다.
@@ -85,7 +85,7 @@ final class SocksServer: @unchecked Sendable {
             linkWatch = LinkWatch()
             cellular = .unavailable
             cellularPath = nil
-            provenWay = nil
+            proven = nil
             outgoing = nil
             forgetTrials()
             publish(.now)
@@ -199,7 +199,7 @@ final class SocksServer: @unchecked Sendable {
             return
         }
         guard isOffered || path.unsatisfiedReason != .cellularDenied else {
-            provenWay = nil
+            proven = nil
             use(.system, or: nil, through: nil, udpInterface: nil)
             egress.isUp = false
             cellular = .denied
@@ -211,18 +211,18 @@ final class SocksServer: @unchecked Sendable {
         var ways: [CellularWay] = offered.prefix(1).map { .offered($0) }
         if isOffered { ways.append(.system) }
         ways += found.filter { $0.name != offered.first?.name }.compactMap { $0.nwInterface.map { .found($0) } }
-        if let provenWay, !ways.contains(provenWay) {
-            self.provenWay = nil
+        if let way = proven?.way, !ways.contains(way) {
+            proven = nil
             nextTrial = nil
         }
 
-        let way = provenWay ?? ways.first ?? .system
+        let way = proven?.way ?? ways.first ?? .system
         let interface = way.interface ?? offered.first
         var name = interface?.name
         if case .found = way {
-            cellular = provenWay == nil ? .unavailable : .detour
+            cellular = proven == nil ? .unavailable : .detour
         } else {
-            cellular = !isOffered ? .unavailable : provenWay == nil && failedTrials > 0 ? .silent : .available
+            cellular = !isOffered ? .unavailable : proven == nil && failedTrials > 0 ? .silent : .available
             // 시스템이 권하는 차례만 달라졌으면 바뀌었다고 하지 않는다.
             if offered.contains(where: { $0.name == outgoing }) { name = outgoing }
         }
@@ -230,7 +230,7 @@ final class SocksServer: @unchecked Sendable {
         // 인터페이스에 묶은 연결이 잠든 셀룰러를 깨우지 못하면 시스템이 깨우고, 시스템이 헤매면 묶은 연결이 낫다.
         use(way, or: isOffered ? ways.first { $0 != way } : nil, through: name,
             udpInterface: udpInterface == provenUdpInterface ? udpInterface : nil)
-        egress.isUp = isOffered || provenWay != nil
+        egress.isUp = isOffered || proven != nil
         tryWays(ways)
         if let udpInterface { tryUdp(through: udpInterface) }
     }
@@ -258,29 +258,31 @@ final class SocksServer: @unchecked Sendable {
         outgoing = name
     }
 
-    /// 통하는 방법이 있으면 탭이 쓰는 동안 그것만 1분마다 다시 보고, 없으면 모두 해 본다.
+    /// 통하는 방법이 있으면 탭이 쓰는 동안 1분마다 다시 보고, 없으면 바로 모두 해 본다.
     /// 탭이 없을 때는 다시 보지 않는다. 시험이 셀룰러를 깨우면 배터리가 닳는다.
     private func tryWays(_ ways: [CellularWay]) {
         let now = ContinuousClock.now
         guard !isTrying, !ways.isEmpty, nextTrial.map({ now >= $0 }) ?? true else { return }
-        if provenWay != nil && published.tablet != .connected { return }
+        if proven != nil && published.tablet != .connected { return }
         isTrying = true
-        let tested = provenWay
+        // 앞에 있는 방법일수록 낫다. 제대로 통하는 것이 있으면 그보다 못한 것은 해 보지 않는다.
+        let last = proven.flatMap { $0.isByNameOnly ? nil : ways.firstIndex(of: $0.way) }
         let number = networkNumber
-        CellularCheck.firstWorking(of: tested.map { [$0] } ?? ways, nat64: egress.nat64, on: queue) { [weak self] way in
+        CellularCheck.firstWorking(of: last.map { Array(ways[...$0]) } ?? ways, nat64: egress.nat64, on: queue) { [weak self] finding in
             guard let self else { return }
             self.isTrying = false
             guard self.timer != nil else { return }
             guard number == self.networkNumber else { return self.checkCellular() }
-            if let way {
-                self.provenWay = way
+            if let finding {
+                self.proven = finding
+                self.egress.nat64 = finding.nat64 ?? self.egress.nat64
                 self.failedTrials = 0
             } else {
                 self.failedTrials += 1
                 // 큰 파일을 올리는 동안에는 답이 늦을 수 있어서 한 번은 봐준다.
-                if self.failedTrials > 1 { self.provenWay = nil }
+                if self.failedTrials > 1 { self.proven = nil }
             }
-            self.nextTrial = .now + .seconds(way != nil ? 60 : self.failedTrials > 10 ? 30 : 5)
+            self.nextTrial = .now + .seconds(finding != nil ? 60 : self.failedTrials > 10 ? 30 : 5)
             self.checkCellular()
             self.publish(.now)
         }
@@ -289,7 +291,7 @@ final class SocksServer: @unchecked Sendable {
     /// 셀룰러에 IPv4 주소가 있어도 통신사가 IPv6만 쓰면 UDP 소켓이 통하지 않을 수 있다. 네트워크가 바뀔 때마다 답을 받아 본다.
     /// 잠깐 신호가 약했던 것일 수도 있어서, 답이 없으면 점점 드물게 다시 한다.
     private func tryUdp(through interface: Int) {
-        guard udpTrial == nil, provenUdpInterface != interface, provenWay != nil, published.tablet == .connected,
+        guard udpTrial == nil, provenUdpInterface != interface, proven != nil, published.tablet == .connected,
               nextUdpTrial.map({ .now >= $0 }) ?? true else { return }
         udpTrial = UdpTrial(interface: interface, queue: queue) { [weak self] isWorking in
             guard let self else { return }
