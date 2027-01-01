@@ -281,7 +281,6 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
         engineReady = false;
         reportedPhone = PhoneState.IDLE;
         meter.restart();
-        service.publishWhy("");
         show(status.withPhone(PhoneState.IDLE));
         showTraffic();
         long delay = engineRestarts.nextDelay(SystemClock.elapsedRealtime());
@@ -308,8 +307,7 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
             if (!state.hint().isEmpty()) {
                 Log.i(TAG, "엔진 상태: " + state.hint());
             }
-            service.publishWhy(state.why());
-            showPhone(state.phone(), state.why());
+            showPhone(state.phone());
             if (reportedPhone.kind() == PhoneState.Kind.UP && tun == null) {
                 openVpn();
             }
@@ -406,11 +404,11 @@ final class LinkSession implements HiddenAp.Listener, Engine.Listener {
 
     // 상태
 
-    private void showPhone(PhoneState reported, String why) {
+    private void showPhone(PhoneState reported) {
         reportedPhone = reported;
         // 새 코드를 받은 엔진은 처음부터 다시 찾는다. 찾지 못할 까닭이 나올 때까지 '확인하는 중'을 그대로 보여 준다.
         boolean stillChecking = status.phone().kind() == PhoneState.Kind.CHECKING_CODE
-                && reported.kind() == PhoneState.Kind.SEARCHING && why.isEmpty();
+                && reported.kind() == PhoneState.Kind.SEARCHING && reported.why().isEmpty();
         if (!stillChecking) {
             show(status.withPhone(reported));
         }

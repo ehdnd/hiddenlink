@@ -30,13 +30,15 @@
     <string name="searching">아이폰을 기다리는 중입니다</string>
     <string name="searching_guide">아이폰을 태블릿의 숨김 Wi-Fi에 연결하고, 아이폰에서 히든링크를 켜 주세요.</string>
     <string name="phone_app_off">아이폰에서 히든링크를 켜 주세요</string>
-    <string name="phone_app_off_guide">숨김 Wi-Fi에 연결된 기기를 찾았는데 히든링크가 꺼져 있습니다. 아이폰에서 켜면 저절로 이어집니다.</string>
+    <string name="phone_app_off_guide">숨김 Wi-Fi에 연결된 기기가 있지만 히든링크가 켜져 있지 않습니다. 아이폰을 숨김 Wi-Fi에 연결하고 히든링크를 켜면 저절로 이어집니다.</string>
     <string name="phone_app_closed">아이폰의 히든링크가 꺼졌습니다</string>
     <string name="phone_app_closed_guide">다시 켜면 저절로 이어집니다. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 태블릿은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
     <string name="phone_app_stuck">아이폰의 히든링크가 답하지 않습니다</string>
     <string name="phone_app_stuck_guide">아이폰에서 히든링크를 열어 주세요. 그래도 그대로면 히든링크를 완전히 닫았다가 다시 여세요.</string>
+    <string name="phone_app_stuck_lost_guide">아이폰에서 히든링크를 열어 주세요. 그래도 그대로면 히든링크를 완전히 닫았다가 다시 여세요. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 태블릿은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
     <string name="phone_blocks_codes">아이폰이 연결 코드를 받지 않습니다</string>
-    <string name="phone_blocks_codes_guide">틀린 코드가 여러 번 들어와서 막았습니다. 아이폰의 히든링크에서 코드를 새로 만들면, 새 숫자를 넣는 창이 여기에 나옵니다.</string>
+    <string name="phone_blocks_codes_guide">틀린 코드가 여러 번 들어와서 막았습니다. 아이폰의 히든링크에서 코드를 새로 만들면, 새 숫자를 넣는 창이 이 앱에 나옵니다.</string>
+    <string name="phone_blocks_codes_lost_guide">틀린 코드가 여러 번 들어와서 막았습니다. 아이폰의 히든링크에서 코드를 새로 만들면, 새 숫자를 넣는 창이 이 앱에 나옵니다. 다 썼으면 ‘연결 끊기’를 누르세요. 그때까지 태블릿은 다른 Wi-Fi에서도 인터넷이 되지 않습니다.</string>
     <string name="code_needed">연결 코드를 입력해 주세요</string>
     <string name="code_needed_guide">아이폰의 히든링크 화면에 보이는 숫자 6자리입니다.</string>
     <string name="checking_code">연결 코드를 확인하는 중입니다</string>

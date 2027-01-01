@@ -18,7 +18,7 @@ public class LinkStatusTest {
 
     private static LinkStatus found(PhoneState.Kind kind, boolean vpn) {
         return LinkStatus.STOPPED.withWifi(Wifi.HIDDEN).withNets(NETS)
-                .withPhone(new PhoneState(kind, "", false)).withVpn(vpn);
+                .withPhone(new PhoneState(kind, "", false, "")).withVpn(vpn);
     }
 
     private static void assertShows(LinkStatus status, Headline headline, Step wifi, Step phone,
@@ -118,6 +118,18 @@ public class LinkStatusTest {
         }
         assertFalse(found(PhoneState.Kind.SEARCHING, true).phoneFound());
         assertFalse(LinkStatus.STOPPED.phoneFound());
+    }
+
+    /** QR 코드로 Wi-Fi에 들어오라고 하지 않는다. 히든링크가 꺼져 있을 뿐인 기기는 아이폰이 아닐 수도 있다. */
+    @Test
+    public void phoneWithATroubledAppIsFoundToo() {
+        for (String why : List.of("silent", "closed", "blocked", "refused")) {
+            PhoneState phone = new PhoneState(PhoneState.Kind.SEARCHING, "", false, why);
+            for (boolean vpn : new boolean[] {false, true}) {
+                assertEquals(why, !why.equals("refused"),
+                        found(PhoneState.Kind.SEARCHING, vpn).withPhone(phone).phoneFound());
+            }
+        }
     }
 
     @Test

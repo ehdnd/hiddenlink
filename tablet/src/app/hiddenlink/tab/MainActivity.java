@@ -137,8 +137,8 @@ public final class MainActivity extends Activity {
     }
 
     private void render(LinkStatus status) {
-        mainPage.render(status, StatusHub.why(), store.load());
-        if (!status.running() && isAskingForCode()) {
+        mainPage.render(status, store.load());
+        if (isAskingForCode() && (!status.running() || status.phone().why().equals("blocked"))) {
             codeDialog.dismiss();
         }
         if (status.headline() != LinkStatus.Headline.CODE_NEEDED) {

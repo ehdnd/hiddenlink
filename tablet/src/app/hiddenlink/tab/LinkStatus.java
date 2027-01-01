@@ -78,10 +78,11 @@ record LinkStatus(Wifi wifi, List<Net> nets, OtherWifi otherWifi, PhoneState pho
         return wifi != Wifi.OFF;
     }
 
-    /** 아이폰의 히든링크와 이야기가 되고 있는가. 코드가 아직 맞지 않아도 찾은 것이다. */
+    /** 아이폰이 숨김 Wi-Fi에 들어와 히든링크까지 닿았는가. 코드가 맞지 않거나 답이 없어도 찾은 것이다. */
     boolean phoneFound() {
         return switch (headline()) {
             case CODE_NEEDED, CHECKING_CODE, NO_CELLULAR, CONNECTING, CONNECTED -> true;
+            case SEARCHING, LOST -> !phone.why().isEmpty() && !phone.why().equals("refused");
             default -> false;
         };
     }
