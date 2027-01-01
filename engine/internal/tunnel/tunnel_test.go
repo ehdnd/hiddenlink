@@ -100,20 +100,19 @@ func (b *bed) turnRadio(on bool) {
 	for _, conn := range b.radio.conns {
 		sockets = append(sockets, conn)
 	}
-	nothing := unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K}
+	hops := 255 // that must be left, but packets start with 64
+	if on {
+		hops = 0
+	}
 	for _, socket := range sockets {
 		raw, err := socket.SyscallConn()
 		if err != nil {
 			b.Fatal(err)
 		}
-		gone := raw.Control(func(fd uintptr) {
-			if on {
-				err = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_DETACH_FILTER, 0)
-			} else {
-				err = unix.SetsockoptSockFprog(int(fd), unix.SOL_SOCKET, unix.SO_ATTACH_FILTER, &unix.SockFprog{Len: 1, Filter: &nothing})
-			}
+		closed := raw.Control(func(fd uintptr) {
+			err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_MINTTL, hops)
 		})
-		if gone == nil && err != nil {
+		if closed == nil && err != nil {
 			b.Fatal(err)
 		}
 	}

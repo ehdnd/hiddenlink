@@ -241,7 +241,7 @@ func (m *Manager) Run(ctx context.Context) {
 			m.watch(in, s)
 			continue
 		}
-		if len(in.nets) == 0 && !in.Fixed.IsValid() {
+		if !in.Fixed.IsValid() && (len(in.nets) == 0 || in.Port == 0) { // we have not been told where to look yet
 			m.announce(Status{State: Idle}, nil)
 			<-in.ctx.Done()
 			continue

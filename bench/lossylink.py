@@ -30,7 +30,8 @@ def tun(namespace, name, address):
 
 def main(delay, loss):
     phone = tun("ios", "pdp_ip3", "10.64.3.2/30")
-    subprocess.run(["ip", "route", "add", "default", "via", "10.64.3.1", "dev", "pdp_ip3", "metric", "103"], check=True)
+    for option in "metric", "table":
+        subprocess.run(["ip", "route", "add", "default", "via", "10.64.3.1", "dev", "pdp_ip3", option, "103"], check=True)
     internet = tun("net", "wan3", "10.64.3.1/30")
     print("ready", flush=True)
 
