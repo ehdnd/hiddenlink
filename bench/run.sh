@@ -34,6 +34,8 @@ cleanup() {
   status=$?
   trap - EXIT
   ./topo.sh down
+  uname -r; iptables --version
+  for f in "$work"/stray-*; do echo "=== $f"; head -n 120 "$f"; done
   if [ $status = 0 ]; then
     rm -r "$work"
   else

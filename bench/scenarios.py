@@ -50,6 +50,8 @@ def check(text):
         report("FAIL", text, "; ".join([*notes, "%s: %s" % (type(error).__name__, error)]))
     else:
         report("PASS", text, "; ".join(notes))
+    with contextlib.suppress(Exception):
+        print("        %.2f strays so far %s" % (time.time(), stray_packets()), flush=True)
 
 
 def expect(actual, wanted):
@@ -721,6 +723,9 @@ def leaks(app):
 
 
 def run(bench):
+    for namespace, interface in (("tab", "ap0"), ("ios", "en0")):
+        bench.start(namespace, "stray-%s.txt" % interface, "tcpdump", "-l", "-n", "-tt", "-vv", "-i", interface, "-Q", "out",
+                    "ip and not (tcp and portrange 7890-7899)")
     bench.start("net", "inet.log", sys.executable, os.path.join(HERE, "inet.py"))
     bench.wait_for_log("inet.log", "ready")
     baseline()
