@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -205,6 +206,103 @@ func TestSessionWhoseProxyConnectionBreaks(t *testing.T) {
 	b.expectReply(socket, "192.0.2.1:443", "x")
 }
 
+// talk sends a datagram every 20 ms, like a call, until the test ends. The
+// result tells whether one that was sent after a certain time has been answered.
+func (b *bed) talk(to string) (answered func(since time.Time) bool) {
+	b.Helper()
+	socket := b.listenUDP()
+	target := net.UDPAddrFromAddrPort(netip.MustParseAddrPort(to))
+	began := time.Now()
+	var latest atomic.Int64 // when the last one that was answered was sent
+	go func() {
+		for b.Context().Err() == nil {
+			socket.WriteTo([]byte(time.Since(began).String()), target)
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	go func() {
+		for buf := make([]byte, 100); ; {
+			n, _, err := socket.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			sent, _ := time.ParseDuration(string(buf[:n]))
+			latest.Store(int64(sent))
+		}
+	}()
+	answered = func(since time.Time) bool { return began.Add(time.Duration(latest.Load())).After(since) }
+	eventually(b, "the other side answers", func() bool { return answered(began) })
+	return answered
+}
+
+// pause is how long the system waits for the phone on the only UDP connection.
+func (b *bed) pause() time.Duration {
+	b.tunnel.mu.Lock()
+	defer b.tunnel.mu.Unlock()
+	for _, s := range b.tunnel.sessions {
+		if s.conn != nil {
+			return s.conn.Pause()
+		}
+	}
+	return 0
+}
+
+// A call must not wait for about as long again as the phone was away.
+func TestCallGoesOn(t *testing.T) {
+	defer func(pause time.Duration) { longPause = pause }(longPause)
+	longPause = 300 * time.Millisecond
+	b := newBed(t, socks.UDPOverTCP)
+	answered := b.talk("192.0.2.1:443")
+	b.turnRadio(false)
+	b.link.set(nil)
+	eventually(t, "the system waits for longer and longer", func() bool { return b.pause() > 1400*time.Millisecond })
+	b.turnRadio(true)
+	b.setUDP(socks.UDPOverTCP)
+	back := time.Now()
+	eventually(t, "the call is answered again", func() bool { return answered(back) })
+	if d := time.Since(back); d > time.Second {
+		t.Errorf("the call went on after %v", d)
+	}
+	if n := b.phone.Streams.Load(); n != 2 {
+		t.Errorf("%d streams, want another one", n)
+	}
+	eventually(t, "the first one ends", func() bool { return b.stats.UDP.Load() == 1 })
+}
+
+// A game may not survive a new address, so the old connection is better if it
+// goes on soon enough.
+func TestShortBreakKeepsTheAddress(t *testing.T) {
+	defer func(pause time.Duration) { longPause = pause }(longPause)
+	longPause = 300 * time.Millisecond
+	b := newBed(t, socks.UDPOverTCP)
+	answered := b.talk("192.0.2.1:443")
+	session := func() (s *session) {
+		b.tunnel.mu.Lock()
+		defer b.tunnel.mu.Unlock()
+		for _, s = range b.tunnel.sessions {
+		}
+		return s
+	}
+	first := session()
+	b.turnRadio(false)
+	eventually(t, "another connection is tried", func() bool {
+		b.tunnel.mu.Lock()
+		defer b.tunnel.mu.Unlock()
+		return first.renewing
+	})
+	b.turnRadio(true)
+	back := time.Now()
+	eventually(t, "the attempt is over", func() bool {
+		b.tunnel.mu.Lock()
+		defer b.tunnel.mu.Unlock()
+		return !first.renewing
+	})
+	eventually(t, "the game is answered again", func() bool { return answered(back) })
+	if session() != first {
+		t.Error("the old connection went on, but was given up")
+	}
+}
+
 // A burst must not pile up when the proxy does not take it.
 func TestStuckSession(t *testing.T) {
 	b := newBed(t, socks.UDPOverTCP)
@@ -260,6 +358,30 @@ func TestDNS(t *testing.T) {
 		if n := b.link.doubts.Load(); n != 0 {
 			t.Errorf("%q: complained about UDP", mode)
 		}
+	}
+}
+
+// After a break the first query must not wait for the old connection.
+func TestDNSGoesOn(t *testing.T) {
+	b := newBed(t, socks.UDPOverTCP)
+	query := dns.Query("example.com")
+	b.ask(query)
+	b.turnRadio(false)
+	lost := b.dialUDP(dnsServer)
+	lost.Write(query)
+	mux := func() *mux {
+		b.tunnel.resolver.mu.Lock()
+		defer b.tunnel.resolver.mu.Unlock()
+		return b.tunnel.resolver.mux
+	}
+	first := mux()
+	eventually(t, "the system waits for too long", first.isStuck)
+	b.turnRadio(true)
+	if answer, took := b.ask(query); !dns.IsUseful(answer) || took > udpTimeout/2 {
+		t.Errorf("%d bytes after %v", len(answer), took)
+	}
+	if mux() == first {
+		t.Error("the old connection is still in use")
 	}
 }
 
@@ -515,4 +637,5 @@ func (c stuckConn) Receive() ([]byte, netip.AddrPort, error) {
 	<-c.closed.Done()
 	return nil, netip.AddrPort{}, net.ErrClosed
 }
-func (c stuckConn) Close() error { return nil }
+func (c stuckConn) Pause() time.Duration { return 0 }
+func (c stuckConn) Close() error         { return nil }
