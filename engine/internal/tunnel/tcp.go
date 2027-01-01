@@ -14,6 +14,7 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 
 	"hiddenlink/engine/internal/link"
+	"hiddenlink/engine/internal/window"
 )
 
 const (
@@ -247,7 +248,7 @@ func (t *Tunnel) relay(app *appConn, proxy *net.TCPConn, reset func()) {
 			reset()
 		}
 	}()
-	err := copyStream(app, proxy, &t.Stats.Down)
+	err := copyStream(app, window.Follow(proxy), &t.Stats.Down)
 	close(downDone)
 	if err != nil {
 		reset()
