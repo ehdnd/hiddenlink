@@ -29,6 +29,8 @@ struct Glance: Equatable {
 struct Surroundings: Equatable {
     /// 막 켜서 셀룰러를 아직 다 보지 못했다.
     var isSettling = false
+    /// 이어져 있는데 셀룰러가 막 사라졌다. 바로 돌아올 수도 있어서 아직 말하지 않는다.
+    var hasJustLostCellular = false
     /// false면 화면을 떠나는 순간 iOS가 서버를 멈출 수 있다.
     var worksInBackground = true
 }
@@ -50,9 +52,9 @@ extension ServerStatus {
         case .opening:
             return Glance(cord: .ready, title: "켜는 중", actions: [.turnOff])
         case .failed(.EADDRINUSE):
-            return Glance(cord: .loose, title: "다른 앱과 포트 겹침", detail: "a-Shell이나 프록시 앱 종료", actions: [.turnOff])
+            return Glance(cord: .stuck, title: "다른 앱과 포트 겹침", detail: "a-Shell이나 프록시 앱 종료", actions: [.turnOff])
         case .failed:
-            return Glance(cord: .loose, title: "태블릿을 받을 수 없음", detail: "껐다 켜기", actions: [.turnOff])
+            return Glance(cord: .stuck, title: "태블릿을 받을 수 없음", detail: "껐다 켜기", actions: [.turnOff])
         case .open:
             // 태블릿이 코드를 묻고 있으면 셀룰러에 문제가 있어도 코드부터 보여 준다.
             return codeGlance ?? cellularGlance(surroundings)
@@ -77,16 +79,16 @@ extension ServerStatus {
         case .withoutCode, .wrongCode:
             // 맞지 않는 코드가 방금 잘못 넣은 것인지 저장해 둔 옛 것인지는 여기서 알 수 없고, 할 일은 어느 쪽이든 같다.
             // 틀렸다는 말은 코드를 넣는 태블릿이 한다.
-            return Glance(cord: .most, title: "", detail: "태블릿에 입력", showsCode: true, actions: [.turnOff])
+            return Glance(cord: .code, title: "", detail: "태블릿에 입력", showsCode: true, actions: [.turnOff])
         case .tooManyWrongCodes:
-            return Glance(cord: .ready, title: "여러 번 틀림", actions: [.turnOff, .makeNewCode])
+            return Glance(cord: .stuckWithTablet, title: "여러 번 틀림", actions: [.turnOff, .makeNewCode])
         case .absent, .connected:
             return nil
         }
     }
 
     private func cellularGlance(_ surroundings: Surroundings) -> Glance? {
-        let cord = tablet == .connected ? Cord.most : .ready
+        let cord = tablet == .connected ? Cord.stuckWithTablet : .stuck
         switch cellular {
         case .available, .detour:
             return nil
@@ -97,9 +99,16 @@ extension ServerStatus {
             if cellular == .silent {
                 return Glance(cord: cord, title: "셀룰러 응답 없음", detail: "신호 확인", actions: [.turnOff, .check])
             }
+            if surroundings.hasJustLostCellular { return nil }
             return Glance(cord: cord, title: "셀룰러 없음", detail: "셀룰러 데이터, 에어플레인 모드\(hasVpn ? ", VPN" : "") 확인",
                           actions: [.turnOff, .check])
         }
+    }
+
+    /// 태블릿과 이어져 있는 동안 셀룰러만 사라졌다.
+    func hasLostCellular(since old: ServerStatus) -> Bool {
+        tablet == .connected && old.tablet == .connected && cellular == .unavailable
+            && (old.cellular == .available || old.cellular == .detour)
     }
 
     // MARK: 설정 화면
@@ -133,6 +142,7 @@ struct Sample {
         status.cellular = .available
         switch name {
         case "off": status.listener = .stopped
+        case "busy": status.listener = .failed(.EADDRINUSE)
         case "waiting": break
         case "noaddress": status.isSelfAssigned = true
         case "code": status.tablet = .withoutCode
@@ -143,6 +153,9 @@ struct Sample {
             status.hasVpn = true
         case "silent":
             status.cellular = .silent
+        case "lost":
+            status.tablet = .connected
+            status.cellular = .unavailable
         case "connected":
             status.tablet = .connected
             status.downPerSecond = 3_400_000

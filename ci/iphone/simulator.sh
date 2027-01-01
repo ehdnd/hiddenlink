@@ -31,11 +31,11 @@ snap() { # snap <이름> <실행 인자>...
   echo "$name 화면을 찍지 못함"; SNAPS=1
 }
 SNAPS=0
-for state in off waiting noaddress code blocked denied vpn silent connected call; do snap "show-$state" -show $state; done
+for state in off waiting noaddress busy code blocked denied vpn silent lost connected call; do snap "show-$state" -show $state; done
 snap show-settings -show connected -settings
-for state in waiting code connected; do snap "land-$state" -show $state -landscape; done
+for state in waiting denied code connected; do snap "land-$state" -show $state -landscape; done
 xcrun simctl ui "$DEVICE" appearance dark
-for state in off code connected; do snap "dark-$state" -show $state; done
+for state in off denied code connected; do snap "dark-$state" -show $state; done
 xcrun simctl ui "$DEVICE" appearance light
 xcrun simctl ui "$DEVICE" content_size accessibility-extra-extra-extra-large
 for state in off waiting code blocked connected; do snap "large-$state" -show $state; done
@@ -61,7 +61,7 @@ xcrun simctl shutdown "$DEVICE"
 DEVICE=$(xcrun simctl create small com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME")
 xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b >/dev/null
 xcrun simctl install "$DEVICE" "$APP" || exit 1
-for state in silent connected call; do snap "small-$state" -show $state; done
+for state in silent lost code connected call; do snap "small-$state" -show $state; done
 snap small-land-silent -show silent -landscape
 snap small-settings -show connected -settings
 snap small-checking -show silent -check
