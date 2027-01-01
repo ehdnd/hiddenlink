@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
 
     private var tabletWatch = TabletWatch()
     private var settling: Task<Void, Never>?
+    private var losing: Task<Void, Never>?
 
     init() {
         let savedCode = defaults.string(forKey: Key.code).flatMap { PairingCode.isValid($0) ? $0 : nil }
@@ -126,10 +127,7 @@ final class AppModel: ObservableObject {
         server.start()
         // 셀룰러의 첫 답은 조금 늦게 온다. 그동안 ‘셀룰러 없음’이라고 하지 않는다.
         surroundings.isSettling = true
-        settling = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if !Task.isCancelled { self?.surroundings.isSettling = false }
-        }
+        settling = later(2) { $0.surroundings.isSettling = false }
         keepAlive.start()
         updateIdleTimer()
     }
@@ -137,6 +135,9 @@ final class AppModel: ObservableObject {
     private func turnOff() {
         isOn = false
         settling?.cancel()
+        losing?.cancel()
+        // 서버가 멈췄다는 소식을 기다리지 않는다. 그사이 옛 상태가 다른 말로 잠깐 보인다.
+        status = ServerStatus()
         surroundings = Surroundings()
         server.stop()
         keepAlive.stop()
@@ -149,9 +150,31 @@ final class AppModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = isOn && keepsScreenOn
     }
 
+    /// 잠시 뒤에 한다. 그전에 취소하면 하지 않는다.
+    private func later(_ seconds: Double, _ change: @escaping @MainActor (AppModel) -> Void) -> Task<Void, Never> {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+            if let self, !Task.isCancelled { change(self) }
+        }
+    }
+
+    /// 셀룰러가 사라져도 바로 돌아오면 말하지 않는다.
+    private func watchCellular(from old: ServerStatus, to status: ServerStatus) {
+        if status.hasLostCellular(since: old) {
+            surroundings.loseCellular()
+            losing?.cancel()
+            losing = later(1.2) { $0.surroundings.hasJustLostCellular = false }
+        } else if surroundings.hasJustLostCellular && status.cellular != .unavailable {
+            surroundings.hasJustLostCellular = false
+            losing?.cancel()
+        }
+    }
+
     private func statusDidChange(to status: ServerStatus) {
-        self.status = status
+        // 끈 뒤에 늦게 온 소식은 버린다.
         guard isOn else { return }
+        watchCellular(from: self.status, to: status)
+        self.status = status
         let wasLost = tabletWatch.isLost
         tabletWatch.see(status)
         guard tabletWatch.isLost != wasLost else { return }
