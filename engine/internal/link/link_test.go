@@ -231,6 +231,15 @@ func TestCandidates(t *testing.T) {
 	}
 }
 
+func TestNetsBeforeConfig(t *testing.T) {
+	run(t, func(b *bench) {
+		b.SetNets(ap)
+		b.expectNothing(time.Minute)
+		b.Configure(config("123456"))
+		b.expect(Searching)
+	})
+}
+
 func TestUp(t *testing.T) {
 	run(t, func(b *bench) {
 		p := newPhone("123456")
