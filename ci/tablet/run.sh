@@ -136,6 +136,13 @@ add_interface() { # Android 10의 커널에는 dummy가 없다
   adb shell 'su 0 ip link add hs0 type dummy 2>/dev/null || { su 0 ip link add hs0 type veth peer name hs1; su 0 ip link set hs1 up; }
     su 0 ip addr add 192.168.77.1/24 dev hs0; su 0 ip link set hs0 up'
 }
+turn_on_hotspot() { # 사용자가 시스템 설정에서 켜는 핫스팟. 에뮬레이터의 시스템이 한 번에 켜지 못할 때가 있다
+  for _ in 1 2; do
+    adb shell su 0 cmd wifi start-softap other wpa2 12345678; wait_for 20 hotspot && return
+    adb logcat -d -v time | grep -E 'SoftAp|ActiveModeWarden|hostapd' | tail -30; adb shell su 0 cmd wifi stop-softap
+  done
+  return 1
+}
 sent() { adb shell su 0 cat "/sys/class/net/$1/statistics/tx_bytes" | tr -d '\r'; }
 send_over_ap() { # 탭이 만든 Wi-Fi의 인터페이스로 700KB를 직접 내보낸다. 시험의 다른 통신은 디버깅 연결로 오간다
   wait_for 20 ap_ready || { echo '탭이 만든 Wi-Fi에 주소가 없음'; return 1; }
@@ -384,7 +391,7 @@ if [ "$ROOT" ]; then
 
   step '다른 핫스팟이 일반 Wi-Fi가 쓰던 인터페이스에 켜졌을 때'
   adb shell su 0 ip link del hs0; adb shell svc wifi enable; check '탭이 다시 Wi-Fi에 연결됨' wait_for 40 on_wifi
-  adb shell su 0 cmd wifi start-softap other wpa2 12345678 >/dev/null; check '핫스팟이 켜짐' wait_for 20 hotspot
+  check '핫스팟이 켜짐' turn_on_hotspot
   wait_for 10 ap_ready || adb shell su 0 ip addr add 192.168.77.1/24 brd + dev "$(ap_name)"
   check '핫스팟을 알아봄' see '^연결되었습니다$' 10
   netstats; WIFI_USED=$(used 1); check '핫스팟으로 실제로 내보냄' send_over_ap
