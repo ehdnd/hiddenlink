@@ -375,6 +375,7 @@ func TestReasonGoesAway(t *testing.T) {
 		b.expectNothing(30 * time.Second)
 		b.net.Listen(phoneAddr, nil) // the phone joins the Wi-Fi
 		why(Refused)
+		time.Sleep(time.Minute)
 		b.net.Listen(phoneAddr, refuseCodes)
 		why(Blocked)
 		b.net.Listen(phoneAddr, newPhone("123456").ServeConn)
@@ -385,6 +386,39 @@ func TestReasonGoesAway(t *testing.T) {
 		why(Blocked)
 		b.net.Remove(phoneAddr) // the phone leaves
 		why("")
+	})
+}
+
+// The user sees that the app on the phone is off, and starts it.
+func TestAppStarts(t *testing.T) {
+	run(t, func(b *bench) {
+		b.net.Listen(phoneAddr, nil)
+		b.Configure(config("123456"))
+		b.SetNets(ap)
+		b.expect(Searching, Searching)
+		b.expectNothing(time.Minute + 300*time.Millisecond)
+		b.net.Listen(phoneAddr, newPhone("123456").ServeConn)
+		b.expectWithin(watchPause, Up)
+	})
+}
+
+// Something that takes connections but does not serve must not make the search
+// go round and round.
+func TestUselessServer(t *testing.T) {
+	run(t, func(b *bench) {
+		p := newPhone("123456")
+		b.bringUp(phoneAddr, p)
+		b.net.Listen(phoneAddr, func(conn net.Conn) {
+			conn.Read(make([]byte, 100))
+			conn.Write([]byte{5, 2, 1}) // followed by something odd
+			conn.Close()
+		})
+		b.expect(Searching)
+		b.net.Dials()
+		time.Sleep(time.Minute)
+		if n := b.net.Dials()[netip.MustParseAddrPort(phoneAddr)]; n > 20 {
+			b.Errorf("tried %d times in a minute", n)
+		}
 	})
 }
 
@@ -515,7 +549,7 @@ func TestDisappearsAndReturns(t *testing.T) {
 			b.Errorf("returned %d times before it returned", n)
 		}
 		b.net.Listen(phoneAddr, p.ServeConn)
-		b.expectWithin(10*time.Second, Up)
+		b.expectWithin(knownTimeout, Up)
 		if b.Current().Life != path.Life {
 			b.Error("the same server came back, but its old connections are given up")
 		}
@@ -582,6 +616,9 @@ func TestTrafficFailsButServerIsFine(t *testing.T) {
 		}
 		b.expectNothing(0)
 		synctest.Wait()
+		if n := b.returns.Load(); n == 0 || n > 2 {
+			b.Errorf("returned %d times after doubts within a second", n)
+		}
 		total := 0
 		for _, n := range b.net.Dials() {
 			total += n
@@ -771,6 +808,9 @@ func TestUploadThatFillsTheUplink(t *testing.T) {
 			}
 		}()
 		b.expectNothing(5 * time.Minute)
+		if b.returns.Load() == 0 {
+			b.Error("the phone may have been away while the probe failed, but nobody heard of it")
+		}
 		stop()
 		b.expectWithin(internetInterval+checkInterval, NoInternet)
 	})

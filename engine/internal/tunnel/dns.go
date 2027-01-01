@@ -214,7 +214,18 @@ func openMux(path *link.Path) *mux {
 
 func (m *mux) fits(path *link.Path) bool {
 	return m.ctx.Err() == nil && m.path.Server == path.Server && m.path.UDP == path.UDP &&
-		slices.Equal(m.path.Resolvers, path.Resolvers)
+		slices.Equal(m.path.Resolvers, path.Resolvers) && !m.isStuck()
+}
+
+// isStuck reports whether the system is going to hold back a query for so long
+// that the answer comes too late.
+func (m *mux) isStuck() bool {
+	select {
+	case <-m.opened:
+		return m.conn.Pause() > udpTimeout
+	default:
+		return false
+	}
 }
 
 func (m *mux) run() {
