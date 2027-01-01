@@ -185,7 +185,7 @@ public final class PermissionService extends Service {
      */
     static void keepPairing(Context context) {
         if (canBorrowAlone(context)) {
-            Settings.Global.putLong(context.getContentResolver(), PAIRING_LIFETIME, 0);
+            changeSetting(context, PAIRING_LIFETIME, 0);
         }
     }
 
@@ -202,8 +202,19 @@ public final class PermissionService extends Service {
     private static void turnOffOwnDebugging(Context context) {
         SharedPreferences memory = memory(context);
         if (memory.getBoolean(TURNED_ON, false) && canBorrowAlone(context)) {
-            Settings.Global.putInt(context.getContentResolver(), WIRELESS_DEBUGGING, 0);
+            changeSetting(context, WIRELESS_DEBUGGING, 0);
             memory.edit().remove(TURNED_ON).apply();
+        }
+    }
+
+    /** 이 설정을 못 바꾸게 막은 기기에서는 예외가 난다. 그래도 앱은 돌아가야 한다. */
+    private static boolean changeSetting(Context context, String name, int value) {
+        try {
+            Settings.Global.putInt(context.getContentResolver(), name, value);
+            return true;
+        } catch (SecurityException e) {
+            Log.w(TAG, "시스템 설정을 바꾸지 못함: " + name, e);
+            return false;
         }
     }
 
@@ -385,7 +396,10 @@ public final class PermissionService extends Service {
         keepPairing(this); // 켤 때 오래된 페어링이 지워진다.
         if (Settings.Global.getInt(getContentResolver(), WIRELESS_DEBUGGING, 0) == 0) {
             memory(this).edit().putBoolean(TURNED_ON, true).commit(); // 켜기 전에 적어야 빠뜨리는 순간이 없다.
-            Settings.Global.putInt(getContentResolver(), WIRELESS_DEBUGGING, 1);
+            if (!changeSetting(this, WIRELESS_DEBUGGING, 1)) {
+                finish(Stage.FAILED);
+                return;
+            }
         }
         connect();
     }
