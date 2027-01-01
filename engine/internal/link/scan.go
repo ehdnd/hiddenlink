@@ -22,6 +22,7 @@ const (
 	firstPause = time.Second // between rounds
 	maxPause   = 5 * time.Second
 	authPause  = 5 * time.Second // between attempts with a code that was refused
+	watchPause = time.Second     // between looks at a single address
 )
 
 // search tries all candidates again and again. It returns nil when there is new
@@ -29,7 +30,7 @@ const (
 func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 	m.announce(Status{State: Searching}, nil)
 	pause := firstPause
-	for {
+	for in.ctx.Err() == nil {
 		server, refused, miss := m.round(in, known)
 		if server != nil {
 			m.Log("info", "found a server at %v", server.Addr)
@@ -38,19 +39,50 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 		if in.ctx.Err() != nil {
 			return nil
 		}
-		wait := authPause
 		if refused.IsValid() {
 			known = refused
 			m.announce(Status{State: AuthFailed, Addr: refused}, nil)
-		} else {
-			m.announce(Status{State: Searching, Why: miss.why, Msg: miss.text}, nil)
-			wait = pause
-			pause = min(2*pause, maxPause)
+			wait(in.ctx, authPause)
+			continue
+		}
+		m.announce(Status{State: Searching, Why: miss.why, Msg: miss.text}, nil)
+		switch {
+		case miss.why == Refused:
+			m.watchFor(in.ctx, miss.addr, pause) // the app on the phone may start
+		case miss.why == "" && in.allows(known):
+			m.watchFor(in.ctx, known, pause) // the phone may come back
+		default:
+			wait(in.ctx, pause)
+		}
+		pause = min(2*pause, maxPause)
+	}
+	return nil
+}
+
+func wait(ctx context.Context, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+}
+
+// watchFor waits as well, but only until something listens at addr.
+func (m *Manager) watchFor(ctx context.Context, addr netip.AddrPort, d time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	next := time.NewTicker(watchPause)
+	defer next.Stop()
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, watchPause)
+		conn, err := m.Dialer.DialContext(attempt, "tcp4", addr.String())
+		cancel()
+		if err == nil {
+			conn.Close()
+			return
 		}
 		select {
-		case <-time.After(wait):
-		case <-in.ctx.Done():
-			return nil
+		case <-next.C:
+		case <-ctx.Done():
 		}
 	}
 }
@@ -109,28 +141,32 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 
 // miss explains why there is no server at an address.
 type miss struct {
+	addr   netip.AddrPort
 	why    Why
 	text   string
 	weight int // the heaviest one of a round counts
 }
 
 func explainMiss(addr netip.AddrPort, err error) miss {
+	because := func(weight int, why Why, format string, args ...any) miss {
+		return miss{addr, why, fmt.Sprintf(format, args...), weight}
+	}
 	var odd syscall.Errno
 	switch {
 	case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EACCES):
-		return miss{"", "the system denies access to the local network", 6}
+		return because(6, "", "the system denies access to the local network")
 	case errors.Is(err, socks.ErrBlocked):
-		return miss{Blocked, fmt.Sprintf("%v: %v", addr, socks.ErrBlocked), 5}
+		return because(5, Blocked, "%v: %v", addr, socks.ErrBlocked)
 	case errors.Is(err, socks.ErrClosed):
-		return miss{Closed, fmt.Sprintf("%v: %v", addr, socks.ErrClosed), 4}
+		return because(4, Closed, "%v: %v", addr, socks.ErrClosed)
 	case errors.Is(err, socks.ErrNoAnswer), errors.Is(err, socks.ErrProtocol):
-		return miss{Silent, fmt.Sprintf("%v: %v", addr, err), 3}
+		return because(3, Silent, "%v: %v", addr, err)
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return miss{Refused, fmt.Sprintf("%v is there, but nothing listens on port %d", addr.Addr(), addr.Port()), 2}
+		return because(2, Refused, "%v is there, but nothing listens on port %d", addr.Addr(), addr.Port())
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ETIMEDOUT):
 		return miss{} // nobody is there, as at most addresses
 	case errors.As(err, &odd):
-		return miss{"", fmt.Sprintf("%v: %v", addr, odd), 1}
+		return because(1, "", "%v: %v", addr, odd)
 	default:
 		return miss{}
 	}

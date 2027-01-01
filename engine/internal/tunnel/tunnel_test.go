@@ -59,6 +59,7 @@ type bed struct {
 	*testing.T
 	tablet *faketablet.Tablet
 	tunnel *Tunnel
+	radio  *radio
 	phone  *fakephone.Phone
 	server *socks.Server
 	link   *fixedLink
@@ -70,6 +71,52 @@ type bed struct {
 	mu       sync.Mutex
 	services map[uint16]func(*net.TCPConn)
 	silent   netip.AddrPort // takes TCP connections but never answers
+}
+
+// radio is the Wi-Fi between the tablet and the phone. While it is off, the
+// system on the side of the phone throws away whatever arrives.
+type radio struct {
+	*net.TCPListener
+	mu    sync.Mutex
+	conns []*net.TCPConn
+}
+
+func (r *radio) Accept() (net.Conn, error) {
+	conn, err := r.AcceptTCP()
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.conns = append(r.conns, conn)
+	return conn, nil
+}
+
+func (b *bed) turnRadio(on bool) {
+	b.Helper()
+	b.radio.mu.Lock()
+	defer b.radio.mu.Unlock()
+	sockets := []syscall.Conn{b.radio.TCPListener}
+	for _, conn := range b.radio.conns {
+		sockets = append(sockets, conn)
+	}
+	nothing := unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K}
+	for _, socket := range sockets {
+		raw, err := socket.SyscallConn()
+		if err != nil {
+			b.Fatal(err)
+		}
+		gone := raw.Control(func(fd uintptr) {
+			if on {
+				err = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_DETACH_FILTER, 0)
+			} else {
+				err = unix.SetsockoptSockFprog(int(fd), unix.SOL_SOCKET, unix.SO_ATTACH_FILTER, &unix.SockFprog{Len: 1, Filter: &nothing})
+			}
+		})
+		if gone == nil && err != nil {
+			b.Fatal(err)
+		}
+	}
 }
 
 // fixedLink is a Link that tests switch by hand.
@@ -154,12 +201,15 @@ func newBed(t *testing.T, mode socks.UDPMode) *bed {
 	}
 	b.phone.SetCode("123456")
 	b.phone.SetListenPacket(fakephone.ListenInternet)
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	var listen net.ListenConfig
+	listen.SetMultipathTCP(false) // or else turnRadio does not work
+	l, err := listen.Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	go b.phone.Serve(l)
+	b.radio = &radio{TCPListener: l.(*net.TCPListener)}
+	go b.phone.Serve(b.radio)
 
 	b.server = &socks.Server{
 		Addr: l.Addr().(*net.TCPAddr).AddrPort(), User: "tab", Pass: "123456", Dialer: &net.Dialer{},
