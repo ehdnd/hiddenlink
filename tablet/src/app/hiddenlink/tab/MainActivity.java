@@ -137,7 +137,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render(LinkStatus status) {
-        mainPage.render(status, store.load());
+        mainPage.render(status, StatusHub.why(), store.load());
         if (!status.running() && isAskingForCode()) {
             codeDialog.dismiss();
         }

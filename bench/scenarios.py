@@ -432,6 +432,23 @@ def wrong_code(bench):
         app.process.wait(5)
 
 
+def too_many_wrong_codes(bench):
+    bench.phone(7897, "pdp_ip0")
+    app = bench.app(7)
+
+    def failures():
+        return sum(message["state"] == "auth_failed" for _, message in app.history)
+
+    with check("g  too many wrong pairing codes") as note:
+        app.nets("192.168.49.1")
+        for code in range(10):
+            app.config(7897, "%06d" % code, "192.168.49.50")
+            with app.changed:
+                assert app.changed.wait_for(lambda: failures() > code, 10), app.state
+        app.config(7897, CODE, "192.168.49.50")  # the iPhone does not even look at it
+        note("blocked after %.1f s" % app.wait(10, state="searching", why="blocked"))
+
+
 def broken_cellular(bench):
     """On its own cellular interface, so that the other scenarios do not notice."""
     bench.phone(7891, "pdp_ip1")
@@ -684,6 +701,7 @@ def run(bench):
     tcp(app)
     in_parallel(  # each of these has an engine of its own
         (wrong_code, bench),
+        (too_many_wrong_codes, bench),
         (broken_cellular, bench),
         (frozen_app, bench),
         (slow_link, bench),
