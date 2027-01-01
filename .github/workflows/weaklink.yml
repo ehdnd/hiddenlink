@@ -1,0 +1,33 @@
+name: 실험 느린 무선
+on:
+  push:
+    branches: [try-usage]
+    paths: [engine/internal/weaklink/**, .github/workflows/weaklink.yml]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: cd engine && go build -o "$RUNNER_TEMP/weaklink" ./internal/weaklink
+      - name: 다른 가짜 인터페이스에도 속도를 정할 수 있는가
+        run: |
+          sw_vers; sysctl net.classq net.link.fake net.inet.tcp.autosndbufmax net.inet.tcp.cc_debug 2>/dev/null | head -60
+          sudo ifconfig feth0 create; sudo ifconfig feth1 create; sudo ifconfig feth0 peer feth1
+          sudo ifconfig feth0 inet 192.168.48.1/24 up; sudo ifconfig feth1 up; sudo ifconfig feth0 tbr 5Mbps; sudo ifconfig -v feth0; netstat -I feth0 -qq | head -40
+      - name: 재기
+        run: |
+          W="sudo $RUNNER_TEMP/weaklink"
+          $W -rate 5Mbps -window 1048576 -v
+          for rate in 5Mbps 3Mbps; do for window in 54000 131072 1048576; do $W -rate $rate -window $window | grep RESULT; done; done
+          $W -rate 5Mbps -window 1048576 -n 1 | grep RESULT
+          $W -rate 50Mbps -window 1048576 | grep RESULT
+          $W -rate 0 -window 1048576 -t 6 | grep RESULT
+          $W -rate 0 -window 54000 -t 6 | grep RESULT
