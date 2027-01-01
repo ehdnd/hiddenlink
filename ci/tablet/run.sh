@@ -225,25 +225,6 @@ ROOT=; adb shell su 0 true 2>/dev/null && ROOT=1 # 정식 빌드의 에뮬레이
 adb shell svc wifi enable
 wait_for 15 on_wifi || adb shell cmd wifi connect-network AndroidWifi open # 저절로 붙지 않는 판(15)이 있다
 check '탭이 Wi-Fi에 연결됨' wait_for 40 on_wifi
-# ---- 실험 2: 켠 뒤로 네트워크에 한 번도 붙지 않았을 때 시스템이 정하는 TCP 버퍼 ----
-rmem() { echo "버퍼 [$1] $(adb shell su 0 cat /proc/sys/net/ipv4/tcp_rmem | tr -d '\r' | tr '\t' ' ') | $(adb shell dumpsys connectivity | grep -m1 'Active default network' | tr -d '\r')"; }
-fresh() { # 앱과 같은 권한 없는 사용자가 연 새 소켓의 버퍼. toybox nc가 연 연결을 본다
-  adb shell 'sleep 6 | nc 127.0.0.1 7890' >/dev/null & sleep 2
-  echo "새 연결의 버퍼: $(adb shell su 0 ss -tmn dport = :7890 | grep -o 'rb[0-9]*' | sort | uniq -c | tr '\n' ' ')"
-}
-if [ "$ROOT" ]; then
-  echo "커널 $(adb shell uname -r | tr -d '\r'), 메모리 $(adb shell head -1 /proc/meminfo | tr -s ' ' | tr -d '\r')"
-  rmem '처음'; adb shell svc data disable; adb shell svc wifi disable; wait_for 20 no_other_internet; sleep 3; rmem '모두 끔'
-  adb reboot; sleep 5; timeout 180 adb wait-for-device
-  wait_for 180 eval '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'; sleep 15
-  adb logcat -G 16M; rmem '모두 끈 채로 다시 켬'; adb shell ip -4 -o addr | cut -c1-80
-  adb reverse tcp:7890 tcp:7890 >/dev/null; python3 -m http.server 7890 >/dev/null 2>&1 & sleep 1; fresh; kill $!; wait $! 2>/dev/null
-  adb logcat -d -v time -s ConnectivityService:V netd:V Netd:V | grep -iE 'tcp|new default network|RWmem' | cut -c1-230 | tail -8
-  adb shell su 0 grep -rn 'tcp_rmem\|tcp.buffersize' /system/etc/init /vendor/etc/init /init.rc /system/etc/init.rc 2>/dev/null | cut -c1-200 | head
-  adb shell svc wifi enable; wait_for 40 on_wifi; sleep 3; rmem 'Wi-Fi를 켬'
-fi
-exit 0
-# ---- 여기까지 ----
 python3 ../../iphone/hiddenlink.py --port 7890 --code 123456 --egress none --listen 127.0.0.1 --verbose >"$PHONE_LOG" 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 # 탭의 127.0.0.1:7890이 곧 아이폰 자리다. 탭의 인터넷을 끊어도 이어져 있지만, 무선 디버깅을 켜고 끈 뒤에는 사라진 때가 있어 다시 잇는다
@@ -298,13 +279,6 @@ check '코드를 물음' see '^아이폰의 연결 코드$' 25; type_text 123456
 tap "$OK" 8; check '연결됨' see '^연결되었습니다$' 25; shot connected
 check '앱도 숨김을 확인함' see '켜짐, 이름 숨김 확인됨' 5
 
-if [ "$ROOT" ]; then # 실험: 셀룰러는 꺼진 채이고, 숨김 Wi-Fi를 켜느라 일반 Wi-Fi도 끊겼다
-  rmem '숨김 Wi-Fi와 VPN만'; adb shell 'sleep 8 | nc 1.1.1.1 80' >/dev/null & sleep 2
-  echo "엔진의 연결: $(adb shell su 0 ss -tmn dport = :7890 | grep -o 'rb[0-9]*' | sort | uniq -c | tr '\n' ' ')"
-  sleep 20; rmem '숨김 Wi-Fi와 VPN만: 20초 뒤'
-  adb logcat -d -v time -s ConnectivityService:V | grep -iE 'tcp|new default network' | cut -c1-230 | tail -12
-fi
-finish
 step '탭의 인터넷'
 netstats; WIFI_USED=$(used 1); VPN_USED=$(used 17); echo "지금까지 기록된 양: Wi-Fi $WIFI_USED, VPN $VPN_USED"
 check 'VPN이 열림' vpn
