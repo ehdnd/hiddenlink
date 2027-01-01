@@ -1,0 +1,21 @@
+name: 엔진
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: 길을 벗어난 패킷 ${{ matrix.n }}
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: engine/go.mod, cache-dependency-path: engine/go.sum }
+      - run: which tcpdump || sudo apt-get install -y tcpdump
+      - run: cd engine && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/engine" .
+      - run: sudo bench/run.sh "$RUNNER_TEMP/engine"

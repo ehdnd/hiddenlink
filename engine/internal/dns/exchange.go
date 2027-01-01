@@ -17,8 +17,12 @@ const stagger = 400 * time.Millisecond
 var errNoResolver = errors.New("no DNS server is configured")
 
 // First asks the resolvers over TCP through the server, each one a little later
-// than the one before, and returns the first answer and who gave it.
+// than the one before, and returns the first answer and who gave it. If nobody
+// answers, the error contains that of every resolver.
 func First(ctx context.Context, server *socks.Server, resolvers []netip.AddrPort, query []byte) ([]byte, netip.AddrPort, error) {
+	if len(resolvers) == 0 {
+		return nil, netip.AddrPort{}, errNoResolver
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -40,15 +44,15 @@ func First(ctx context.Context, server *socks.Server, resolvers []netip.AddrPort
 		}()
 	}
 
-	err := errNoResolver
+	var errs []error
 	for range resolvers {
 		r := <-results
 		if r.err == nil {
 			return r.answer, r.from, nil
 		}
-		err = r.err
+		errs = append(errs, r.err)
 	}
-	return nil, netip.AddrPort{}, err
+	return nil, netip.AddrPort{}, errors.Join(errs...)
 }
 
 func exchange(ctx context.Context, server *socks.Server, resolver netip.AddrPort, query []byte) ([]byte, error) {

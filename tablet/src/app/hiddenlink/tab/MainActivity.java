@@ -137,7 +137,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render(LinkStatus status) {
-        mainPage.render(status, store.load());
+        mainPage.render(status, StatusHub.why(), store.load());
         if (!status.running() && isAskingForCode()) {
             codeDialog.dismiss();
         }
@@ -182,8 +182,8 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        if (request != REQUEST_PERMISSIONS) {
-            return;
+        if (request != REQUEST_PERMISSIONS || permissions.length == 0) {
+            return; // 답이 비어 있으면 거절한 것이 아니라 묻는 창이 저절로 꺼진 것이다. 다시 누르면 다시 묻는다.
         }
         if (needsNearbyPermission()) {
             showProblem(Problem.WIFI_NEEDS_PERMISSION);

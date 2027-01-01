@@ -9,6 +9,10 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // UDPMode is the way datagrams travel to a server.
@@ -27,6 +31,9 @@ type PacketConn interface {
 	Send(payload []byte, to netip.AddrPort) error
 	// Receive returns the next datagram. The payload is valid until the next call.
 	Receive() (payload []byte, from netip.AddrPort, err error)
+	// Pause returns how long the system is still going to wait before it sends
+	// unanswered datagrams again, or 0 if it is not waiting for the server.
+	Pause() time.Duration
 	Close() error
 }
 
@@ -133,6 +140,28 @@ func (c *uotConn) Receive() ([]byte, netip.AddrPort, error) {
 	}
 }
 
+// Pause looks at the TCP connection. Every attempt without an answer doubles the
+// time to the next one, so that a server that is back after a while does not
+// hear from us for about as long again.
+func (c *uotConn) Pause() time.Duration {
+	conn, ok := c.Conn.(syscall.Conn)
+	if !ok {
+		return 0
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var info *unix.TCPInfo
+	raw.Control(func(fd uintptr) {
+		info, _ = unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
+	})
+	if info == nil || info.Unacked == 0 || info.Backoff == 0 {
+		return 0
+	}
+	return max(0, time.Duration(info.Rto)*time.Microsecond-time.Duration(info.Last_data_sent)*time.Millisecond)
+}
+
 // associateConn is a UDP ASSOCIATE. It lives as long as its control connection.
 type associateConn struct {
 	control net.Conn
@@ -179,6 +208,8 @@ func (c *associateConn) Receive() ([]byte, netip.AddrPort, error) {
 		}
 	}
 }
+
+func (c *associateConn) Pause() time.Duration { return 0 }
 
 func (c *associateConn) Close() error {
 	c.relay.Close()

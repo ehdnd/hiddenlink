@@ -50,6 +50,8 @@ def check(text):
         report("FAIL", text, "; ".join([*notes, "%s: %s" % (type(error).__name__, error)]))
     else:
         report("PASS", text, "; ".join(notes))
+    with contextlib.suppress(Exception):
+        print("        %.2f strays so far %s" % (time.time(), stray_packets()), flush=True)
 
 
 def expect(actual, wanted):
@@ -432,6 +434,23 @@ def wrong_code(bench):
         app.process.wait(5)
 
 
+def too_many_wrong_codes(bench):
+    bench.phone(7897, "pdp_ip0")
+    app = bench.app(7)
+
+    def failures():
+        return sum(message["state"] == "auth_failed" for _, message in app.history)
+
+    with check("g  too many wrong pairing codes") as note:
+        app.nets("192.168.49.1")
+        for code in range(10):
+            app.config(7897, "%06d" % code, "192.168.49.50")
+            with app.changed:
+                assert app.changed.wait_for(lambda: failures() > code, 10), app.state
+        app.config(7897, CODE, "192.168.49.50")  # the iPhone does not even look at it
+        note("blocked after %.1f s" % app.wait(10, state="searching", why="blocked"))
+
+
 def broken_cellular(bench):
     """On its own cellular interface, so that the other scenarios do not notice."""
     bench.phone(7891, "pdp_ip1")
@@ -612,11 +631,44 @@ def recovery(bench, app, phone):
         note("page loads after %.1f s" % (time.monotonic() - started))
         app.wait(10, state="up")
 
+    def radio(on):
+        """Without it nothing gets through, not even ARP, but both sides keep their addresses and connections."""
+        for chain, direction in (("INPUT", "-i"), ("OUTPUT", "-o")):
+            sh("ip netns exec ios iptables %s %s %s en0 -j DROP" % ("-D" if on else "-I", chain, direction))
+        sh("ip -n ios link set en0 arp %s" % ("on" if on else "off"))
+
     def move_phone(address):
         sh("ip -n ios addr flush dev en0")
         sh("ip -n ios addr add %s/24 dev en0" % address)
         sh("ip -n ios route add default via %s.1 dev en0" % address.rpartition(".")[0])
 
+    with check("h  the iPhone is out of reach for 9 s during a call") as note, apps.socket(socket.SOCK_DGRAM) as call:
+        call.connect(UDP_ECHO[0])
+        call.setblocking(False)
+
+        def talk(since, seconds):
+            """Say something every 20 ms until something is answered that was said after a certain time."""
+            answered = 0
+            while answered <= since:
+                if time.monotonic() > since + seconds:
+                    return False
+                call.send(struct.pack(">d", time.monotonic()) + bytes(152))
+                time.sleep(0.02)
+                with contextlib.suppress(BlockingIOError):
+                    while True:
+                        (answered,) = struct.unpack(">d", call.recv(65535).partition(b"|")[2][:8])
+            return True
+
+        assert talk(time.monotonic(), 5), "the call does not start"
+        radio(False)
+        assert not talk(time.monotonic(), 9), "the iPhone is still in reach"
+        radio(True)
+        returned = time.monotonic()
+        assert talk(returned, 30), "the call does not go on, the engine says %s" % app.state
+        seconds = time.monotonic() - returned
+        note("the call goes on after %.1f s" % seconds)
+        assert seconds < 2
+        app.wait(10, state="up")
     with check("h  the iPhone leaves the Wi-Fi, forgets its connections and returns") as note:
         waiting = [apps.connect((WEB, HOLD)) for _ in range(300)]
         for sock in waiting[::2]:
@@ -671,6 +723,9 @@ def leaks(app):
 
 
 def run(bench):
+    for namespace, interface in (("tab", "ap0"), ("ios", "en0")):
+        bench.start(namespace, "stray-%s.txt" % interface, "tcpdump", "-l", "-n", "-tt", "-vv", "-i", interface, "-Q", "out",
+                    "ip and not (tcp and portrange 7890-7899)")
     bench.start("net", "inet.log", sys.executable, os.path.join(HERE, "inet.py"))
     bench.wait_for_log("inet.log", "ready")
     baseline()
@@ -684,6 +739,7 @@ def run(bench):
     tcp(app)
     in_parallel(  # each of these has an engine of its own
         (wrong_code, bench),
+        (too_many_wrong_codes, bench),
         (broken_cellular, bench),
         (frozen_app, bench),
         (slow_link, bench),

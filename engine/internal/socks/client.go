@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -45,6 +46,12 @@ var (
 	ErrNoAnswer = errors.New("the server accepts connections but does not answer")
 	// ErrProtocol means that the other side does not speak SOCKS5.
 	ErrProtocol = errors.New("the server does not speak SOCKS5")
+	// ErrClosed means that something accepts connections and ends them without
+	// an answer.
+	ErrClosed = errors.New("the server closes the connection without an answer")
+	// ErrBlocked means that it does so once it has the code, which the iPhone
+	// does after too many wrong ones.
+	ErrBlocked = errors.New("the server closes the connection instead of checking the code")
 )
 
 // ReplyError is the refusal of a single request. The server itself is fine.
@@ -173,7 +180,7 @@ func (s *Server) submit(ctx context.Context, conn net.Conn, request []byte) erro
 func (s *Server) login(conn net.Conn) error {
 	conn.SetDeadline(time.Now().Add(loginTimeout))
 	if _, err := conn.Write([]byte{version, 2, methodNone, methodPassword}); err != nil {
-		return err
+		return explain(err, ErrClosed)
 	}
 	method, err := readMethod(conn)
 	if err != nil {
@@ -187,7 +194,7 @@ func (s *Server) login(conn net.Conn) error {
 		return ErrAuth
 	}
 	if _, err := conn.Write(s.credentials()); err != nil {
-		return err
+		return explain(err, ErrClosed)
 	}
 	return readAuthStatus(conn)
 }
@@ -227,16 +234,13 @@ func (s *Server) credentials() []byte {
 func readMethod(r io.Reader) (byte, error) {
 	var b [2]byte
 	if _, err := io.ReadFull(r, b[:1]); err != nil {
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return 0, ErrNoAnswer
-		}
-		return 0, err
+		return 0, explain(err, ErrClosed)
 	}
 	if b[0] != version {
 		return 0, ErrProtocol
 	}
 	if _, err := io.ReadFull(r, b[1:]); err != nil {
-		return 0, err
+		return 0, explain(err, ErrClosed)
 	}
 	switch b[1] {
 	case methodNone, methodPassword:
@@ -251,12 +255,25 @@ func readMethod(r io.Reader) (byte, error) {
 func readAuthStatus(r io.Reader) error {
 	var b [2]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return err
+		return explain(err, ErrBlocked)
 	}
 	if b[1] != 0 {
 		return ErrAuth
 	}
 	return nil
+}
+
+// explain adds meaning to a failure on an open connection. What it means when
+// the other side has ended the connection depends on the moment.
+func explain(err, ended error) error {
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return ErrNoAnswer
+	case err == io.EOF, err == io.ErrUnexpectedEOF, errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return fmt.Errorf("%w: %w", ended, err)
+	default:
+		return err
+	}
 }
 
 // readReply reads exactly the reply, because the destination's first bytes may

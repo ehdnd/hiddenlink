@@ -68,8 +68,8 @@ final class MainPage {
                 manualIp.setVisibility(checked ? View.VISIBLE : View.GONE));
     }
 
-    void render(LinkStatus status, LinkSettings settings) {
-        renderAdvice(Advice.of(status), status.running());
+    void render(LinkStatus status, String why, LinkSettings settings) {
+        renderAdvice(Advice.of(status, why), status.running());
         renderOtherWifi(Advice.of(status.otherWifi()));
         wifi.show(status.wifiStep(), wifiText(status), wifiDetail(status, settings));
         phone.show(status.phoneStep(), phoneText(status), status.phone().address());
