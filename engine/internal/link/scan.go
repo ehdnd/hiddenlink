@@ -15,8 +15,8 @@ import (
 const (
 	scanWorkers = 128
 	scanTimeout = 700 * time.Millisecond // to connect to an address where a phone might be
-	// To connect to an address where a server was: long enough for the system to
-	// repeat a lost packet.
+	// To connect to an address where a server or something else was: long enough
+	// for the system to repeat a lost packet.
 	knownTimeout = 3 * time.Second
 
 	firstPause = time.Second // between rounds
@@ -30,8 +30,9 @@ const (
 func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 	m.announce(Status{State: Searching}, nil)
 	pause := firstPause
+	var seen netip.AddrPort // of something that was no server in the last round
 	for in.ctx.Err() == nil {
-		server, refused, miss := m.round(in, known)
+		server, refused, miss := m.round(in, known, seen)
 		if server != nil {
 			m.Log("info", "found a server at %v", server.Addr)
 			return server
@@ -45,6 +46,7 @@ func (m *Manager) search(in input, known netip.AddrPort) *socks.Server {
 			wait(in.ctx, authPause)
 			continue
 		}
+		seen = miss.addr
 		m.announce(Status{State: Searching, Why: miss.why, Msg: miss.text}, nil)
 		switch {
 		case miss.why == Refused:
@@ -89,7 +91,7 @@ func (m *Manager) watchFor(ctx context.Context, addr netip.AddrPort, d time.Dura
 
 // round tries every candidate once. It returns the first server that lets us
 // in, or else one that refused, or else the best explanation why there is none.
-func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, refused netip.AddrPort, best miss) {
+func (m *Manager) round(in input, known, seen netip.AddrPort) (server *socks.Server, refused netip.AddrPort, best miss) {
 	ctx, cancel := context.WithCancel(in.ctx)
 	defer cancel()
 
@@ -109,7 +111,7 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 		go func() {
 			for addr := range queue {
 				timeout := scanTimeout
-				if addr == known || addr == in.Fixed {
+				if addr == known || addr == seen || addr == in.Fixed {
 					timeout = knownTimeout
 				}
 				server := &socks.Server{Addr: addr, User: in.User, Pass: in.Pass, Dialer: m.Dialer}
@@ -131,6 +133,9 @@ func (m *Manager) round(in input, known netip.AddrPort) (server *socks.Server, r
 		default:
 			// With several hosts of the same kind, take the same one in every round.
 			miss := explainMiss(r.server.Addr, r.err)
+			if miss.why != "" && in.allows(known) && miss.addr != known {
+				miss.why, miss.weight = "", 1 // it is not the phone, which was somewhere else
+			}
 			if miss.weight > best.weight || miss.weight == best.weight && miss.text < best.text {
 				best = miss
 			}
